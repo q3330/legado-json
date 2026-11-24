@@ -204,6 +204,7 @@ internal data class BookInfoSetting(
     @param:StringRes val titleRes: Int,
     val checked: Boolean? = null,
     @param:StringRes val valueRes: Int? = null,
+    val titleOverride: String? = null,
 ) {
     val variableKind: BookInfoVariableKind?
         get() = when (action) {
@@ -241,6 +242,14 @@ internal fun bookInfoSettingsSections(state: BookInfoUiState): List<BookInfoSett
         BookInfoSettingsSection(
             R.string.book_info_settings_general,
             buildList {
+                add(
+                    BookInfoSetting(
+                        BookInfoMenuAction.LargeCoverLayout,
+                        R.string.book_info_settings,
+                        state.largeCoverLayout,
+                        titleOverride = "封面大图布局",
+                    ),
+                )
                 add(
                     BookInfoSetting(
                         BookInfoMenuAction.DeleteAlert,
@@ -349,7 +358,7 @@ private fun BookInfoSettingsSheet(
                                     }
                                 } else {
                                     NgFormSwitchSettingRow(
-                                        title = stringResource(item.titleRes),
+                                        title = item.titleOverride ?: stringResource(item.titleRes),
                                         checked = checked,
                                         onCheckedChange = {
                                             if (it != checked) onAction(item.action)

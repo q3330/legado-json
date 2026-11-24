@@ -68,6 +68,7 @@ import io.legado.app.R
 import io.legado.app.data.entities.RssArticle
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.translate.BookTitleTranslator
+import io.legado.app.help.translate.CategoryDictionaryStore
 import io.legado.app.help.translate.TranslateHistoryStore
 import io.legado.app.ui.book.explore.ExploreCategoryBubbleShape
 import io.legado.app.ui.book.explore.ExploreCategoryGlyph
@@ -217,20 +218,33 @@ internal fun RssArticlesScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             RssArticlesTopBar(
                 title = title,
-                isLoading = refreshing,
                 searchEnabled = searchEnabled,
                 searchVisible = searchVisible,
                 searchQuery = searchQuery,
                 categoriesExpanded = categoriesExpanded,
                 menuItems = menuItems,
-                onBack = onBack,
-                onSearchQueryChange = onSearchQueryChange,
-                onSearch = onSearch,
-                onToggleSearch = { onAction(R.id.menu_search) },
+                onBack = {
+                    categoriesExpanded = false
+                    onBack()
+                },
+                onSearchQueryChange = {
+                    if (categoriesExpanded) categoriesExpanded = false
+                    onSearchQueryChange(it)
+                },
+                onSearch = {
+                    categoriesExpanded = false
+                    onSearch(it)
+                },
+                onToggleSearch = {
+                    categoriesExpanded = false
+                    onAction(R.id.menu_search)
+                },
                 onToggleCategories = { categoriesExpanded = !categoriesExpanded },
                 onCategoryAnchorPosition = { categoryAnchorX = it },
-                onRefresh = onRefresh,
-                onAction = onAction,
+                onAction = {
+                    categoriesExpanded = false
+                    onAction(it)
+                },
             )
 
             RssShowContentCard(
@@ -248,6 +262,10 @@ internal fun RssArticlesScreen(
                 onCategoriesExpandedChange = { categoriesExpanded = it },
                 categoryAnchorX = categoryAnchorX,
                 onSortSelected = onSortSelected,
+                onRefresh = {
+                    categoriesExpanded = false
+                    onRefresh()
+                },
                 onLoadMore = onLoadMore,
                 onJumpToPage = onJumpToPage,
                 onRetry = onRetry,
@@ -265,7 +283,6 @@ internal fun RssArticlesScreen(
 @Composable
 private fun RssArticlesTopBar(
     title: String,
-    isLoading: Boolean,
     searchEnabled: Boolean,
     searchVisible: Boolean,
     searchQuery: String,
@@ -277,7 +294,6 @@ private fun RssArticlesTopBar(
     onToggleSearch: () -> Unit,
     onToggleCategories: () -> Unit,
     onCategoryAnchorPosition: (Float) -> Unit,
-    onRefresh: () -> Unit,
     onAction: (Int) -> Unit,
 ) {
     val contentColor = colorResource(R.color.ng_search_icon)
@@ -361,23 +377,6 @@ private fun RssArticlesTopBar(
                     ),
             )
             Spacer(Modifier.width(2.dp))
-            if (isLoading) {
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(
-                        Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = contentColor,
-                    )
-                }
-            } else {
-                ExploreToolbarButton(
-                    iconRes = R.drawable.ic_refresh_black_24dp,
-                    description = stringResource(R.string.refresh),
-                    tint = contentColor,
-                    onClick = onRefresh,
-                )
-            }
-            Spacer(Modifier.width(2.dp))
             Box {
                 ExploreToolbarButton(
                     iconRes = R.drawable.ic_more,
@@ -407,6 +406,7 @@ private fun RssArticlesTopBar(
 @Composable
 internal fun RssShowContentCard(
     sourceKey: String,
+    sourceUrl: String? = null,
     sorts: List<Pair<String, String>>,
     selectedSort: Int,
     articles: List<RssArticle>,
@@ -444,72 +444,41 @@ internal fun RssShowContentCard(
     val categoryPanelVisible = categoryVisibility.currentState || categoryVisibility.targetState
     BackHandler(enabled = categoriesExpanded) { onCategoriesExpandedChange(false) }
 
-    val cacheRevision by BookTitleTranslator.cacheRevision.collectAsState()
-    val scope = rememberCoroutineScope()
-    val translatedSortLabels = remember(sourceKey) { mutableStateMapOf<String, String>() }
-    var isTranslatingCategories by remember(sourceKey) { mutableStateOf(false) }
-    var categoryTranslateJob by remember(sourceKey) { mutableStateOf<Job?>(null) }
-    DisposableEffect(sourceKey) {
-        onDispose {
-            categoryTranslateJob?.cancel()
-            categoryTranslateJob = null
-        }
+    val dictRevision by CategoryDictionaryStore.revisionFlow.collectAsState()
+    val enabledDictSources by CategoryDictionaryStore.enabledSourcesFlow.collectAsState()
+    LaunchedEffect(Unit) {
+        CategoryDictionaryStore.ensureLoaded()
+    }
+    val effectiveSourceKey = sourceUrl?.takeIf { it.isNotBlank() } ?: sourceKey
+    val categoryTranslateEnabled = remember(effectiveSourceKey, enabledDictSources) {
+        effectiveSourceKey.isNotBlank() &&
+            CategoryDictionaryStore.sourceToggleKey("rss", effectiveSourceKey) in enabledDictSources
     }
     val allSortLabels = remember(sorts) {
         sorts.map { it.first.trim() }.filter { it.isNotBlank() }.distinct()
     }
-    LaunchedEffect(allSortLabels, cacheRevision) {
-        allSortLabels.forEach { label ->
-            val cached = BookTitleTranslator.getCached(label)
-            if (cached != null) {
-                translatedSortLabels[label] = cached
+    val onToggleCategoryTranslate: () -> Unit = {
+        if (effectiveSourceKey.isNotBlank()) {
+            if (categoryTranslateEnabled) {
+                CategoryDictionaryStore.disableSource("rss", effectiveSourceKey)
             } else {
-                translatedSortLabels.remove(label)
+                CategoryDictionaryStore.enableAndMatchSource(
+                    sourceType = "rss",
+                    sourceKey = effectiveSourceKey,
+                    sourceName = sourceKey.ifBlank { effectiveSourceKey },
+                    labels = allSortLabels,
+                )
             }
         }
     }
-    val onTranslateCategories: () -> Unit = {
-        if (categoryTranslateJob?.isActive == true) {
-            categoryTranslateJob?.cancel()
-            categoryTranslateJob = null
-            isTranslatingCategories = false
-        } else {
-            val cachedNow = buildMap {
-                allSortLabels.forEach { label ->
-                    BookTitleTranslator.getCached(label)?.let { put(label, it) }
-                }
+    val translateSortLabel: (String) -> String = remember(categoryTranslateEnabled, dictRevision) {
+        { raw: String ->
+            val clean = raw.trim()
+            if (categoryTranslateEnabled && clean.isNotBlank()) {
+                CategoryDictionaryStore.lookupTranslation(clean) ?: clean
+            } else {
+                clean
             }
-            if (cachedNow.isNotEmpty()) {
-                translatedSortLabels.putAll(cachedNow)
-            }
-            val uncached = allSortLabels.filter {
-                it !in translatedSortLabels && BookTitleTranslator.needsTranslation(it)
-            }
-            if (uncached.isNotEmpty()) {
-                isTranslatingCategories = true
-                categoryTranslateJob = scope.launch {
-                    try {
-                        BookTitleTranslator.withTranslationSession {
-                            uncached.chunked(25).forEach { batch ->
-                                val result = withContext(IO) { BookTitleTranslator.translateBatch(batch) }
-                                if (result.isNotEmpty()) {
-                                    translatedSortLabels.putAll(result)
-                                }
-                            }
-                        }
-                    } finally {
-                        isTranslatingCategories = false
-                    }
-                }
-            }
-        }
-    }
-    val translateSortLabel: (String) -> String = { raw ->
-        val clean = raw.trim()
-        if (clean.isNotBlank()) {
-            translatedSortLabels[clean] ?: BookTitleTranslator.getCached(clean) ?: clean
-        } else {
-            clean
         }
     }
     var categoryLayoutMode by remember {
@@ -556,6 +525,7 @@ internal fun RssShowContentCard(
                         if (hasMore) onLoadMore()
                     },
                     onRefresh = onRefresh,
+                    isRefreshing = refreshing,
                     onOpenFullscreen = onOpenFullscreen,
                     onLayoutModeChange = if (onSelectLayoutStyle != null) {
                         { mode -> onSelectLayoutStyle(layoutModeToRssArticleStyle(mode)) }
@@ -650,8 +620,8 @@ internal fun RssShowContentCard(
                         categoryLayoutMode = next
                         AppConfig.exploreCategoryLayoutMode = next.value
                     },
-                    isTranslatingCategories = isTranslatingCategories,
-                    onTranslateCategories = onTranslateCategories,
+                    isCategoryTranslateEnabled = categoryTranslateEnabled,
+                    onToggleCategoryTranslate = onToggleCategoryTranslate,
                     translateSortLabel = translateSortLabel,
                     onSelectSort = { index ->
                         onSortSelected(index)
@@ -690,6 +660,7 @@ private fun RssContentToolbar(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onRefresh: (() -> Unit)? = null,
+    isRefreshing: Boolean = false,
     onOpenFullscreen: (() -> Unit)? = null,
     onLayoutModeChange: ((ExploreShowLayoutMode) -> Unit)? = null,
 ) {
@@ -737,24 +708,33 @@ private fun RssContentToolbar(
                 enabled = navigationAvailable && canGoNext,
                 onClick = onNext,
             )
-        } else {
-            if (onRefresh != null) {
+        }
+        if (onRefresh != null) {
+            if (isRefreshing) {
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colorResource(R.color.secondaryText),
+                    )
+                }
+            } else {
                 ExploreLayoutButton(
                     selected = false,
                     iconRes = R.drawable.ic_refresh_black_24dp,
                     description = stringResource(R.string.refresh),
                     onClick = onRefresh,
                 )
-                Spacer(Modifier.width(2.dp))
             }
-            if (onOpenFullscreen != null) {
-                ExploreLayoutButton(
-                    selected = false,
-                    iconRes = R.drawable.ic_web_outline,
-                    description = "全屏打开",
-                    onClick = onOpenFullscreen,
-                )
-            }
+            Spacer(Modifier.width(2.dp))
+        }
+        if (isWebMode && onOpenFullscreen != null) {
+            ExploreLayoutButton(
+                selected = false,
+                iconRes = R.drawable.ic_web_outline,
+                description = "全屏打开",
+                onClick = onOpenFullscreen,
+            )
         }
         if (onLayoutModeChange != null) {
             ExploreLayoutModePopupButton(
@@ -772,8 +752,8 @@ internal fun RssCategoryPanel(
     selectedSort: Int,
     categoryLayoutMode: ExploreShowLayoutMode = ExploreShowLayoutMode.GRID_4,
     onCategoryLayoutModeChange: (ExploreShowLayoutMode) -> Unit = {},
-    isTranslatingCategories: Boolean = false,
-    onTranslateCategories: () -> Unit = {},
+    isCategoryTranslateEnabled: Boolean = false,
+    onToggleCategoryTranslate: () -> Unit = {},
     translateSortLabel: (String) -> String = { it },
     onSelectSort: (Int) -> Unit,
 ) {
@@ -803,9 +783,10 @@ internal fun RssCategoryPanel(
                 maxLines = 1,
             )
             NgToolbarTranslateButton(
-                isTranslating = isTranslatingCategories,
-                onClick = onTranslateCategories,
-                contentDescription = "翻译分类",
+                isTranslating = false,
+                isActive = isCategoryTranslateEnabled,
+                onClick = onToggleCategoryTranslate,
+                contentDescription = if (isCategoryTranslateEnabled) "关闭分类字典翻译" else "开启分类字典翻译",
                 size = 32.dp,
                 iconSize = 16.dp,
                 cornerRadius = 9.dp,

@@ -120,23 +120,38 @@ class BookSourceActivity :
     private var checkRequest by mutableStateOf<List<BookSourcePart>?>(null)
     private var sourceFlowJob: Job? = null
     private var ruleScoresJob: Job? = null
+    private var hasCompletedInitialCreate = false
 
     private val editSourceResult = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
         val origin = result.data?.getStringExtra("origin")
-        if (origin.isNullOrBlank()) return@registerForActivityResult
+        val oldOrigin = result.data?.getStringExtra("oldOrigin")
+        if (origin.isNullOrBlank()) {
+            updateSourceFlow(query)
+            return@registerForActivityResult
+        }
         lifecycleScope.launch(IO) {
-            val updatedPart = appDb.bookSourceDao.getBookSourcePart(origin) ?: return@launch
+            val updatedPart = appDb.bookSourceDao.getBookSourcePart(origin)
+            val latestGroups = appDb.bookSourceDao.allGroups()
             withContext(Main) {
-                val current = sources
-                val index = current.indexOfFirst { it.bookSourceUrl == origin }
-                if (index >= 0) {
-                    val patched = current.toMutableList()
-                    patched[index] = updatedPart
-                    sources = sortSources(patched)
+                groups = latestGroups
+                if (updatedPart != null) {
+                    val patched = sources.toMutableList()
+                    if (!oldOrigin.isNullOrBlank() && oldOrigin != origin) {
+                        patched.removeAll { it.bookSourceUrl == oldOrigin }
+                    }
+                    val index = patched.indexOfFirst { it.bookSourceUrl == origin }
+                    if (index >= 0) {
+                        patched[index] = updatedPart
+                    } else {
+                        patched.add(0, updatedPart)
+                    }
+                    sources = sortSources(patched.filter(::matchesCurrentQuery))
                 }
+                refreshRuleScores()
+                updateSourceFlow(query)
             }
         }
     }
@@ -197,6 +212,9 @@ class BookSourceActivity :
                                 sources = emptyList()
                             } else {
                                 val removed = request.sources.mapTo(HashSet(request.sources.size), BookSourcePart::bookSourceUrl)
+                                updateSourcesOptimistically { list ->
+                                    list.filterNot { it.bookSourceUrl in removed }
+                                }
                                 selectedUrls = selectedUrls - removed
                             }
                             deleteConfirmRequest = null
@@ -212,14 +230,24 @@ class BookSourceActivity :
                         onConfirm = { mode ->
                             when (mode) {
                                 BookSourceSectionDeleteMode.GROUP_ONLY -> {
-                                    request.groupName?.let(viewModel::delGroup)
+                                    val grp = request.groupName
+                                    if (!grp.isNullOrBlank()) {
+                                        updateSourcesOptimistically { list ->
+                                            list.map { it.copy().apply { removeGroup(grp) } }
+                                        }
+                                        viewModel.delGroup(grp)
+                                    }
                                 }
                                 BookSourceSectionDeleteMode.GROUP_AND_SOURCES -> {
-                                    request.groupName?.let(viewModel::delGroupAndSources)
-                                        ?: viewModel.del(request.sources)
-                                    selectedUrls = selectedUrls - request.sources
+                                    val removed = request.sources
                                         .map(BookSourcePart::bookSourceUrl)
                                         .toSet()
+                                    updateSourcesOptimistically { list ->
+                                        list.filterNot { it.bookSourceUrl in removed }
+                                    }
+                                    request.groupName?.let(viewModel::delGroupAndSources)
+                                        ?: viewModel.del(request.sources)
+                                    selectedUrls = selectedUrls - removed
                                 }
                             }
                             sectionDeleteRequest = null
@@ -240,6 +268,12 @@ class BookSourceActivity :
                         sourceCount = request.size,
                         onDismiss = { clearGroupsRequest = null },
                         onConfirm = {
+                            val targetUrls = request.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                            updateSourcesOptimistically { list ->
+                                list.map {
+                                    if (it.bookSourceUrl in targetUrls) it.copy(bookSourceGroup = null) else it
+                                }
+                            }
                             viewModel.selectionClearGroups(request)
                             clearGroupsRequest = null
                         },
@@ -250,6 +284,18 @@ class BookSourceActivity :
                         source = source,
                         onDismiss = { switchRequest = null },
                         onConfirm = { searchEnabled, exploreEnabled ->
+                            updateSourcesOptimistically { list ->
+                                list.map {
+                                    if (it.bookSourceUrl == source.bookSourceUrl) {
+                                        it.copy(
+                                            enabled = searchEnabled && it.hasSearchUrl,
+                                            enabledExplore = exploreEnabled && it.hasExploreUrl,
+                                        )
+                                    } else {
+                                        it
+                                    }
+                                }
+                            }
                             viewModel.updateSourceSwitches(
                                 source = source,
                                 searchEnabled = searchEnabled,
@@ -264,6 +310,19 @@ class BookSourceActivity :
                         sources = selection,
                         onDismiss = { selectionCapabilityRequest = null },
                         onConfirm = { searchEnabled, exploreEnabled ->
+                            val targetUrls = selection.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                            updateSourcesOptimistically { list ->
+                                list.map {
+                                    if (it.bookSourceUrl in targetUrls) {
+                                        it.copy(
+                                            enabled = (searchEnabled ?: it.enabled) && it.hasSearchUrl,
+                                            enabledExplore = (exploreEnabled ?: it.enabledExplore) && it.hasExploreUrl,
+                                        )
+                                    } else {
+                                        it
+                                    }
+                                }
+                            }
                             viewModel.updateSelectionCapabilities(
                                 sources = selection,
                                 searchEnabled = searchEnabled,
@@ -278,6 +337,12 @@ class BookSourceActivity :
                         sources = selection,
                         onDismiss = { selectionTypeRequest = null },
                         onSelectType = { bookSourceType ->
+                            val targetUrls = selection.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                            updateSourcesOptimistically { list ->
+                                list.map {
+                                    if (it.bookSourceUrl in targetUrls) it.copy(bookSourceType = bookSourceType) else it
+                                }
+                            }
                             viewModel.updateSelectionType(selection, bookSourceType)
                             selectionTypeRequest = null
                         },
@@ -309,6 +374,56 @@ class BookSourceActivity :
         updateSourceFlow()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (hasCompletedInitialCreate) {
+            lifecycleScope.launch(IO) {
+                val latestGroups = appDb.bookSourceDao.allGroups()
+                withContext(Main) {
+                    groups = latestGroups
+                }
+            }
+            refreshRuleScores()
+            updateSourceFlow(query)
+        } else {
+            hasCompletedInitialCreate = true
+        }
+    }
+
+    private fun updateSourcesOptimistically(transform: (List<BookSourcePart>) -> List<BookSourcePart>) {
+        val updated = sortSources(transform(sources).filter(::matchesCurrentQuery))
+        sources = updated
+        selectedUrls = selectedUrls.intersect(updated.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl))
+    }
+
+    private fun matchesCurrentQuery(source: BookSourcePart): Boolean {
+        val searchKey = query
+        return when {
+            searchKey.isBlank() -> true
+            searchKey == getString(R.string.enabled) -> source.enabled
+            searchKey == getString(R.string.disabled) -> !source.enabled
+            searchKey == getString(R.string.need_login) -> source.hasLoginUrl
+            searchKey == getString(R.string.no_group) -> {
+                source.bookSourceGroup.isNullOrBlank() || source.bookSourceGroup?.contains("未分组") == true
+            }
+            searchKey == getString(R.string.enabled_explore) -> source.enabledExplore
+            searchKey == getString(R.string.disabled_explore) -> !source.enabledExplore
+            searchKey.startsWith("group:") -> {
+                val group = searchKey.substringAfter("group:")
+                source.bookSourceGroup?.splitNotBlank(AppPattern.splitGroupRegex)?.contains(group) == true
+            }
+            searchKey.startsWith("type:") -> {
+                val type = searchKey.substringAfter("type:").toIntOrNull()
+                type == null || source.bookSourceType == type
+            }
+            else -> {
+                source.bookSourceName.contains(searchKey, ignoreCase = true) ||
+                    source.bookSourceUrl.contains(searchKey, ignoreCase = true) ||
+                    source.bookSourceGroup?.contains(searchKey, ignoreCase = true) == true
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -328,8 +443,12 @@ class BookSourceActivity :
         val selection by lazy(LazyThreadSafetyMode.NONE) { selectedSources() }
         when (action) {
             BookSourceManageAction.Back -> finish()
-            BookSourceManageAction.AddDeclarative -> startActivity<BookSourceEditActivity>()
-            BookSourceManageAction.AddJavaScript -> startActivity<JsSourceEditActivity>()
+            BookSourceManageAction.AddDeclarative -> {
+                editSourceResult.launch(Intent(this, BookSourceEditActivity::class.java))
+            }
+            BookSourceManageAction.AddJavaScript -> {
+                editSourceResult.launch(Intent(this, JsSourceEditActivity::class.java))
+            }
             BookSourceManageAction.ImportLocal -> {
                 importDoc.launch(arrayOf("text/*", "application/json", "application/javascript"))
             }
@@ -354,10 +473,26 @@ class BookSourceActivity :
                 }
             }
             BookSourceManageAction.EnableSelection -> {
-                if (selection.isNotEmpty()) viewModel.enable(true, selection)
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                    updateSourcesOptimistically { list ->
+                        list.map {
+                            if (it.bookSourceUrl in targetUrls) it.copy(enabled = it.hasSearchUrl) else it
+                        }
+                    }
+                    viewModel.enable(true, selection)
+                }
             }
             BookSourceManageAction.DisableSelection -> {
-                if (selection.isNotEmpty()) viewModel.enable(false, selection)
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                    updateSourcesOptimistically { list ->
+                        list.map {
+                            if (it.bookSourceUrl in targetUrls) it.copy(enabled = false) else it
+                        }
+                    }
+                    viewModel.enable(false, selection)
+                }
             }
             BookSourceManageAction.ConfigureSelectionCapabilities -> {
                 if (selection.isNotEmpty()) selectionCapabilityRequest = selection
@@ -369,7 +504,15 @@ class BookSourceActivity :
                 BookSourceAddGroupSheet(
                     activity = this,
                     sources = selection,
-                    onAddToGroup = viewModel::selectionAddToGroups,
+                    onAddToGroup = { targetSources, groupsToAdd ->
+                        val targetUrls = targetSources.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                        updateSourcesOptimistically { list ->
+                            list.map {
+                                if (it.bookSourceUrl in targetUrls) it.copy().apply { addGroup(groupsToAdd) } else it
+                            }
+                        }
+                        viewModel.selectionAddToGroups(targetSources, groupsToAdd)
+                    },
                 ).show()
             }
             BookSourceManageAction.ClearSelectionGroups -> if (selection.isNotEmpty()) {
@@ -390,8 +533,30 @@ class BookSourceActivity :
                 CheckSourceTaskStore.dismissManageEntry()
             }
             BookSourceManageAction.CompleteSelectionInterval -> completeSelectionInterval()
-            BookSourceManageAction.TopSelection -> viewModel.topSource(*selection.toTypedArray())
-            BookSourceManageAction.BottomSelection -> viewModel.bottomSource(*selection.toTypedArray())
+            BookSourceManageAction.TopSelection -> {
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                    var minOrder = (sources.minOfOrNull(BookSourcePart::customOrder) ?: 0) - 1
+                    updateSourcesOptimistically { list ->
+                        val updatedMap = selection.associate { it.bookSourceUrl to it.copy(customOrder = minOrder--) }
+                        val moved = selection.mapNotNull { updatedMap[it.bookSourceUrl] }
+                        moved + list.filterNot { it.bookSourceUrl in targetUrls }
+                    }
+                    viewModel.topSource(*selection.toTypedArray())
+                }
+            }
+            BookSourceManageAction.BottomSelection -> {
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), BookSourcePart::bookSourceUrl)
+                    var maxOrder = (sources.maxOfOrNull(BookSourcePart::customOrder) ?: 0) + 1
+                    updateSourcesOptimistically { list ->
+                        val updatedMap = selection.associate { it.bookSourceUrl to it.copy(customOrder = maxOrder++) }
+                        val moved = selection.mapNotNull { updatedMap[it.bookSourceUrl] }
+                        list.filterNot { it.bookSourceUrl in targetUrls } + moved
+                    }
+                    viewModel.bottomSource(*selection.toTypedArray())
+                }
+            }
             BookSourceManageAction.ExportOrShareSelection -> showExportSheet(selection)
             BookSourceManageAction.DeleteSelection -> if (selection.isNotEmpty()) {
                 deleteConfirmRequest = BookSourceDeleteConfirmRequest(selection)
@@ -497,12 +662,38 @@ class BookSourceActivity :
                 viewModel.del(listOf(action.source))
             }
             is BookSourceManageAction.Top -> {
-                if (sortAscending) viewModel.topSource(action.source)
-                else viewModel.bottomSource(action.source)
+                if (sortAscending) {
+                    val minOrder = (sources.minOfOrNull(BookSourcePart::customOrder) ?: 0) - 1
+                    val updated = action.source.copy(customOrder = minOrder)
+                    updateSourcesOptimistically { list ->
+                        listOf(updated) + list.filterNot { it.bookSourceUrl == updated.bookSourceUrl }
+                    }
+                    viewModel.topSource(action.source)
+                } else {
+                    val maxOrder = (sources.maxOfOrNull(BookSourcePart::customOrder) ?: 0) + 1
+                    val updated = action.source.copy(customOrder = maxOrder)
+                    updateSourcesOptimistically { list ->
+                        list.filterNot { it.bookSourceUrl == updated.bookSourceUrl } + listOf(updated)
+                    }
+                    viewModel.bottomSource(action.source)
+                }
             }
             is BookSourceManageAction.Bottom -> {
-                if (sortAscending) viewModel.bottomSource(action.source)
-                else viewModel.topSource(action.source)
+                if (sortAscending) {
+                    val maxOrder = (sources.maxOfOrNull(BookSourcePart::customOrder) ?: 0) + 1
+                    val updated = action.source.copy(customOrder = maxOrder)
+                    updateSourcesOptimistically { list ->
+                        list.filterNot { it.bookSourceUrl == updated.bookSourceUrl } + listOf(updated)
+                    }
+                    viewModel.bottomSource(action.source)
+                } else {
+                    val minOrder = (sources.minOfOrNull(BookSourcePart::customOrder) ?: 0) - 1
+                    val updated = action.source.copy(customOrder = minOrder)
+                    updateSourcesOptimistically { list ->
+                        listOf(updated) + list.filterNot { it.bookSourceUrl == updated.bookSourceUrl }
+                    }
+                    viewModel.topSource(action.source)
+                }
             }
             is BookSourceManageAction.Reorder -> reorderSources(action.sources)
             is BookSourceManageAction.ToggleSection -> {

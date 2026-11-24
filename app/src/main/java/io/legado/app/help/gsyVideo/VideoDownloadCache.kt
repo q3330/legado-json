@@ -132,6 +132,7 @@ object VideoDownloadCache {
     private const val COMPLETED_MARKER = "completed.marker"
     private const val TARGET_NAME_FILE = "target.txt"
     private const val INDEX_PREF_NAME = "video_download_index"
+    private const val MAX_VIDEO_CACHE_BYTES = 2L * 1024L * 1024L * 1024L // 2GB LRU 上限
 
     private val indexPrefs by lazy {
         appCtx.getSharedPreferences(INDEX_PREF_NAME, Context.MODE_PRIVATE)
@@ -217,6 +218,68 @@ object VideoDownloadCache {
         }
     }
 
+    /**
+     * 打开视频播放时自动静默缓存到本地（已缓存或正在缓存时跳过，不强制弹窗提示）。
+     */
+    fun ensureAutoCache(
+        source: BaseSource?,
+        book: Book?,
+        chapter: BookChapter?,
+        currentVideoUrl: String?,
+    ) {
+        val key = cacheKey(book, chapter, currentVideoUrl)
+        if (activeJobs[key]?.isActive == true) return
+        if (isCached(book, chapter, currentVideoUrl)) {
+            updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.COMPLETED))
+            return
+        }
+        updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.DOWNLOADING))
+        val job = scope.launch {
+            try {
+                val rawUrl = resolveRawVideoUrl(source, book, chapter, currentVideoUrl)
+                val analyzeUrl = AnalyzeUrl(
+                    rawUrl,
+                    source = source,
+                    ruleData = book,
+                    chapter = chapter,
+                )
+                val playUrl = analyzeUrl.url
+                if (playUrl.startsWith("file://", ignoreCase = true)) {
+                    updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.COMPLETED))
+                    return@launch
+                }
+                val headers = analyzeUrl.headerMap
+                val videoRoot = BackupMediaStorage.videoRootDir()
+                val baseName = buildTranslatedVideoBaseName(book, chapter, VideoPlay.videoTitle)
+                val savedFile = if (isM3u8Url(playUrl)) {
+                    val m3u8Dir = File(videoRoot, baseName)
+                    FileUtils.delete(m3u8Dir)
+                    m3u8Dir.mkdirs()
+                    downloadM3u8Stream(key, playUrl, headers, m3u8Dir, baseName)
+                } else {
+                    downloadDirectVideo(key, playUrl, headers, videoRoot, baseName)
+                }
+                indexPrefs.edit { putString(key, savedFile.absolutePath) }
+                updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.COMPLETED))
+                evictCacheIfExceedsLimit(videoRoot, keepPath = savedFile.absolutePath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                AppLog.put("自动缓存视频失败: ${e.localizedMessage}", e)
+                updateProgress(
+                    key,
+                    VideoDownloadProgress(
+                        status = VideoDownloadStatus.FAILED,
+                        error = e.localizedMessage ?: "网络错误",
+                    ),
+                )
+            } finally {
+                activeJobs.remove(key)
+            }
+        }
+        activeJobs[key] = job
+    }
+
     fun startOrCancelDownload(
         source: BaseSource?,
         book: Book?,
@@ -300,6 +363,29 @@ object VideoDownloadCache {
             }
         }
         activeJobs[key] = job
+    }
+
+    private fun evictCacheIfExceedsLimit(videoRoot: File, keepPath: String) {
+        runCatching {
+            if (!videoRoot.isDirectory) return
+            val entries = videoRoot.listFiles()?.toList().orEmpty()
+            var totalBytes = entries.sumOf { fileOrDirSize(it) }
+            if (totalBytes <= MAX_VIDEO_CACHE_BYTES) return
+            val sortedOldest = entries.sortedBy { it.lastModified() }
+            for (item in sortedOldest) {
+                if (totalBytes <= MAX_VIDEO_CACHE_BYTES * 8 / 10) break
+                if (keepPath.startsWith(item.absolutePath)) continue
+                val size = fileOrDirSize(item)
+                FileUtils.delete(item)
+                totalBytes -= size
+            }
+        }
+    }
+
+    private fun fileOrDirSize(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { fileOrDirSize(it) } ?: 0L
     }
 
     private fun ensureBookInShelf(book: Book, toc: List<BookChapter>?) {

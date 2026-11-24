@@ -147,11 +147,15 @@ object AiChatHistoryStore {
         val messages = baseSession.messages
             .filterNot { message -> message.id == assistantMessageId }
             .toMutableList()
-        if (update.visibleContent.isNotBlank()) {
+        val hasInFlightPayload = update.visibleContent.isNotBlank() ||
+            !update.reasoning.isNullOrBlank() ||
+            update.toolTrace.isNotEmpty() ||
+            update.toolReceipts.isNotEmpty()
+        if (hasInFlightPayload) {
             messages += AiChatMessageSnapshot(
                 id = assistantMessageId,
                 role = AiChatMessageSnapshot.ROLE_ASSISTANT,
-                content = update.visibleContent,
+                content = update.visibleContent.ifBlank { "正在执行工具..." },
                 meta = if (update.pendingReceiptIds.isEmpty()) {
                     "执行中，可恢复"
                 } else {

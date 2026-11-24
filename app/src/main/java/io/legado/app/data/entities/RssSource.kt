@@ -125,15 +125,6 @@ data class RssSource(
         return sourceUrl
     }
 
-    override fun equals(other: Any?): Boolean {
-        if (other is RssSource) {
-            return other.sourceUrl == sourceUrl
-        }
-        return false
-    }
-
-    override fun hashCode() = sourceUrl.hashCode()
-
     fun equal(source: RssSource): Boolean {
         return equal(sourceUrl, source.sourceUrl)
                 && equal(sourceName, source.sourceName)

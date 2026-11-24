@@ -2,23 +2,29 @@ package io.legado.app.ui.config.translate
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -351,13 +358,17 @@ internal fun HyMtOfflineModelSection(
     selectedModelId: String,
     onSelectModel: (String) -> Unit,
     onImportHyMtGguf: (LocalHyMtModelSpec) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopy: (String) -> Unit,
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val downloadStates by LocalHyMtModelManager.downloadStates.collectAsState()
     val installedRevision by LocalHyMtModelManager.installedRevision.collectAsState()
     var mirrorUrl by remember { mutableStateOf(TranslateConfig.hyMtMirrorBaseUrl) }
+    var unloadDelaySec by remember { mutableIntStateOf(TranslateConfig.hyMtUnloadDelaySeconds) }
     val loadedId by LocalHyMtTranslator.loadedModelIdFlow.collectAsState()
+    val unloadCountdown by LocalHyMtTranslator.unloadCountdownFlow.collectAsState()
     val loadedLabel = remember(loadedId) {
         loadedId?.let { id -> LocalHyMtModelManager.findSpec(id)?.badgeLabel ?: id }
     }
@@ -381,25 +392,164 @@ internal fun HyMtOfflineModelSection(
                 arrowIcon = arrowIcon,
                 density = NgFormDensity.COMPACT,
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "存储路径：${LocalHyMtModelManager.modelsRoot.absolutePath}\n支持腾讯 Hy-MT2 与 PFN PLaMo-3 等通用 GGUF 模型，单次翻译完成后自动卸载释放内存；可在引擎列表右上角「+」新增多个端侧引擎绑定不同模型以对比译文。",
-                color = Color(NgTheme.colors.onSurfaceVariant),
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-            )
             Spacer(Modifier.height(10.dp))
-            NgFormActionButton(
-                text = if (loadedLabel == null) "当前未加载端侧 GGUF 模型" else "释放已加载模型 ($loadedLabel)",
-                onClick = {
-                    LocalHyMtTranslator.unloadAsync()
-                    onToast("已释放端侧大模型内存")
-                },
-                enabled = loadedId != null,
-                modifier = Modifier.fillMaxWidth(),
-                variant = NgButtonVariant.OUTLINE,
-                appearance = NgFormActionButtonAppearance.SURFACE_CARD,
-            )
+            val statusShape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp)
+            val countdownSec = ((unloadCountdown.remainingMs + 999L) / 1000L).coerceAtLeast(0L)
+            val releaseButtonLabel = when {
+                loadedLabel == null -> "当前未加载端侧 GGUF 模型"
+                unloadCountdown.active -> "释放已加载模型 ($loadedLabel · ${countdownSec}s后释放)"
+                else -> "释放已加载模型 ($loadedLabel)"
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(statusShape)
+                    .background(Color(NgTheme.colors.background))
+                    .border(
+                        width = 0.8.dp,
+                        color = if (loadedId != null) {
+                            Color(NgTheme.colors.primary).copy(alpha = 0.45f)
+                        } else {
+                            colorResource(R.color.ng_translucent_management_card_stroke)
+                        },
+                        shape = statusShape,
+                    )
+                    .clickable(enabled = loadedId != null) {
+                        LocalHyMtTranslator.unloadAsync()
+                        onToast("已释放端侧大模型内存")
+                    },
+            ) {
+                if (loadedId != null && unloadCountdown.active) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(unloadCountdown.progress)
+                            .background(Color(NgTheme.colors.primary).copy(alpha = 0.16f)),
+                    )
+                    LinearProgressIndicator(
+                        progress = { unloadCountdown.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .align(Alignment.BottomStart),
+                        color = Color(NgTheme.colors.primary),
+                        trackColor = Color(NgTheme.colors.primary).copy(alpha = 0.12f),
+                    )
+                }
+                Text(
+                    text = releaseButtonLabel,
+                    color = if (loadedId != null) {
+                        Color(NgTheme.colors.primary)
+                    } else {
+                        Color(NgTheme.colors.onSurfaceVariant)
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 12.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            val stepperShape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(stepperShape)
+                    .background(Color(NgTheme.colors.background))
+                    .border(
+                        width = 0.6.dp,
+                        color = colorResource(R.color.ng_translucent_management_card_stroke),
+                        shape = stepperShape,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "延时退出内存",
+                        color = Color(NgTheme.colors.onSurface),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = if (unloadDelaySec == 0) "翻译完成立即退出" else "空闲 ${unloadDelaySec} 秒后自动释放",
+                        color = Color(NgTheme.colors.onSurfaceVariant),
+                        fontSize = 11.sp,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val stepBtnShape = RoundedCornerShape(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(stepBtnShape)
+                            .background(Color(NgTheme.colors.primary).copy(alpha = 0.12f))
+                            .clickable {
+                                val next = unloadDelaySec + TranslateConfig.HYMT_UNLOAD_DELAY_STEP_SECONDS
+                                unloadDelaySec = next
+                                TranslateConfig.hyMtUnloadDelaySeconds = next
+                                if (loadedId != null && unloadCountdown.active) {
+                                    LocalHyMtTranslator.scheduleUnloadAfterSession(next)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "+",
+                            color = Color(NgTheme.colors.primary),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = "${unloadDelaySec}秒",
+                        color = Color(NgTheme.colors.onSurface),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    val canDecrease = unloadDelaySec > 0
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(stepBtnShape)
+                            .background(
+                                if (canDecrease) {
+                                    Color(NgTheme.colors.primary).copy(alpha = 0.12f)
+                                } else {
+                                    Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.08f)
+                                }
+                            )
+                            .clickable(enabled = canDecrease) {
+                                val next = (unloadDelaySec - TranslateConfig.HYMT_UNLOAD_DELAY_STEP_SECONDS)
+                                    .coerceAtLeast(0)
+                                unloadDelaySec = next
+                                TranslateConfig.hyMtUnloadDelaySeconds = next
+                                if (loadedId != null && unloadCountdown.active) {
+                                    LocalHyMtTranslator.scheduleUnloadAfterSession(next)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "-",
+                            color = if (canDecrease) {
+                                Color(NgTheme.colors.primary)
+                            } else {
+                                Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.45f)
+                            },
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
 
         LocalHyMtModelManager.catalog.forEach { spec ->
@@ -412,8 +562,67 @@ internal fun HyMtOfflineModelSection(
             val dlState = downloadStates[spec.id]
             val isLoaded = spec.id == loadedId
             val isSelected = spec.id == selectedModelId
+            val downloadLink = remember(spec.id, mirrorUrl) {
+                LocalHyMtModelManager.downloadUrl(spec, mirrorUrl)
+            }
 
-            TranslateSectionCard(spec.name) {
+            TranslateSectionCard(
+                title = spec.name,
+                titleTrailing = if (downloadLink != null) {
+                    {
+                        val chipShape = RoundedCornerShape(8.dp)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(Color(NgTheme.colors.primary).copy(alpha = 0.10f))
+                                    .clickable {
+                                        onCopy(downloadLink)
+                                        onToast("已复制下载链接")
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_copy),
+                                    contentDescription = "复制下载链接",
+                                    tint = Color(NgTheme.colors.primary),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = "复制链接",
+                                    color = Color(NgTheme.colors.primary),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(Color(NgTheme.colors.primary).copy(alpha = 0.10f))
+                                    .clickable {
+                                        onOpenUrl(downloadLink)
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "浏览器",
+                                    color = Color(NgTheme.colors.primary),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
+            ) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

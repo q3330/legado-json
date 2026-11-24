@@ -42,7 +42,8 @@ https://api.example.com/search,{"method":"POST","headers":{"Content-Type":"appli
 | `body` | string | POST 请求体 |
 | `headers` | object | 请求头（如 `Referer`、`X-Requested-With`、`Authorization`） |
 | `charset` | string | 指定请求参数编码与响应解码字符集，如 `"GBK"`、`"GB2312"`、`"BIG5"`、`"UTF-8"` |
-| `webView` | boolean | `true` 时通过 Android WebView 渲染页面后再读取 DOM / 嗅探资源 |
+| `webView` | boolean | `true` 时通过 Android WebView 渲染页面后再读取 DOM / 嗅探资源，可绕过 Cloudflare 5秒盾、JS 挑战及 WAF 403 拦截 |
+| `webViewDelayTime` | number | 配合 `webView:true`，页面加载完成后额外等待的毫秒数（如 `3500` 等待 5秒盾 / JS 挑战跳转完成） |
 | `js` | string | 配合 `webView:true`，页面加载后执行的 JS |
 | `retry` | number | 失败重试次数 |
 | `type` | string | 指定特殊内容类型（如 `"video"` 等，一般配合规则使用） |
@@ -65,7 +66,12 @@ https://www.example.com/search.php?searchkey={{java.encode(key, 'gbk')}},{"chars
 ```
 2. **`enabledCookieJar`**：若站点依赖登录态、年龄确认 Cookie（如 `age_verified=1`）或 Cloudflare `cf_clearance`，务必设为 `true`。
 3. **`concurrentRate`**：对容易 429/503 的站点设置请求间隔，如 `"1/1000"`（每秒最多 1 次）。
-4. **遇 JS 跳转或 403/Cloudflare**：
-   - 先用 `book_source_webview_capture`（`mode="webview"`）测试 WebView 能否正常渲染并获得内容；
-   - 若需要用户手动过人机验证，可填写 `loginUrl`（如指向搜索页或首页），并在 `bookSourceComment` 说明需先点击登录过验证。
+4. **遇 Cloudflare 5秒盾、JS 挑战、各种人机验证或 403/503 防火墙**：
+   - 普通 HTTP 请求（Jsoup）容易直接返回 403 或验证页面；应用底层已默认启用 **Cronet** 提供真实浏览器 TLS 指纹，对于仍校验 JS 执行或 Cookie 挑战的站点，**必须使用 `{"webView": true}`**；
+   - 在 `book_source_fetch_html` 中可传 `use_web_view=true`（工具检测到 403/Cloudflare 时也会自动切换 WebView 并标记 `auto_upgraded_to_webview=true`）；
+   - **在书源规则中持久化 `{"webView": true}`**：
+     - `searchUrl` 示例：`https://example.com/search?q={{key}},{"webView":true}`
+     - `exploreUrl` 示例：`热门::https://example.com/hot/{{page}},{"webView":true}`
+     - `bookUrl` / `tocUrl` / `chapterUrl` 示例：在提取规则末尾加上 `##$##,{"webView":true}`（如 `a@href##$##,{"webView":true}`），同时开启 `"enabledCookieJar": true` 以复用 WebView 通过验证后写入的 `cf_clearance` 等 Cookie；
+   - 若需要用户手动点击过人机验证，填写 `loginUrl`（指向首页或搜索页），并在 `bookSourceComment` 说明需先点击登录过验证。
    - 如需清理旧 Cookie 重新挑战，可在规则/JS 中调用 `cookie.removeCookie(baseUrl)`。

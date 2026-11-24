@@ -105,11 +105,12 @@ val okHttpClient: OkHttpClient by lazy {
             cachedAddress ?: Dns.SYSTEM.lookup(hostname)
         }
     }
-    if (AppConfig.isCronet) {
-        if (Cronet.loader?.install() == true) {
-            Cronet.interceptor?.let {
-                builder.addInterceptor(it)
-            }
+    builder.addInterceptor { chain ->
+        val cronetInterceptor = Cronet.interceptor
+        if (AppConfig.isCronet && cronetInterceptor != null && Cronet.loader?.install() == true) {
+            cronetInterceptor.intercept(chain)
+        } else {
+            chain.proceed(chain.request())
         }
     }
     builder.addInterceptor(DecompressInterceptor)

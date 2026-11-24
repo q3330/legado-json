@@ -130,7 +130,7 @@ class AdvancedConfigFragment : BaseFragment(R.layout.fragment_advanced_config),
     private fun refreshContent() {
         screenState = AdvancedConfigScreenState(
             userAgent = AppConfig.userAgent,
-            cronet = getPrefBoolean(PreferKey.cronet, false),
+            cronet = getPrefBoolean(PreferKey.cronet, true),
             antiAlias = getPrefBoolean(PreferKey.antiAlias, false),
             threadCount = AppConfig.threadCount,
             recordLog = getPrefBoolean(PreferKey.recordLog, false),

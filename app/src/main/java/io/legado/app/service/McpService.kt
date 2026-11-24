@@ -58,6 +58,8 @@ class McpService : BaseService() {
 
     private var mcpHttpServer: McpHttpServer? = null
     @Volatile
+    private var currentBindHost: String? = LOOPBACK_HOST
+    @Volatile
     private var notificationText = appCtx.getString(R.string.service_starting)
     private val networkChangedListener by lazy {
         NetworkChangedListener(this)
@@ -68,9 +70,18 @@ class McpService : BaseService() {
         isRun = true
         networkChangedListener.register()
         networkChangedListener.onNetworkChanged = {
-            updateHostAddress()
-            startForegroundNotification()
-            postEvent(EventBus.MCP_SERVICE, hostAddress)
+            val desiredBindHost = if (AppConfig.mcpLocalOnly || resolveLanAddresses().isEmpty()) {
+                LOOPBACK_HOST
+            } else {
+                null
+            }
+            if (desiredBindHost != currentBindHost) {
+                upMcpServer()
+            } else {
+                updateHostAddress()
+                startForegroundNotification()
+                postEvent(EventBus.MCP_SERVICE, hostAddress)
+            }
         }
     }
 
@@ -104,6 +115,7 @@ class McpService : BaseService() {
         } else {
             null
         }
+        currentBindHost = bindHost
         mcpHttpServer = McpHttpServer(bindHost, port)
         try {
             mcpHttpServer?.start()

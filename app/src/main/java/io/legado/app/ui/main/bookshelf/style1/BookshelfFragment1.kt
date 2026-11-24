@@ -28,6 +28,7 @@ import io.legado.app.help.config.BookshelfTopBarStyle
 import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.help.translate.TranslateHistoryStore
 import io.legado.app.ui.book.group.GroupManageDialog
+import io.legado.app.ui.book.readRecord.BrowseHistoryActivity
 import io.legado.app.ui.book.info.BookInfoActivity
 import io.legado.app.ui.book.manage.BookshelfManageActivity
 import io.legado.app.ui.book.search.SearchActivity
@@ -220,6 +221,9 @@ class BookshelfFragment1() : BaseBookshelfFragment(R.layout.fragment_bookshelf1)
                     dockSearchPosition = dockSearchPosition,
                     isTranslating = isTranslatingBooks,
                     onTranslateBooks = ::translateCurrentBooksOnce,
+                    onHistoryClick = {
+                        startActivity<BrowseHistoryActivity>()
+                    },
                     onSearchClick = {
                         SearchActivity.start(requireContext(), null)
                     },

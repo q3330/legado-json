@@ -73,6 +73,7 @@ internal fun ExploreTopBar(
     onOpenSourcePicker: () -> Unit = {},
     onTranslateBooks: () -> Unit = {},
     onToggleCategories: () -> Unit = {},
+    onDismissCategories: () -> Unit = {},
     onCategoryAnchorPosition: (Float) -> Unit = {},
     onToggleModernStyle: () -> Unit,
     onQueryChange: (String) -> Unit,
@@ -264,7 +265,10 @@ internal fun ExploreTopBar(
         Spacer(Modifier.width(spacerWidth))
         Box {
             NgSearchBarActionButton(
-                onClick = menuState::onAnchorClick,
+                onClick = {
+                    onDismissCategories()
+                    menuState.onAnchorClick()
+                },
                 contentDescription = stringResource(R.string.group),
             )
             NgExpandableActionMenu(

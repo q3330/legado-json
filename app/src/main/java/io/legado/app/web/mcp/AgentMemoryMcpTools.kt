@@ -186,9 +186,24 @@ object AgentMemoryMcpTools {
                 normalizedData = mapOf("enabled" to false)
             )
         }
-        val id = arguments.get("id").asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-            ?: UUID.randomUUID().toString()
-        val existing = appDb.agentMemoryDao.get(id)
+        val requestedId = arguments.get("id").asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        val existingById = requestedId?.let { appDb.agentMemoryDao.get(it) }
+        val existingByKey = if (existingById == null && requestedId == null) {
+            val sType = arguments.get("scope_type").asStringOrNull()?.trim().orEmpty()
+            val sKey = arguments.get("scope_key").asStringOrNull()?.trim().orEmpty()
+            val dom = arguments.get("domain").asStringOrNull()?.trim().orEmpty()
+            val mType = arguments.get("memory_type").asStringOrNull()?.trim().orEmpty()
+            val title = arguments.get("title").asStringOrNull()?.trim().orEmpty()
+            if (sType.isNotEmpty() && title.isNotEmpty()) {
+                appDb.agentMemoryDao.findActiveByNaturalKey(sType, sKey, dom, mType, title)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val existing = existingById ?: existingByKey
+        val id = existing?.id ?: requestedId ?: UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val memory = buildMemory(arguments, id, existing, now)
         memory.validateExecutionPolicy(executionContext, McpMemoryOperation.WRITE)
@@ -208,8 +223,11 @@ object AgentMemoryMcpTools {
             ok = true,
             upstreamEndpoint = "native://agentMemory/upsert",
             normalizedData = mapOf(
+                "id" to id,
                 "created" to (existing == null),
-                "memory" to appDb.agentMemoryDao.get(id)?.toMcpMap(),
+                "title" to memory.title,
+                "scope_type" to memory.scopeType,
+                "scope_key" to memory.scopeKey,
                 "acknowledged_receipt_ids" to acknowledgedReceiptIds
             )
         )

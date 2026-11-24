@@ -750,9 +750,6 @@ class AiChatClient {
                         receipt = receipt
                     )
                 ))
-                if (receipt.acknowledgedReceiptIds.isNotEmpty()) {
-                    requestMessages.removeRuntimeNotices()
-                }
                 val modelToolContent = if (storedArtifact == null) {
                     AiModelToolContent.format(result, call.toolName, modelResultCharBudget)
                 } else if (AiModelToolContent.isTruncatedByApp(boundedModelToolContent)) {
@@ -870,9 +867,10 @@ class AiChatClient {
         }
         val officialUsageReachedThreshold =
             calibration?.contextTokens?.let { it >= usage.thresholdTokens } == true
+        val estimatedReachedThreshold = usage.estimatedTokens >= usage.thresholdTokens
         val hardWindowGuard = usage.contextWindowTokens * HARD_WINDOW_GUARD_PERCENT / 100
         val predictedNearWindowLimit = usage.estimatedTokens >= hardWindowGuard
-        if (!force && !officialUsageReachedThreshold && !predictedNearWindowLimit) return null
+        if (!force && !officialUsageReachedThreshold && !estimatedReachedThreshold && !predictedNearWindowLimit) return null
 
         val hookEffects = beforeCompaction()
         messages.applyHookEffects(hookEffects)
@@ -1007,9 +1005,14 @@ class AiChatClient {
     }
 
     fun newSystemMessage(): JsonObject {
+        val content = if (AiConfig.memoryEnabled) {
+            "$AGENT_SYSTEM_PROMPT\n\n$AGENT_MEMORY_SYSTEM_PROMPT"
+        } else {
+            AGENT_SYSTEM_PROMPT
+        }
         return JsonObject().apply {
             addProperty("role", "system")
-            addProperty("content", AGENT_SYSTEM_PROMPT)
+            addProperty("content", content)
         }
     }
 
@@ -1133,11 +1136,39 @@ class AiChatClient {
         stream: Boolean
     ): JsonObject {
         val reasoningOptions = setting.reasoningOptions(model.id)
+        val lastToolIndices = messages.indices.filter { messages[it].stringOrNull("role") == "tool" }
+            .takeLast(4)
+            .toHashSet()
+        val lastAssistantWithToolsIndex = messages.indexOfLast {
+            it.stringOrNull("role") == "assistant" && it.arrayOrNull("tool_calls")?.size()?.let { s -> s > 0 } == true
+        }
+        val effectiveTools = if (AiConfig.memoryEnabled) {
+            tools
+        } else {
+            tools.filterNot { tool ->
+                val fnName = tool.objectOrNull("function")?.stringOrNull("name").orEmpty()
+                fnName.startsWith("agent_memory_")
+            }
+        }
         return JsonObject().apply {
             addProperty("model", model.id)
             add("messages", JsonArray().apply {
-                messages.forEach { message ->
-                    add(AiChatContextManager.providerMessage(message))
+                messages.forEachIndexed { idx, message ->
+                    val projected = AiChatContextManager.providerMessage(message)
+                    val role = projected.stringOrNull("role")
+                    // 仅保留当前活动工具调用轮次的 reasoning_content，剥离历史思考链以大幅节省 Token
+                    if (role == "assistant" && idx != lastAssistantWithToolsIndex) {
+                        projected.remove("reasoning_content")
+                    }
+                    // 对较早的大体积工具返回（如 HTML 抓取结果）做轻量摘要裁剪，避免多步循环 O(N^2) 重复上传
+                    if (role == "tool" && idx !in lastToolIndices) {
+                        val content = projected.stringOrNull("content").orEmpty()
+                        if (content.length > 3_000) {
+                            val compacted = compactHistoricalToolContent(content)
+                            projected.addProperty("content", compacted)
+                        }
+                    }
+                    add(projected)
                 }
             })
             params.temperature?.let { addProperty("temperature", it) }
@@ -1149,13 +1180,26 @@ class AiChatClient {
                 })
             }
             addReasoningParams(params, reasoningOptions)
-            if (tools.isNotEmpty()) {
+            if (effectiveTools.isNotEmpty()) {
                 add("tools", JsonArray().apply {
-                    tools.forEach { tool ->
+                    effectiveTools.forEach { tool ->
                         add(tool.deepCopy())
                     }
                 })
             }
+        }
+    }
+
+    private fun compactHistoricalToolContent(content: String): String {
+        val receiptMatch = Regex(""""receipt_id"\s*:\s*"([^"]+)"""").find(content)
+        val receiptHint = receiptMatch?.groupValues?.getOrNull(1)?.let { " (receipt_id=$it)" }.orEmpty()
+        return buildString {
+            append(content.take(800))
+            append("\n...[历史工具输出已精简，原始长度 ")
+            append(content.length)
+            append(" 字符")
+            append(receiptHint)
+            append("]...")
         }
     }
 
@@ -1755,18 +1799,14 @@ class AiChatClient {
               }
             }
             ```
+        """.trimIndent()
 
-            记忆系统：
-            - 记忆属于 AI 助手功能，不属于某个 Skill。
+        private val AGENT_MEMORY_SYSTEM_PROMPT = """
+            记忆系统（当前已开启，无需额外调用 agent_memory_status_get 检查开关）：
             - 普通临时推理不强制保存记忆；用户请求或当前活动 Skill 明确要求持久语义档案时，使用通用记忆接口。
-            - 查询或写入前先调用 agent_memory_status_get 检查开关。
-            - 如果 enabled=false，不要调用任何记忆检索或写入工具。
-            - 如果 enabled=true，并且任务有明确对象，先用 agent_memory_search 检索该对象相关记忆。scope_key 优先使用稳定自然键，例如书名+作者、书源名称+关键地址；不要只依赖易变化的 bookUrl。
-            - agent_memory_upsert 保存单条持久语义；agent_memory_batch_upsert 在一个事务中保存一组相关语义。已有记忆必须复用搜索结果中的 id，避免重复创建。
-            - 记忆写入仍受本地 capability 和确认策略约束；不得通过其它存储或伪装参数绕过权限。
-            - Skill 的人物、关系、事实、分析与进度等业务语义若需跨轮次复用，应保存在 AgentMemory；不要同时维护另一份 Skill 专用档案。
-            - 不要把角色卡、书籍、书源、规则等业务写入工具当作记忆工具。
-            - 保存内容要短，记录对象、业务域、已应用结果、采样范围或后续建议，避免存入整段原文。
+            - 任务有明确对象时，先用 agent_memory_search 检索该对象相关记忆。scope_key 优先使用稳定自然键（如书名+作者、书源名称+域名）。
+            - agent_memory_upsert / agent_memory_batch_upsert 保存持久语义，已有记忆必须复用搜索结果中的 id，避免重复创建。
+            - 保存内容要简短，记录对象、业务域、已应用结果或后续建议，避免存入整段原文。
         """.trimIndent()
 
     }

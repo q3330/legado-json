@@ -145,6 +145,7 @@ internal data class BookInfoUiState(
     val deleteDialogVisible: Boolean = false,
     val deleteOriginal: Boolean = false,
     val deleteAlertEnabled: Boolean = true,
+    val largeCoverLayout: Boolean = true,
     val fileDialog: BookInfoFileDialogState? = null,
 )
 
@@ -206,6 +207,7 @@ internal enum class BookInfoMenuAction(val itemId: Int) {
     NetworkLog(0x7310),
     AutoLoadOtherWorks(0x7311),
     Settings(0x7312),
+    LargeCoverLayout(0x7313),
     ;
 
     companion object {
@@ -610,6 +612,71 @@ private fun BookInfoHeroCard(
     variant: BookInfoHeroVariant = BookInfoHeroVariant.PORTRAIT,
 ) {
     val landscape = variant == BookInfoHeroVariant.LANDSCAPE
+    if (state.largeCoverLayout) {
+        BookInfoCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                NgBookCover(
+                    book = book,
+                    coverRadius = 12,
+                    contentDescription = stringResource(R.string.img_cover),
+                    revision = state.coverRevision,
+                    modifier = Modifier
+                        .size(
+                            width = if (landscape) 168.dp else 188.dp,
+                            height = if (landscape) 224.dp else 252.dp,
+                        )
+                        .combinedClickable(
+                            onClick = { onEvent(BookInfoUiEvent.CoverClick) },
+                            onLongClick = { onEvent(BookInfoUiEvent.CoverLongClick) },
+                        ),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = state.displayBookName?.takeIf { it.isNotBlank() } ?: book.name,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(iterations = Int.MAX_VALUE)
+                        .combinedClickable(
+                            onClick = { onEvent(BookInfoUiEvent.NameClick) },
+                            onLongClick = { onEvent(BookInfoUiEvent.NameLongClick) },
+                        ),
+                    color = colorResource(R.color.primaryText),
+                    fontSize = if (landscape) 19.sp else 18.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                val authorText = book.getRealAuthor()
+                if (authorText.isNotBlank()) {
+                    Text(
+                        text = authorText,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .combinedClickable(
+                                onClick = { onEvent(BookInfoUiEvent.AuthorClick) },
+                                onLongClick = { onEvent(BookInfoUiEvent.AuthorLongClick) },
+                            ),
+                        color = colorResource(R.color.tv_text_summary),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+                if (state.tags.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    BookInfoTags(tags = state.tags, onEvent = onEvent)
+                }
+            }
+        }
+        return
+    }
     BookInfoCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             NgBookCover(

@@ -79,6 +79,7 @@ import io.legado.app.data.entities.rule.ExploreKind
 import io.legado.app.data.entities.rule.ExploreKind.Type
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.translate.BookTitleTranslator
+import io.legado.app.help.translate.CategoryDictionaryStore
 import io.legado.app.help.translate.TranslateHistoryStore
 import io.legado.app.ui.book.search.SearchBookCover
 import io.legado.app.ui.book.search.SearchCoverBitmapCache
@@ -149,11 +150,15 @@ internal fun ExploreShowScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             ExploreShowTopBar(
                 sourceName = state.sourceName,
-                isLoading = state.isKindsLoading && !state.isRefreshing,
                 isTranslating = state.isTranslating,
-                onBack = onBack,
-                onTranslateBooks = onTranslateBooks,
-                onRefresh = onRefresh,
+                onBack = {
+                    categoriesExpanded = false
+                    onBack()
+                },
+                onTranslateBooks = {
+                    categoriesExpanded = false
+                    onTranslateBooks()
+                },
                 categoriesExpanded = categoriesExpanded,
                 onToggleCategories = { categoriesExpanded = !categoriesExpanded },
                 onCategoryAnchorPosition = { categoryAnchorX = it }
@@ -165,6 +170,11 @@ internal fun ExploreShowScreen(
                 categoriesExpanded = categoriesExpanded,
                 onCategoriesExpandedChange = { categoriesExpanded = it },
                 categoryAnchorX = categoryAnchorX,
+                onRefresh = {
+                    categoriesExpanded = false
+                    onRefresh()
+                },
+                isRefreshing = state.isRefreshing || state.isKindsLoading,
                 onRefreshKinds = onRefreshKinds,
                 onSelectKind = onSelectKind,
                 onLayoutModeChange = onLayoutModeChange,
@@ -188,6 +198,8 @@ internal fun ExploreShowContentCard(
     categoriesExpanded: Boolean,
     onCategoriesExpandedChange: (Boolean) -> Unit,
     categoryAnchorX: Float?,
+    onRefresh: (() -> Unit)? = null,
+    isRefreshing: Boolean = false,
     onRefreshKinds: () -> Unit,
     onSelectKind: (ExploreKind) -> Unit,
     onLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
@@ -213,17 +225,17 @@ internal fun ExploreShowContentCard(
         }
     val cacheRevision by BookTitleTranslator.cacheRevision.collectAsState()
     val historyBooks by TranslateHistoryStore.booksFlow.collectAsState()
+    val dictRevision by CategoryDictionaryStore.revisionFlow.collectAsState()
+    val enabledDictSources by CategoryDictionaryStore.enabledSourcesFlow.collectAsState()
     val scope = rememberCoroutineScope()
-    val translatedCategoryLabels = remember(state.source?.bookSourceUrl) {
-        mutableStateMapOf<String, String>()
+    LaunchedEffect(Unit) {
+        CategoryDictionaryStore.ensureLoaded()
     }
-    var isTranslatingCategories by remember(state.source?.bookSourceUrl) { mutableStateOf(false) }
-    var categoryTranslateJob by remember(state.source?.bookSourceUrl) { mutableStateOf<Job?>(null) }
-    DisposableEffect(state.source?.bookSourceUrl) {
-        onDispose {
-            categoryTranslateJob?.cancel()
-            categoryTranslateJob = null
-        }
+    val sourceUrlKey = state.source?.bookSourceUrl.orEmpty()
+    val sourceDisplayName = state.sourceName.ifBlank { state.source?.bookSourceName.orEmpty() }
+    val categoryTranslateEnabled = remember(sourceUrlKey, enabledDictSources) {
+        sourceUrlKey.isNotBlank() &&
+            CategoryDictionaryStore.sourceToggleKey("book", sourceUrlKey) in enabledDictSources
     }
     val allCategoryLabels = remember(state.kinds, state.selectedKind, kindSections) {
         buildList {
@@ -237,58 +249,28 @@ internal fun ExploreShowContentCard(
             }
         }.distinct()
     }
-    LaunchedEffect(allCategoryLabels, cacheRevision) {
-        allCategoryLabels.forEach { label ->
-            val cached = BookTitleTranslator.getCached(label)
-            if (cached != null) {
-                translatedCategoryLabels[label] = cached
+    val onToggleCategoryTranslate: () -> Unit = {
+        if (sourceUrlKey.isNotBlank()) {
+            if (categoryTranslateEnabled) {
+                CategoryDictionaryStore.disableSource("book", sourceUrlKey)
             } else {
-                translatedCategoryLabels.remove(label)
+                CategoryDictionaryStore.enableAndMatchSource(
+                    sourceType = "book",
+                    sourceKey = sourceUrlKey,
+                    sourceName = sourceDisplayName,
+                    labels = allCategoryLabels,
+                )
             }
         }
     }
-    val onTranslateCategories: () -> Unit = {
-        if (categoryTranslateJob?.isActive == true) {
-            categoryTranslateJob?.cancel()
-            categoryTranslateJob = null
-            isTranslatingCategories = false
-        } else {
-            val cachedNow = buildMap {
-                allCategoryLabels.forEach { label ->
-                    BookTitleTranslator.getCached(label)?.let { put(label, it) }
-                }
+    val translateCategoryLabel: (String) -> String = remember(categoryTranslateEnabled, dictRevision) {
+        { raw: String ->
+            val clean = sanitizeExploreDetailLabel(raw)
+            if (categoryTranslateEnabled && clean.isNotBlank()) {
+                CategoryDictionaryStore.lookupTranslation(clean) ?: clean
+            } else {
+                clean
             }
-            if (cachedNow.isNotEmpty()) {
-                translatedCategoryLabels.putAll(cachedNow)
-            }
-            val uncached = allCategoryLabels.filter {
-                it !in translatedCategoryLabels && BookTitleTranslator.needsTranslation(it)
-            }
-            if (uncached.isNotEmpty()) {
-                isTranslatingCategories = true
-                categoryTranslateJob = scope.launch {
-                    try {
-                        BookTitleTranslator.withTranslationSession {
-                            uncached.chunked(25).forEach { batch ->
-                                val result = withContext(IO) { BookTitleTranslator.translateBatch(batch) }
-                                if (result.isNotEmpty()) {
-                                    translatedCategoryLabels.putAll(result)
-                                }
-                            }
-                        }
-                    } finally {
-                        isTranslatingCategories = false
-                    }
-                }
-            }
-        }
-    }
-    val translateCategoryLabel: (String) -> String = { raw ->
-        val clean = sanitizeExploreDetailLabel(raw)
-        if (clean.isNotBlank()) {
-            translatedCategoryLabels[clean] ?: BookTitleTranslator.getCached(clean) ?: clean
-        } else {
-            clean
         }
     }
     var categoryLayoutMode by remember {
@@ -397,6 +379,8 @@ internal fun ExploreShowContentCard(
                         (state.hasMore || currentPage < lastBookPage),
                     onPrevious = { navigate(currentPage - 1) },
                     onNext = { navigate(currentPage + 1) },
+                    onRefresh = onRefresh,
+                    isRefreshing = isRefreshing,
                     onLayoutModeChange = onLayoutModeChange
                 )
                 HorizontalDivider(
@@ -548,8 +532,8 @@ internal fun ExploreShowContentCard(
                         categoryLayoutMode = next
                         AppConfig.exploreCategoryLayoutMode = next.value
                     },
-                    isTranslatingCategories = isTranslatingCategories,
-                    onTranslateCategories = onTranslateCategories,
+                    isCategoryTranslateEnabled = categoryTranslateEnabled,
+                    onToggleCategoryTranslate = onToggleCategoryTranslate,
                     translateCategoryLabel = translateCategoryLabel,
                     onSelectKind = onSelectKind,
                     onOpenKind = selectKind,
@@ -570,8 +554,8 @@ private fun ExploreCategoryPanel(
     activeSectionIndex: Int,
     categoryLayoutMode: ExploreShowLayoutMode,
     onCategoryLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
-    isTranslatingCategories: Boolean,
-    onTranslateCategories: () -> Unit,
+    isCategoryTranslateEnabled: Boolean,
+    onToggleCategoryTranslate: () -> Unit,
     translateCategoryLabel: (String) -> String,
     onSelectKind: (ExploreKind) -> Unit,
     onOpenKind: (ExploreKind) -> Unit,
@@ -632,9 +616,10 @@ private fun ExploreCategoryPanel(
                 )
             }
             NgToolbarTranslateButton(
-                isTranslating = isTranslatingCategories,
-                onClick = onTranslateCategories,
-                contentDescription = "翻译分类",
+                isTranslating = false,
+                isActive = isCategoryTranslateEnabled,
+                onClick = onToggleCategoryTranslate,
+                contentDescription = if (isCategoryTranslateEnabled) "关闭分类字典翻译" else "开启分类字典翻译",
                 size = 32.dp,
                 iconSize = 16.dp,
                 cornerRadius = 9.dp,
@@ -769,11 +754,9 @@ private fun ExploreShowUiState.isBookInShelf(book: SearchBook): Boolean {
 @Composable
 private fun ExploreShowTopBar(
     sourceName: String,
-    isLoading: Boolean,
     isTranslating: Boolean,
     onBack: () -> Unit,
     onTranslateBooks: () -> Unit,
-    onRefresh: () -> Unit,
     categoriesExpanded: Boolean,
     onToggleCategories: () -> Unit,
     onCategoryAnchorPosition: (Float) -> Unit
@@ -826,20 +809,6 @@ private fun ExploreShowTopBar(
                     if (categoriesExpanded) Color(NgTheme.colors.primary).copy(alpha = 0.13f)
                     else Color.Transparent, RoundedCornerShape(10.dp))
             )
-            Spacer(Modifier.width(2.dp))
-            if (isLoading) {
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp,
-                        color = contentColor)
-                }
-            } else {
-                ExploreToolbarButton(
-                    iconRes = R.drawable.ic_refresh_black_24dp,
-                    description = stringResource(R.string.refresh_sort),
-                    tint = contentColor,
-                    onClick = onRefresh
-                )
-            }
         }
     }
 }
@@ -1105,6 +1074,8 @@ internal fun ExploreContentToolbar(
     canGoNext: Boolean = false,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
+    onRefresh: (() -> Unit)? = null,
+    isRefreshing: Boolean = false,
     onLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
     showPagination: Boolean = true,
     trailingSummary: String? = null,
@@ -1171,6 +1142,25 @@ internal fun ExploreContentToolbar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (onRefresh != null) {
+            if (isRefreshing) {
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colorResource(R.color.secondaryText),
+                    )
+                }
+            } else {
+                ExploreLayoutButton(
+                    selected = false,
+                    iconRes = R.drawable.ic_refresh_black_24dp,
+                    description = stringResource(R.string.refresh),
+                    onClick = onRefresh,
+                )
+            }
+            Spacer(Modifier.width(2.dp))
         }
         ExploreLayoutModePopupButton(
             layoutMode = layoutMode,

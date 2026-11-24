@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
 @Immutable
 internal data class AdvancedConfigScreenState(
     val userAgent: String = "",
-    val cronet: Boolean = false,
+    val cronet: Boolean = true,
     val antiAlias: Boolean = false,
     val threadCount: Int = THREAD_COUNT_DEFAULT,
     val recordLog: Boolean = false,

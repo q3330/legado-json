@@ -187,7 +187,7 @@ private fun DebugExploreSelectorDialog(
                     .fillMaxWidth()
                     .heightIn(max = 360.dp),
             ) {
-                itemsIndexed(options) { _, (title, url) ->
+                itemsIndexed(options, key = { idx, item -> "${idx}_${item.first}_${item.second}" }) { _, (title, url) ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

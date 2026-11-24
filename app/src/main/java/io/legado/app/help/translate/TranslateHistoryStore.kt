@@ -147,9 +147,23 @@ object TranslateHistoryStore {
                 }
             }
             runCatching {
-                historyFile.writeText(GSON.toJson(snapshot))
+                val json = GSON.toJson(snapshot)
+                val tmp = File(historyFile.parentFile, "${historyFile.name}.tmp")
+                tmp.writeText(json)
+                if (!tmp.renameTo(historyFile)) {
+                    historyFile.writeText(json)
+                    tmp.delete()
+                }
             }
         }
+    }
+
+    fun reloadFromDisk() {
+        synchronized(lock) {
+            booksByKey.clear()
+            loaded.set(false)
+        }
+        ensureLoaded()
     }
 
     fun getAllBooks(): List<TranslatedBookHistory> {

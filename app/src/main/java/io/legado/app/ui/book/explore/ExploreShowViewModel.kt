@@ -155,6 +155,7 @@ class ExploreShowViewModel(application: Application) : BaseViewModel(application
 
     fun selectKind(kind: io.legado.app.data.entities.rule.ExploreKind) {
         if (!kind.isOpenableExploreCategory()) return
+        cancelTranslation()
         contentJob?.cancel()
         contentRequestId++
         _uiState.update {
@@ -222,6 +223,7 @@ class ExploreShowViewModel(application: Application) : BaseViewModel(application
     fun refresh() {
         val source = _uiState.value.source ?: return
         if (_uiState.value.isRefreshing) return
+        cancelTranslation()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -317,64 +319,53 @@ class ExploreShowViewModel(application: Application) : BaseViewModel(application
         }
     }
 
-    fun translateCurrentBooksOnce() {
-        if (translateJob?.isActive == true) {
+    fun cancelTranslation() {
+        if (translateJob != null || _uiState.value.isTranslating) {
             translateJob?.cancel()
             translateJob = null
             _uiState.update { it.copy(isTranslating = false) }
+        }
+    }
+
+    fun translateCurrentBooksOnce() {
+        if (translateJob?.isActive == true) {
+            cancelTranslation()
             return
         }
         val stateSnapshot = _uiState.value
         val books = stateSnapshot.books
         if (books.isEmpty()) return
-        val cached = buildMap {
-            books.forEach { book ->
-                val resolved = BookTitleTranslator.resolveBookDisplayName(book.bookUrl, book.name)
-                if (resolved != book.name) {
-                    put(book.name, resolved)
-                }
-            }
-        }
-        val mergedTranslated = if (cached.isNotEmpty()) {
-            val next = stateSnapshot.translatedNames + cached
-            _uiState.update { it.copy(translatedNames = next) }
-            next
-        } else {
-            stateSnapshot.translatedNames
-        }
-        val namesToTranslate = BookTitleTranslator.selectExplorePageBatchToTranslate(
-            books = books,
-            bookPages = stateSnapshot.bookPages,
+        applyCachedBookTitles(books)
+        val afterCache = _uiState.value
+        val firstBatchCheck = BookTitleTranslator.selectExplorePageBatchToTranslate(
+            books = afterCache.books,
+            bookPages = afterCache.bookPages,
             currentPage = currentVisiblePage,
-            firstLoadedPage = stateSnapshot.firstLoadedPage,
-            translatedNames = mergedTranslated,
+            firstLoadedPage = afterCache.firstLoadedPage,
+            translatedNames = afterCache.translatedNames,
         )
-        if (namesToTranslate.isEmpty()) return
+        if (firstBatchCheck.isEmpty()) return
         _uiState.update { it.copy(isTranslating = true) }
         translateJob = viewModelScope.launch(IO) {
             try {
                 BookTitleTranslator.withTranslationSession {
-                    namesToTranslate.chunked(BookTitleTranslator.EXPLORE_TRANSLATE_STEP_SIZE).forEach { batch ->
-                        val translated = BookTitleTranslator.translateBatch(batch) { origin, dst ->
-                            if (dst.isNotBlank() && dst != origin) {
-                                _uiState.value.books.forEach { book ->
-                                    if (book.name == origin) {
-                                        TranslateHistoryStore.recordBookTitle(
-                                            bookKey = book.bookUrl,
-                                            originalTitle = book.name,
-                                            translatedTitle = dst,
-                                        )
-                                    }
-                                }
-                                _uiState.update { state ->
-                                    if (state.translatedNames[origin] == dst) {
-                                        state
-                                    } else {
-                                        state.copy(translatedNames = state.translatedNames + (origin to dst))
-                                    }
-                                }
-                            }
-                        }
+                    val attemptedNames = HashSet<String>()
+                    while (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive != false) {
+                        applyCachedBookTitles(_uiState.value.books)
+                        val current = _uiState.value
+                        val batch = BookTitleTranslator.selectExplorePageBatchToTranslate(
+                            books = current.books,
+                            bookPages = current.bookPages,
+                            currentPage = currentVisiblePage,
+                            firstLoadedPage = current.firstLoadedPage,
+                            translatedNames = current.translatedNames,
+                            attemptedNames = attemptedNames,
+                            batchLimit = BookTitleTranslator.EXPLORE_TRANSLATE_BATCH_SIZE,
+                        )
+                        if (batch.isEmpty()) break
+                        attemptedNames.addAll(batch)
+                        // 合并多组书名为一次翻译需求发送给翻译引擎，待整批返回后再更新书籍列表并继续下一批
+                        val translated = BookTitleTranslator.translateBatch(batch)
                         if (translated.isNotEmpty()) {
                             _uiState.value.books.forEach { book ->
                                 translated[book.name]?.let { translatedTitle ->

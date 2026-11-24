@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import io.legado.app.R
 import io.legado.app.base.BaseFragment
 import io.legado.app.ui.book.toc.rule.TxtTocRuleActivity
+import io.legado.app.ui.config.translate.CategoryDictionaryActivity
 import io.legado.app.ui.config.translate.TranslateConfigActivity
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.dict.rule.DictRuleActivity
@@ -28,6 +29,7 @@ class RuleConfigMenuFragment : BaseFragment(R.layout.fragment_rule_config_menu) 
                         onOpenReplaceRules = { startActivity<ReplaceRuleActivity>() },
                         onOpenDictRules = { startActivity<DictRuleActivity>() },
                         onOpenTranslateConfig = { startActivity<TranslateConfigActivity>() },
+                        onOpenCategoryDictionary = { startActivity<CategoryDictionaryActivity>() },
                     )
                 }
             }

@@ -10,11 +10,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.Request
 import splitties.init.appCtx
 import java.io.File
@@ -58,6 +60,7 @@ object LocalNmtModelManager {
 
     private val scope = CoroutineScope(SupervisorJob() + IO)
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
 
     private val _downloadStates = MutableStateFlow<Map<String, LocalNmtDownloadState>>(emptyMap())
     val downloadStates: StateFlow<Map<String, LocalNmtDownloadState>> = _downloadStates.asStateFlow()
@@ -220,49 +223,58 @@ object LocalNmtModelManager {
                     )
 
                     val request = Request.Builder().url(url).build()
-                    okHttpClient.newCall(request).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            error("下载 $relPath 失败 (HTTP ${resp.code})")
-                        }
-                        val body = resp.body ?: error("响应体为空: $relPath")
-                        val contentLength = body.contentLength()
-                        var downloaded = 0L
-                        var lastUiAt = 0L
-                        body.byteStream().use { input ->
-                            tmpFile.outputStream().use { output ->
-                                val buf = ByteArray(16 * 1024)
-                                while (true) {
-                                    val read = input.read(buf)
-                                    if (read <= 0) break
-                                    output.write(buf, 0, read)
-                                    downloaded += read
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastUiAt >= 200L) {
-                                        lastUiAt = now
-                                        updateState(
-                                            LocalNmtDownloadState(
-                                                modelId = spec.id,
-                                                downloading = true,
-                                                currentFileIndex = index + 1,
-                                                totalFiles = totalFiles,
-                                                currentFileName = relPath.substringAfterLast('/'),
-                                                downloadedBytes = downloaded,
-                                                totalBytes = contentLength,
+                    val call = okHttpClient.newCall(request)
+                    activeCalls[spec.id] = call
+                    try {
+                        call.execute().use { resp ->
+                            ensureActive()
+                            if (!resp.isSuccessful) {
+                                error("下载 $relPath 失败 (HTTP ${resp.code})")
+                            }
+                            val body = resp.body ?: error("响应体为空: $relPath")
+                            val contentLength = body.contentLength()
+                            var downloaded = 0L
+                            var lastUiAt = 0L
+                            body.byteStream().use { input ->
+                                tmpFile.outputStream().use { output ->
+                                    val buf = ByteArray(16 * 1024)
+                                    while (true) {
+                                        ensureActive()
+                                        val read = input.read(buf)
+                                        if (read <= 0) break
+                                        output.write(buf, 0, read)
+                                        downloaded += read
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastUiAt >= 200L) {
+                                            lastUiAt = now
+                                            updateState(
+                                                LocalNmtDownloadState(
+                                                    modelId = spec.id,
+                                                    downloading = true,
+                                                    currentFileIndex = index + 1,
+                                                    totalFiles = totalFiles,
+                                                    currentFileName = relPath.substringAfterLast('/'),
+                                                    downloadedBytes = downloaded,
+                                                    totalBytes = contentLength,
+                                                )
                                             )
-                                        )
+                                        }
                                     }
                                 }
                             }
+                            ensureActive()
+                            if (tmpFile.length() <= 0L) {
+                                tmpFile.delete()
+                                error("文件为空: $relPath")
+                            }
+                            if (targetFile.exists()) targetFile.delete()
+                            if (!tmpFile.renameTo(targetFile)) {
+                                tmpFile.copyTo(targetFile, overwrite = true)
+                                tmpFile.delete()
+                            }
                         }
-                        if (tmpFile.length() <= 0L) {
-                            tmpFile.delete()
-                            error("文件为空: $relPath")
-                        }
-                        if (targetFile.exists()) targetFile.delete()
-                        if (!tmpFile.renameTo(targetFile)) {
-                            tmpFile.copyTo(targetFile, overwrite = true)
-                            tmpFile.delete()
-                        }
+                    } finally {
+                        activeCalls.remove(spec.id, call)
                     }
                 }
                 _downloadStates.update { it - spec.id }
@@ -272,15 +284,20 @@ object LocalNmtModelManager {
                 _downloadStates.update { it - spec.id }
             } catch (e: Throwable) {
                 cleanupTempFiles(dir)
-                AppLog.put("下载离线 NMT 模型失败(${spec.id})：${e.localizedMessage}", e)
-                updateState(
-                    LocalNmtDownloadState(
-                        modelId = spec.id,
-                        downloading = false,
-                        error = e.localizedMessage ?: e.javaClass.simpleName,
+                if (jobs[spec.id]?.isCancelled == true || jobs[spec.id] == null) {
+                    _downloadStates.update { it - spec.id }
+                } else {
+                    AppLog.put("下载离线 NMT 模型失败(${spec.id})：${e.localizedMessage}", e)
+                    updateState(
+                        LocalNmtDownloadState(
+                            modelId = spec.id,
+                            downloading = false,
+                            error = e.localizedMessage ?: e.javaClass.simpleName,
+                        )
                     )
-                )
+                }
             } finally {
+                activeCalls.remove(spec.id)
                 jobs.remove(spec.id)
             }
         }
@@ -288,6 +305,7 @@ object LocalNmtModelManager {
     }
 
     fun cancelDownload(modelId: String) {
+        activeCalls.remove(modelId)?.cancel()
         jobs.remove(modelId)?.cancel()
         cleanupTempFiles(modelDir(modelId))
         _downloadStates.update { it - modelId }

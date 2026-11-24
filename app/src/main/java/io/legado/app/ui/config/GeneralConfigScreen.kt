@@ -48,7 +48,7 @@ internal data class GeneralConfigScreenState(
     val replaceEnableDefault: Boolean = true,
     val showAddToShelfAlert: Boolean = true,
     val updateToVariant: String = "default_version",
-    val autoUpdateVariant: Boolean = true,
+    val autoUpdateVariant: Boolean = false,
     val showMangaUi: Boolean = true,
     val processText: Boolean = true,
     val videoAutoPlay: Boolean = true,

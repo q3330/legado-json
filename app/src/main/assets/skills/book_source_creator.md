@@ -25,6 +25,11 @@ conversation_title: 书源制作与调试
 3. **优先使用草稿调试，不污染正式库**：调试过程中先使用 `source_override` 传入完整或局部草稿，只有当 `book_source_debug` 关键流程全部成功（`success == true`）后，才调用 `book_source_save` 持久化（若用户明确要求只输出 JSON，可仅输出合规 JSON 数组）。
 4. **注意懒加载图片与字符编码**：抓取响应会自动提示 `detectedCharset` 与 `lazyImageAttributes`（如 `data-original`、`data-src`、`data-lazy`）。遇到 GBK/GB2312/BIG5 必须在 URL 选项中声明 `charset`；遇到懒加载封面或漫画图，必须优先提取真实属性并过滤 `loading.gif`/占位图。
 5. **视频书源（`bookSourceType = 4`）硬性要求**：`ruleContent.content`（或配合 `webView=true` + `sourceRegex`）必须解析出**可直接播放的 HTTP/HTTPS 媒体直链或切片地址**（如 `.mp4`、`.m3u8`），不能返回整段网页 HTML。
+6. **反爬、Cloudflare 5秒盾、JS 挑战与防火墙（403/503）强制应对规范**：
+   - 应用底层网络栈默认启用 **Cronet**（Chromium HTTP/2/3 与真实浏览器 TLS 指纹）；
+   - 当目标站点存在 Cloudflare 5秒盾、JS 挑战、各种人机验证或 WAF 防火墙，导致普通 HTTP 请求（Jsoup）返回 `403`、`503` 或验证页面（或工具返回 `auto_upgraded_to_webview == true` / `has_cloudflare_challenge == true`）时：
+     - 抓取阶段：传入 `use_web_view: true` 或在 URL 后附加 `,{"webView":true}`（工具遇到拦截也会自动回退到 WebView 并提示 `recommended_url_option`）；
+     - **书源编写阶段（关键）**：**必须**在生成的书源 JSON 中把 `,{"webView":true}`（需要等待盾跳转时用 `,{"webView":true,"webViewDelayTime":3500}`）写入 `searchUrl`、`exploreUrl`，并在被拦截的 `bookUrl`、`tocUrl`、`chapterUrl` 规则末尾用 `##$##,{"webView":true}` 追加，同时将 `enabledCookieJar` 设为 `true`，避免书源在实际运行中被拦截！
 
 ## 按需加载参考文档（通过 `use_skill` 读取）
 

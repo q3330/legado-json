@@ -74,11 +74,11 @@ class DenseCatalogInteractionTest {
             NgAppTheme(snapshot = snapshot, updateSystemBars = false) {
                 Column {
                     DenseCatalogChapterRow(purchased, purchased.title, true, true, true, true,
-                        Color.Gray, Color.Green, null) { clicked = purchased.title }
+                        Color.Gray, Color.Green, null, onClick = { clicked = purchased.title })
                     DenseCatalogChapterRow(uncached, uncached.title, false, false, true, true,
-                        Color.Gray, Color.Green, null) { clicked = uncached.title }
+                        Color.Gray, Color.Green, null, onClick = { clicked = uncached.title })
                     DenseCatalogChapterRow(volume, volume.title, false, true, true, true,
-                        Color.Gray, Color.Green, true) { clicked = volume.title }
+                        Color.Gray, Color.Green, true, onClick = { clicked = volume.title })
                 }
             }
         }

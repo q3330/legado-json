@@ -49,7 +49,7 @@ class ExplorePageNavigationTest {
             NgAppTheme(snapshot = snapshot, updateSystemBars = false) {
                 ExploreShowScreen(
                     state = state, layoutMode = ExploreShowLayoutMode.GRID,
-                    onBack = {}, onRefresh = {}, onRefreshKinds = {}, onSelectKind = {},
+                    onBack = {}, onRefresh = {}, onTranslateBooks = {}, onRefreshKinds = {}, onSelectKind = {},
                     onLayoutModeChange = {}, onSelectPage = {}, onJumpToPage = {},
                     onLoadNext = {}, onRetryContent = {}, onOpenBook = {}, onShowError = {},
                 )

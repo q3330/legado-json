@@ -126,7 +126,7 @@ class GeneralConfigFragment : BaseFragment(R.layout.fragment_general_config) {
                 PreferKey.updateToVariant,
                 "default_version",
             ) ?: "default_version",
-            autoUpdateVariant = getPrefBoolean("autoUpdateVariant", true),
+            autoUpdateVariant = getPrefBoolean("autoUpdateVariant", false),
             showMangaUi = getPrefBoolean(PreferKey.showMangaUi, true),
             processText = isProcessTextEnabled(),
             videoAutoPlay = VideoPlay.autoPlay,

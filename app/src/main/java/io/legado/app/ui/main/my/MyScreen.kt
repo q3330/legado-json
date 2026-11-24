@@ -77,12 +77,6 @@ private val primaryItems = listOf(
         R.drawable.ic_toc,
     ),
     MyMenuItem(
-        MyMenuAction.RESOURCE_CENTER,
-        R.string.resource_center,
-        R.string.resource_center_summary,
-        R.drawable.ic_resource_center,
-    ),
-    MyMenuItem(
         MyMenuAction.AI,
         R.string.ai_setting,
         R.string.ai_setting_summary,
@@ -108,6 +102,12 @@ private val settingsItems = listOf(
         R.string.appearance_setting,
         R.string.appearance_setting_summary,
         R.drawable.ic_cfg_theme,
+    ),
+    MyMenuItem(
+        MyMenuAction.RESOURCE_CENTER,
+        R.string.resource_center,
+        R.string.resource_center_summary,
+        R.drawable.ic_resource_center,
     ),
     MyMenuItem(
         MyMenuAction.INTERFACE,

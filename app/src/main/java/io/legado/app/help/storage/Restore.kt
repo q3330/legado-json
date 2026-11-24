@@ -348,6 +348,14 @@ object Restore {
                             }
                         }
 
+                        PreferKey.aiProvidersJson -> {
+                            val raw = compatibleValue.toString()
+                            val decrypted = kotlin.runCatching {
+                                aes.decryptStr(raw)
+                            }.getOrNull()?.takeIf { it.trimStart().startsWith("[") || it.trimStart().startsWith("{") }
+                            edit.putString(key, decrypted ?: raw)
+                        }
+
                         else -> when (compatibleValue) {
                             is Int -> edit.putInt(key, compatibleValue)
                             is Boolean -> edit.putBoolean(key, compatibleValue)
@@ -373,6 +381,32 @@ object Restore {
                     }
                 }
                 apply()
+            }
+        }
+        BackupPreferences.open(path, "translateConfig")?.all?.let { map ->
+            appCtx.getSharedPreferences("translate_config", Context.MODE_PRIVATE).edit().apply {
+                map.forEach { (key, value) ->
+                    when (value) {
+                        is Int -> putInt(key, value)
+                        is Boolean -> putBoolean(key, value)
+                        is Long -> putLong(key, value)
+                        is Float -> putFloat(key, value)
+                        is String -> putString(key, value)
+                    }
+                }
+                apply()
+            }
+        }
+        File(path, "category_dictionary.json").takeIf { it.isFile && it.length() > 0L }?.let { src ->
+            runCatching {
+                File(appCtx.filesDir, "category_dictionary.json").writeText(src.readText())
+                io.legado.app.help.translate.CategoryDictionaryStore.reloadFromDisk()
+            }
+        }
+        File(path, "translate_history.json").takeIf { it.isFile && it.length() > 0L }?.let { src ->
+            runCatching {
+                File(appCtx.filesDir, "translate_history.json").writeText(src.readText())
+                io.legado.app.help.translate.TranslateHistoryStore.reloadFromDisk()
             }
         }
         if ((modules == null || BackupModule.READER.id in modules) && !BackupConfig.ignoreReadConfig) ReadBookConfig.apply {

@@ -18,13 +18,22 @@ import splitties.init.appCtx
 /**
  * 端侧翻译大模型（GGUF / llama.cpp：Hy-MT2 / PLaMo-3 / 通用 GGUF）离线推理引擎。
  */
+data class LocalHyMtUnloadCountdown(
+    val totalMs: Long = 0L,
+    val remainingMs: Long = 0L,
+) {
+    val active: Boolean get() = totalMs > 0L && remainingMs > 0L
+    val progress: Float
+        get() = if (totalMs > 0L) (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
 object LocalHyMtTranslator {
 
-    private const val IDLE_UNLOAD_DELAY_MS = 3 * 60 * 1000L
     private const val CONTEXT_SIZE = 2048
     private val PLAMO_TAG_REGEX = Regex("<\\|plamo:[^|>]*\\|>")
     private val PLAMO_STOP_SEQS = listOf("<|plamo:tag|>", "<|plamo:bos|>")
     private val GENERIC_CHAT_STOP_SEQS = listOf("<|im_end|>", "<end_of_turn>", "<|eot_id|>")
+    private val BATCH_LINE_PREFIX_REGEX = Regex("""^\s*(?:\[(\d+)]|【(\d+)】|(\d+)\s*[.、:：)])\s*(.+)$""")
 
     private val mutex = Mutex()
     private val unloadScope = CoroutineScope(SupervisorJob() + IO)
@@ -36,19 +45,71 @@ object LocalHyMtTranslator {
     private val _loadedModelIdFlow = MutableStateFlow<String?>(null)
     val loadedModelIdFlow: StateFlow<String?> = _loadedModelIdFlow.asStateFlow()
 
+    private val _unloadCountdownFlow = MutableStateFlow(LocalHyMtUnloadCountdown())
+    val unloadCountdownFlow: StateFlow<LocalHyMtUnloadCountdown> = _unloadCountdownFlow.asStateFlow()
+
     fun loadedModelId(): String? = activeModelId?.takeIf { HyMtNative.isLoaded() }
 
+    fun cancelScheduledUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
+        _unloadCountdownFlow.value = LocalHyMtUnloadCountdown()
+    }
+
     fun unload() {
+        cancelScheduledUnload()
         HyMtNative.unloadModel()
         activeModelId = null
         _loadedModelIdFlow.value = null
     }
 
     fun unloadAsync() {
-        idleUnloadJob?.cancel()
+        cancelScheduledUnload()
         unloadScope.launch {
             mutex.withLock {
                 unload()
+            }
+        }
+    }
+
+    fun scheduleUnloadAfterSession(delaySeconds: Int = TranslateConfig.hyMtUnloadDelaySeconds) {
+        if (activeModelId == null && !HyMtNative.isLoaded()) {
+            cancelScheduledUnload()
+            return
+        }
+        val clampedSec = delaySeconds.coerceAtLeast(0)
+        if (clampedSec <= 0) {
+            unloadAsync()
+            return
+        }
+        val totalMs = clampedSec * 1000L
+        idleUnloadJob?.cancel()
+        val deadlineMs = System.currentTimeMillis() + totalMs
+        _unloadCountdownFlow.value = LocalHyMtUnloadCountdown(
+            totalMs = totalMs,
+            remainingMs = totalMs,
+        )
+        idleUnloadJob = unloadScope.launch {
+            try {
+                while (true) {
+                    val left = deadlineMs - System.currentTimeMillis()
+                    if (left <= 0L) break
+                    _unloadCountdownFlow.value = LocalHyMtUnloadCountdown(
+                        totalMs = totalMs,
+                        remainingMs = left,
+                    )
+                    delay(minOf(left, 200L))
+                }
+                _unloadCountdownFlow.value = LocalHyMtUnloadCountdown()
+                mutex.withLock {
+                    if (activeModelId != null || HyMtNative.isLoaded()) {
+                        unload()
+                    }
+                }
+            } finally {
+                if (_unloadCountdownFlow.value.totalMs == totalMs && idleUnloadJob?.isActive != true) {
+                    _unloadCountdownFlow.value = LocalHyMtUnloadCountdown()
+                }
             }
         }
     }
@@ -73,62 +134,52 @@ object LocalHyMtTranslator {
         val out = LinkedHashMap<String, String>()
 
         mutex.withLock {
+            cancelScheduledUnload()
             ensureModelLoadedLocked(spec)
             val format = resolveEffectivePromptFormatLocked(spec)
+            val pendingItems = ArrayList<String>()
+            val pendingSrcLangs = ArrayList<String>()
             for (item in texts) {
                 val srcLang = LocalLanguageDetector.detect(item)
                 if (srcLang == tgtFamily) {
                     out[item] = item
                     onItemTranslated?.invoke(item, item)
-                    continue
+                } else {
+                    pendingItems.add(item)
+                    pendingSrcLangs.add(srcLang)
                 }
-                val maxTokens = (item.length * 3 + 48).coerceIn(64, 768)
-                val raw = when (format) {
-                    LocalLlmPromptFormat.PLAMO3_PFML3 -> {
-                        val prompt = buildPlamo3Prompt(item, lang.code)
-                        HyMtNative.generate(
-                            prompt = prompt,
-                            maxTokens = maxTokens,
-                            temperature = 0.0f,
-                            topP = 1.0f,
-                            repeatPenalty = 1.0f,
-                            rawPrompt = true,
-                            stopSequences = PLAMO_STOP_SEQS,
-                        )
-                    }
-                    LocalLlmPromptFormat.HY_MT -> {
-                        val prompt = buildPrompt(item, srcLang, lang.code)
-                        HyMtNative.generate(
-                            prompt = prompt,
-                            maxTokens = maxTokens,
-                            temperature = 0.0f,
-                            topP = 0.6f,
-                            repeatPenalty = 1.05f,
-                            rawPrompt = false,
-                            stopSequences = emptyList(),
-                        )
-                    }
-                    LocalLlmPromptFormat.GENERIC_CHAT,
-                    LocalLlmPromptFormat.AUTO -> {
-                        val prompt = buildPrompt(item, srcLang, lang.code)
-                        HyMtNative.generate(
-                            prompt = prompt,
-                            maxTokens = maxTokens,
-                            temperature = 0.0f,
-                            topP = 0.6f,
-                            repeatPenalty = 1.05f,
-                            rawPrompt = false,
-                            stopSequences = GENERIC_CHAT_STOP_SEQS,
-                        )
+            }
+            if (pendingItems.size > 1) {
+                val dominantSrcLang = pendingSrcLangs.firstOrNull().orEmpty()
+                val batchTranslated = translateMergedBatchLocked(
+                    spec = spec,
+                    items = pendingItems,
+                    srcLang = dominantSrcLang,
+                    targetCode = lang.code,
+                    format = format,
+                )
+                val remaining = ArrayList<Pair<String, String>>()
+                for (i in pendingItems.indices) {
+                    val item = pendingItems[i]
+                    val dst = batchTranslated[item]?.trim().orEmpty()
+                    if (dst.isNotEmpty()) {
+                        out[item] = dst
+                        onItemTranslated?.invoke(item, dst)
+                    } else {
+                        remaining.add(item to pendingSrcLangs[i])
                     }
                 }
-                val cleaned = cleanOutput(raw, format)
-                if (cleaned.isEmpty() && raw.isEmpty()) {
-                    val nativeErr = HyMtNative.lastError()
-                    if (nativeErr.isNotBlank()) {
-                        error("${spec.name} 推理失败：$nativeErr")
+                for ((item, srcLang) in remaining) {
+                    val single = translateSingleItemLocked(spec, item, srcLang, lang.code, format)
+                    if (single.isNotEmpty()) {
+                        out[item] = single
+                        onItemTranslated?.invoke(item, single)
                     }
                 }
+            } else if (pendingItems.size == 1) {
+                val item = pendingItems[0]
+                val srcLang = pendingSrcLangs[0]
+                val cleaned = translateSingleItemLocked(spec, item, srcLang, lang.code, format)
                 if (cleaned.isNotEmpty()) {
                     out[item] = cleaned
                     onItemTranslated?.invoke(item, cleaned)
@@ -139,13 +190,152 @@ object LocalHyMtTranslator {
         return out
     }
 
+    private fun translateSingleItemLocked(
+        spec: LocalHyMtModelSpec,
+        item: String,
+        srcLang: String,
+        targetCode: String,
+        format: LocalLlmPromptFormat,
+    ): String {
+        val maxTokens = (item.length * 3 + 48).coerceIn(64, 768)
+        val raw = runGenerationLocked(
+            prompt = when (format) {
+                LocalLlmPromptFormat.PLAMO3_PFML3 -> buildPlamo3Prompt(item, targetCode)
+                else -> buildPrompt(item, srcLang, targetCode)
+            },
+            maxTokens = maxTokens,
+            format = format,
+        )
+        val cleaned = cleanOutput(raw, format)
+        if (cleaned.isEmpty() && raw.isEmpty()) {
+            val nativeErr = HyMtNative.lastError()
+            if (nativeErr.isNotBlank()) {
+                error("${spec.name} 推理失败：$nativeErr")
+            }
+        }
+        return cleaned
+    }
+
+    private fun translateMergedBatchLocked(
+        spec: LocalHyMtModelSpec,
+        items: List<String>,
+        srcLang: String,
+        targetCode: String,
+        format: LocalLlmPromptFormat,
+    ): Map<String, String> {
+        if (items.isEmpty()) return emptyMap()
+        val sanitized = items.map { it.replace('\r', ' ').replace('\n', ' ').trim() }
+        val numberedText = sanitized.mapIndexed { idx, text -> "[${idx + 1}] $text" }.joinToString("\n")
+        val totalChars = sanitized.sumOf { it.length }
+        val maxTokens = (totalChars * 3 + items.size * 24 + 64).coerceIn(128, 1280)
+        val prompt = when (format) {
+            LocalLlmPromptFormat.PLAMO3_PFML3 -> buildPlamo3Prompt(numberedText, targetCode)
+            else -> buildBatchPrompt(numberedText, srcLang, targetCode)
+        }
+        val raw = runGenerationLocked(
+            prompt = prompt,
+            maxTokens = maxTokens,
+            format = format,
+        )
+        val cleaned = cleanOutput(raw, format)
+        if (cleaned.isEmpty() && raw.isEmpty()) {
+            val nativeErr = HyMtNative.lastError()
+            if (nativeErr.isNotBlank()) {
+                error("${spec.name} 推理失败：$nativeErr")
+            }
+            return emptyMap()
+        }
+        return parseMergedBatchOutput(items, cleaned)
+    }
+
+    private fun runGenerationLocked(
+        prompt: String,
+        maxTokens: Int,
+        format: LocalLlmPromptFormat,
+    ): String = when (format) {
+        LocalLlmPromptFormat.PLAMO3_PFML3 -> HyMtNative.generate(
+            prompt = prompt,
+            maxTokens = maxTokens,
+            temperature = 0.0f,
+            topP = 1.0f,
+            repeatPenalty = 1.0f,
+            rawPrompt = true,
+            stopSequences = PLAMO_STOP_SEQS,
+        )
+        LocalLlmPromptFormat.HY_MT -> HyMtNative.generate(
+            prompt = prompt,
+            maxTokens = maxTokens,
+            temperature = 0.0f,
+            topP = 0.6f,
+            repeatPenalty = 1.05f,
+            rawPrompt = false,
+            stopSequences = emptyList(),
+        )
+        LocalLlmPromptFormat.GENERIC_CHAT,
+        LocalLlmPromptFormat.AUTO -> HyMtNative.generate(
+            prompt = prompt,
+            maxTokens = maxTokens,
+            temperature = 0.0f,
+            topP = 0.6f,
+            repeatPenalty = 1.05f,
+            rawPrompt = false,
+            stopSequences = GENERIC_CHAT_STOP_SEQS,
+        )
+    }
+
+    private fun parseMergedBatchOutput(
+        items: List<String>,
+        cleanedOutput: String,
+    ): Map<String, String> {
+        if (cleanedOutput.isBlank()) return emptyMap()
+        val lines = cleanedOutput.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return emptyMap()
+
+        val result = LinkedHashMap<String, String>(items.size)
+        val numberedMatches = HashMap<Int, String>()
+        for (line in lines) {
+            val match = BATCH_LINE_PREFIX_REGEX.matchEntire(line) ?: continue
+            val idxStr = match.groupValues[1]
+                .ifEmpty { match.groupValues[2] }
+                .ifEmpty { match.groupValues[3] }
+            val idx = idxStr.toIntOrNull() ?: continue
+            val text = match.groupValues[4].trim()
+            if (idx in 1..items.size && text.isNotEmpty()) {
+                numberedMatches[idx - 1] = text
+            }
+        }
+        if (numberedMatches.isNotEmpty()) {
+            for ((i, translated) in numberedMatches) {
+                result[items[i]] = translated
+            }
+            if (result.size == items.size) return result
+        }
+        if (lines.size == items.size) {
+            for (i in items.indices) {
+                val stripped = BATCH_LINE_PREFIX_REGEX.matchEntire(lines[i])?.groupValues?.get(4)?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: lines[i]
+                if (stripped.isNotEmpty()) {
+                    result[items[i]] = stripped
+                }
+            }
+        }
+        return result
+    }
+
     private fun resolveModelSpec(preferredModelId: String): LocalHyMtModelSpec? {
         if (preferredModelId.isNotBlank()) {
             val preferred = LocalHyMtModelManager.findSpec(preferredModelId)
+            if (preferred != null && LocalHyMtModelManager.isInstalled(preferred.id)) {
+                return preferred
+            }
+            val fallback = LocalHyMtModelManager.catalog.firstOrNull { LocalHyMtModelManager.isInstalled(it.id) }
+            if (fallback != null) {
+                return fallback
+            }
             if (preferred != null) {
-                if (LocalHyMtModelManager.isInstalled(preferred.id)) {
-                    return preferred
-                }
                 error("所选模型「${preferred.name}」尚未安装，请先在引擎配置页下载或导入 GGUF")
             }
         }
@@ -206,6 +396,15 @@ object LocalHyMtTranslator {
         }
     }
 
+    private fun buildBatchPrompt(numberedText: String, srcLang: String, targetCode: String): String {
+        val involvesChinese = targetCode.startsWith("zh", ignoreCase = true) || srcLang == "zh"
+        return if (involvesChinese) {
+            "将以下多行编号书名逐行翻译为${zhTargetName(targetCode)}，严格保留每行开头的 [序号] 编号并按原顺序逐行输出，不要合并也不要额外解释：\n\n$numberedText"
+        } else {
+            "Translate each numbered line below into ${enTargetName(targetCode)}. Strictly keep the leading [number] prefix on each line in the same order without any extra explanation:\n\n$numberedText"
+        }
+    }
+
     private fun zhTargetName(code: String): String = when (code.lowercase()) {
         "zh-tw", "zh-hant" -> "繁体中文"
         "zh-cn", "zh-hans", "zh" -> "中文"
@@ -249,14 +448,8 @@ object LocalHyMtTranslator {
     }
 
     private fun scheduleIdleUnloadLocked() {
-        idleUnloadJob?.cancel()
-        idleUnloadJob = unloadScope.launch {
-            delay(IDLE_UNLOAD_DELAY_MS)
-            mutex.withLock {
-                if (activeModelId != null) {
-                    unload()
-                }
-            }
+        if (activeModelId != null) {
+            scheduleUnloadAfterSession()
         }
     }
 

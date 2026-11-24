@@ -20,7 +20,7 @@ static def releaseTime() {
 }
 
 def name = "legado-json"
-def version = "3." + releaseTime()
+def version = "5.26.112203"
 def gitCommitsOutput = ''
 try {
     gitCommitsOutput = 'git rev-list HEAD --count'.execute(null, rootDir).text.trim()
@@ -239,9 +239,7 @@ dependencies {
     implementation(libs.fragment.ktx)
     implementation(libs.preference.ktx)
     implementation(libs.androidx.constraintlayout)
-    implementation(libs.androidx.swiperefreshlayout)
     implementation(libs.androidx.recyclerview)
-    implementation(libs.androidx.viewpager2)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.documentfile)
 

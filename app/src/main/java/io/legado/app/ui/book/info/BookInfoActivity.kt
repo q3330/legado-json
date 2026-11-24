@@ -240,6 +240,7 @@ class BookInfoActivity :
         BookInfoUiState(
             tocText = "",
             deleteAlertEnabled = LocalConfig.bookInfoDeleteAlert,
+            largeCoverLayout = AppConfig.bookInfoLargeCoverLayout,
         ),
         referentialEqualityPolicy(),
     )
@@ -453,6 +454,11 @@ class BookInfoActivity :
                 putPrefBoolean(PreferKey.autoLoadBookOtherWorks, enabled)
                 uiState = uiState.copy(autoLoadOtherWorks = enabled)
                 viewModel.setAutoLoadOtherWorks(enabled)
+            }
+            BookInfoMenuAction.LargeCoverLayout -> {
+                val enabled = !uiState.largeCoverLayout
+                AppConfig.bookInfoLargeCoverLayout = enabled
+                uiState = uiState.copy(largeCoverLayout = enabled)
             }
         }
     }
@@ -762,12 +768,11 @@ class BookInfoActivity :
         val latestTitle = current.latestChapterTitle?.takeIf { !current.isWebFile && it.isNotBlank() }
         val tocTitle = if (chaptersLoaded) current.durChapterTitle?.takeIf { it.isNotBlank() } else null
 
-        val headerToTranslate = buildList {
-            if (BookTitleTranslator.resolveBookDisplayName(targetBookUrl, originBookName) == originBookName &&
-                BookTitleTranslator.needsTranslation(originBookName)
-            ) {
-                add(originBookName)
-            }
+        val bookNameToTranslate = originBookName.takeIf {
+            BookTitleTranslator.resolveBookDisplayName(targetBookUrl, it) == it &&
+                BookTitleTranslator.needsTranslation(it)
+        }
+        val tocTitlesToTranslate = buildList {
             if (latestTitle != null &&
                 TranslateHistoryStore.findOfflineChapterTitle(targetBookUrl, null, latestTitle) == null &&
                 BookTitleTranslator.getCached(latestTitle) == null &&
@@ -803,7 +808,7 @@ class BookInfoActivity :
                 BookTitleTranslator.needsTranslation(name)
         }
 
-        if (headerToTranslate.isEmpty() && introToTranslate == null && otherWorksToTranslate.isEmpty()) {
+        if (bookNameToTranslate == null && introToTranslate == null && tocTitlesToTranslate.isEmpty() && otherWorksToTranslate.isEmpty()) {
             toastOnUi("当前书籍信息已全部翻译")
             return
         }
@@ -812,80 +817,83 @@ class BookInfoActivity :
         bookHeaderTranslateJob = lifecycleScope.launch {
             try {
                 BookTitleTranslator.withTranslationSession {
-                    coroutineScope {
-                        if (headerToTranslate.isNotEmpty()) {
-                            launch(IO) {
-                                val translatedMap = BookTitleTranslator.translateBatch(headerToTranslate)
-                                if (translatedMap.isNotEmpty()) {
-                                    val latestBook = viewModel.getBook(false)
-                                    if (latestBook != null && latestBook.bookUrl == targetBookUrl) {
-                                        val translatedBookName = translatedMap[latestBook.name]
-                                            ?: BookTitleTranslator.resolveBookDisplayName(targetBookUrl, latestBook.name)
-                                                .takeIf { it != latestBook.name }
-                                        if (!translatedBookName.isNullOrBlank()) {
-                                            TranslateHistoryStore.recordBookTitle(
-                                                bookKey = targetBookUrl,
-                                                originalTitle = latestBook.name,
-                                                translatedTitle = translatedBookName,
-                                            )
-                                        }
-                                        withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                            if (viewModel.getBook(false)?.bookUrl == targetBookUrl) {
-                                                applyBookHistoryTranslations(latestBook)
-                                            }
-                                        }
-                                    }
+                    // 1. 书名
+                    if (bookNameToTranslate != null) {
+                        val translatedName = withContext(IO) {
+                            BookTitleTranslator.translateText(bookNameToTranslate)
+                        }
+                        if (!translatedName.isNullOrBlank()) {
+                            TranslateHistoryStore.recordBookTitle(
+                                bookKey = targetBookUrl,
+                                originalTitle = originBookName,
+                                translatedTitle = translatedName,
+                            )
+                            val latestBook = viewModel.getBook(false)
+                            if (latestBook != null && latestBook.bookUrl == targetBookUrl) {
+                                applyBookHistoryTranslations(latestBook)
+                            }
+                        }
+                    }
+
+                    // 2. 简介
+                    if (introToTranslate != null) {
+                        val translatedIntro = withContext(IO) {
+                            BookTitleTranslator.translateText(introToTranslate)
+                        }
+                        if (!translatedIntro.isNullOrBlank()) {
+                            val titleForRecord = BookTitleTranslator.resolveBookDisplayName(
+                                targetBookUrl,
+                                current.name,
+                            ).takeIf { it != current.name }
+                            TranslateHistoryStore.recordBookIntro(
+                                bookKey = targetBookUrl,
+                                originalTitle = current.name,
+                                translatedTitle = titleForRecord,
+                                originalIntro = introToTranslate,
+                                translatedIntro = translatedIntro,
+                            )
+                            if (viewModel.getBook(false)?.bookUrl == targetBookUrl &&
+                                uiState.introRenderMode == BookInfoIntroRenderMode.TEXT
+                            ) {
+                                introTextView.text = translatedIntro
+                            }
+                        }
+                    }
+
+                    // 3. 目录（最新章节/当前章节标题）
+                    if (tocTitlesToTranslate.isNotEmpty()) {
+                        for (titleItem in tocTitlesToTranslate) {
+                            val translatedTitle = withContext(IO) {
+                                BookTitleTranslator.translateText(titleItem)
+                            }
+                            if (!translatedTitle.isNullOrBlank()) {
+                                val latestBook = viewModel.getBook(false)
+                                if (latestBook != null && latestBook.bookUrl == targetBookUrl) {
+                                    applyBookHistoryTranslations(latestBook)
                                 }
                             }
                         }
+                    }
 
-                        if (introToTranslate != null) {
-                            launch(IO) {
-                                val translatedIntro = BookTitleTranslator.translateText(introToTranslate)
-                                if (!translatedIntro.isNullOrBlank()) {
-                                    val titleForRecord = BookTitleTranslator.resolveBookDisplayName(
-                                        targetBookUrl,
-                                        current.name,
-                                    ).takeIf { it != current.name }
-                                    TranslateHistoryStore.recordBookIntro(
-                                        bookKey = targetBookUrl,
-                                        originalTitle = current.name,
-                                        translatedTitle = titleForRecord,
-                                        originalIntro = introToTranslate,
-                                        translatedIntro = translatedIntro,
-                                    )
-                                    withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                        if (viewModel.getBook(false)?.bookUrl == targetBookUrl &&
-                                            uiState.introRenderMode == BookInfoIntroRenderMode.TEXT
-                                        ) {
-                                            introTextView.text = translatedIntro
-                                        }
+                    // 4. 其他作品书名（按每批 4 本依次翻译）
+                    if (otherWorksToTranslate.isNotEmpty()) {
+                        otherWorksToTranslate.chunked(BookTitleTranslator.EXPLORE_TRANSLATE_BATCH_SIZE).forEach { batch ->
+                            val translatedMap = withContext(IO) {
+                                BookTitleTranslator.translateBatch(batch)
+                            }
+                            if (translatedMap.isNotEmpty()) {
+                                otherWorksTranslatedNames.putAll(translatedMap)
+                                otherWorksSnapshot.forEach { otherBook ->
+                                    translatedMap[otherBook.name]?.let { tr ->
+                                        TranslateHistoryStore.recordBookTitle(
+                                            bookKey = otherBook.bookUrl,
+                                            originalTitle = otherBook.name,
+                                            translatedTitle = tr,
+                                        )
                                     }
                                 }
-                            }
-                        }
-
-                        if (otherWorksToTranslate.isNotEmpty()) {
-                            launch(IO) {
-                                otherWorksToTranslate.chunked(20).forEach { batch ->
-                                    val translatedMap = BookTitleTranslator.translateBatch(batch)
-                                    if (translatedMap.isNotEmpty()) {
-                                        otherWorksTranslatedNames.putAll(translatedMap)
-                                        otherWorksSnapshot.forEach { otherBook ->
-                                            translatedMap[otherBook.name]?.let { tr ->
-                                                TranslateHistoryStore.recordBookTitle(
-                                                    bookKey = otherBook.bookUrl,
-                                                    originalTitle = otherBook.name,
-                                                    translatedTitle = tr,
-                                                )
-                                            }
-                                        }
-                                        withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                            if (viewModel.getBook(false)?.bookUrl == targetBookUrl) {
-                                                updateOtherWorksUiItems()
-                                            }
-                                        }
-                                    }
+                                if (viewModel.getBook(false)?.bookUrl == targetBookUrl) {
+                                    updateOtherWorksUiItems()
                                 }
                             }
                         }

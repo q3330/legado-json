@@ -13,11 +13,12 @@
 2. 若出现 `data-original`、`data-src`、`data-lazy`，不要只写 `img@src`，改成 `img@data-original||img@data-src||img@src`。
 3. 若地址以 `//` 开头，加上 `##^//##https://`；若仍为相对路径，确认传入了正确的 `baseUrl`（在 `book_source_eval_rule` 里 `coverUrl` 默认按 URL 字段自动解析相对路径）。
 
-## 3. 遇到 403 / 503 / Cloudflare / SPA 白屏
+## 3. 遇到 403 / 503 / Cloudflare 5秒盾 / JS 挑战 / SPA 白屏
 
-1. 用 `book_source_webview_capture`（`mode="webview"`, `wait_ms=4000`）验证 WebView 能否拿到真实 DOM。
-2. 若页面靠接口渲染，换用 `mode="capture_requests"`（`replay_response=true`），观察 `capturedRequests` 找到后台 XHR JSON 接口，直接以 API 写书源通常比 DOM 解析更稳。
-3. 若需要用户手动通过人机验证：启用 `enabledCookieJar=true`，设置合理的 `loginUrl`，并在 `bookSourceComment` 中提示先打开登录页过一次验证。
+1. 当普通 HTTP 请求（Jsoup）返回 403、503 或验证页面时，`book_source_fetch_html` 会利用内置 **Cronet** 网络栈并在检测到挑战时自动升级为 `{"webView": true}` 重试（返回 `auto_upgraded_to_webview: true`）。
+2. **书源规则必须同步加上 `{"webView": true}`**：一旦确认目标站需要 WebView 才能绕过 Cloudflare 5秒盾、JS 挑战或防火墙，必须在书源的 `searchUrl`、`exploreUrl` 后附加 `,{"webView":true}`（或 `,{"webView":true,"webViewDelayTime":3500}`），并在受保护的 `bookUrl`、`tocUrl`、`chapterUrl` 规则末尾追加 `##$##,{"webView":true}`，同时将 `"enabledCookieJar": true` 写入书源。
+3. 若页面靠接口渲染，换用 `book_source_webview_capture`（`mode="capture_requests"`, `replay_response=true`），观察 `capturedRequests` 找到后台 XHR JSON 接口，直接以 API 写书源通常比 DOM 解析更稳。
+4. 若需要用户手动通过人机验证：启用 `enabledCookieJar=true`，设置合理的 `loginUrl`，并在 `bookSourceComment` 中提示先打开登录页过一次验证。
 
 ## 4. 目录为空或只抓取第一页
 

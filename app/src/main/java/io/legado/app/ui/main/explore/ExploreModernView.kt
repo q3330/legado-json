@@ -166,6 +166,8 @@ internal fun ExploreModernView(
             categoriesExpanded = categoriesExpanded,
             onCategoriesExpandedChange = onCategoriesExpandedChange,
             categoryAnchorX = categoryAnchorX,
+            onRefresh = onRefresh,
+            isRefreshing = state.isRefreshing || state.isKindsLoading,
             onRefreshKinds = onRefreshKinds,
             onSelectKind = onSelectKind,
             onLayoutModeChange = onLayoutModeChange,

@@ -622,26 +622,6 @@ fun VideoPlayerScreen(
                                             VideoPlay.danmakuShow = danmaku
                                         }
                                     }
-                                    val playerDownloadLabel = when (currentDownloadProgress.status) {
-                                        VideoDownloadStatus.DOWNLOADING -> {
-                                            val pct = (currentDownloadProgress.progressFraction * 100).toInt()
-                                            if (pct > 0) "下载${pct}%" else "下载中"
-                                        }
-                                        VideoDownloadStatus.COMPLETED -> "已下载"
-                                        VideoDownloadStatus.FAILED -> "重试下载"
-                                        VideoDownloadStatus.IDLE -> "下载"
-                                    }
-                                    val playerDownloadColor = when (currentDownloadProgress.status) {
-                                        VideoDownloadStatus.DOWNLOADING,
-                                        VideoDownloadStatus.COMPLETED -> Color(0xFF4ADE80)
-                                        else -> Color.White
-                                    }
-                                    VideoTextAction(
-                                        text = playerDownloadLabel,
-                                        color = playerDownloadColor,
-                                    ) {
-                                        triggerEpisodeDownload(currentChapter)
-                                    }
                                     VideoTextAction("小窗") { onAction(R.id.menu_float_window) }
                                     if (!windowed) {
                                         VideoIcon(
@@ -812,7 +792,7 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    // 简介下方：选集与目录下载入口
+                    // 简介下方：选集入口
                     if (VideoPlay.book != null) {
                         Spacer(Modifier.height(12.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -823,36 +803,6 @@ fun VideoPlayerScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                             )
-                            val catalogDownloadLabel = when (currentDownloadProgress.status) {
-                                VideoDownloadStatus.DOWNLOADING -> {
-                                    val pct = (currentDownloadProgress.progressFraction * 100).toInt()
-                                    if (pct > 0) "下载 ${pct}%" else "下载中"
-                                }
-                                VideoDownloadStatus.COMPLETED -> "已缓存"
-                                VideoDownloadStatus.FAILED -> "重试下载"
-                                VideoDownloadStatus.IDLE -> "下载"
-                            }
-                            val catalogDownloadColor = when (currentDownloadProgress.status) {
-                                VideoDownloadStatus.DOWNLOADING,
-                                VideoDownloadStatus.COMPLETED -> Color(0xFF16A34A)
-                                else -> primary
-                            }
-                            TextButton(onClick = { triggerEpisodeDownload(currentChapter) }) {
-                                Icon(
-                                    painter = painterResource(
-                                        if (currentDownloadProgress.status == VideoDownloadStatus.COMPLETED) {
-                                            R.drawable.ic_check
-                                        } else {
-                                            R.drawable.ic_download_line
-                                        }
-                                    ),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = catalogDownloadColor,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(catalogDownloadLabel, color = catalogDownloadColor)
-                            }
                             TextButton(onClick = { openEpisodes() }) {
                                 Text("全部", color = primary)
                             }

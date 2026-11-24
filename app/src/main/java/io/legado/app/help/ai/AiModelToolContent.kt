@@ -46,7 +46,7 @@ internal object AiToolResultBudget {
     private const val RESPONSE_RESERVE_TOKENS = 8_192
     private const val CHARS_PER_TOKEN = 1.2
     private const val MIN_RESULT_CHARS = 1_024
-    private const val MAX_RESULT_CHARS = 120_000
+    private const val MAX_RESULT_CHARS = 32_000
 
     fun resolveChars(
         contextWindowTokens: Int,

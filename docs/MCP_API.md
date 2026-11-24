@@ -1,6 +1,10 @@
 # 原生 MCP 接口手动测试说明
 
-本文档说明阅读 NG 原生 MCP P0 接口的手动测试方式。当前 MCP 是开发调试功能，未加入 token、配对码、只读/写入分级和 SSE 流式会话。
+本文档说明阅读 NG 原生 MCP 接口的能力与手动测试方式。
+
+安全与访问控制说明：
+- 外部 HTTP 通道默认仅允许 **本机回环（`127.0.0.1` / `::1`）或私有局域网 IP** 访问，可在服务管理中切换「仅限本机访问」，并在网络切换时自动重绑定监听地址。
+- 自动拦截外部网页的跨站 `Origin` 请求，并对畸形请求体返回标准 HTTP 400 / JSON-RPC `-32700`。
 
 MCP 现在有两条通道：
 
@@ -28,10 +32,13 @@ MCP 现在有两条通道：
 | 书源 | `book_source_list` | tool | 分页列出书源基础信息。 |
 | 书源 | `book_source_stats_get` | tool | 获取书源数量、分组、类型和能力统计。 |
 | 书源 | `book_source_get` | tool | 按 `bookSourceUrl` 获取完整书源规则。 |
-| 书源 | `book_source_save` | tool | 新增或覆盖保存书源规则；写接口，测试脚本默认跳过。 |
+| 书源 | `book_source_save` | tool | 新增或覆盖保存书源规则（自动归入「AI制作书源」分组）；写接口，测试脚本默认跳过。 |
 | 书源 | `book_source_delete` | tool | 按 `bookSourceUrl` 删除书源；写接口，测试脚本默认跳过。 |
 | 书源 | `book_source_set_enabled` | tool | 按 `bookSourceUrl` 启用或停用书源；写接口。 |
-| 书源 | `book_source_debug` | tool | 运行书源搜索调试并返回调试日志。 |
+| 书源 | `book_source_debug` | tool | 运行书源搜索/发现/正文调试并返回调试日志。 |
+| 书源制作 | `book_source_fetch_html` | tool | 使用 OkHttp 抓取目标页面 HTML 与响应头，供 AI 分析规则。 |
+| 书源制作 | `book_source_webview_capture` | tool | 使用内置 WebView 渲染抓取动态页面与拦截到的 XHR/媒体请求。 |
+| 书源制作 | `book_source_probe_content` | tool | 探测书源 URL 或媒体流可达性（支持 HEAD 404 自动回退 GET）。 |
 | 书源 | `book_search` | tool | 跨书源搜索书籍。 |
 | 书架 | `bookshelf_group_list` | tool | 列出书架分组。 |
 | 书架 | `bookshelf_group_get` | tool | 按 ID 或名称获取单个书架分组。 |
@@ -102,7 +109,7 @@ MCP 现在有两条通道：
 | AI 聊天历史 | `ai_chat_conversation_get` | tool | 按会话 ID 获取聊天消息、思考和工具轨迹。 |
 | AI 记忆 | `agent_memory_status_get` | tool | 检查 AI 助手记忆系统开关状态。 |
 | AI 记忆 | `agent_memory_search` | tool | 按具体对象、业务域、类型和关键词检索记忆。 |
-| AI 记忆 | `agent_memory_upsert` | tool | 写入或更新一条 AI 助手记忆；Agent 内部写入，不触发用户审核。 |
+| AI 记忆 | `agent_memory_upsert` | tool | 写入或更新一条 AI 助手记忆（未传 `id` 时按自然键自动去重，仅返回精简元数据）；Agent 内部写入，不触发用户审核。 |
 | AI 记忆 | `agent_memory_batch_upsert` | tool | 原子写入一小批通用结构化 AI 记忆；Agent 内部写入，不触发用户审核。 |
 | 调试日志 | `debug_log_list` | tool | 分页列出 App 内存调试日志摘要。 |
 | 调试日志 | `debug_log_get` | tool | 按 ID 获取单条调试日志详情。 |

@@ -445,11 +445,16 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             }
 
             idExplore -> {
+                (fragmentMap[idExplore] as? ExploreFragment)?.dismissCategoriesPopup()
                 if (System.currentTimeMillis() - exploreReselected > 300) {
                     exploreReselected = System.currentTimeMillis()
                 } else {
                     (fragmentMap[1] as? ExploreFragment)?.compressExplore()
                 }
+            }
+
+            idRss -> {
+                (fragmentMap[idRss] as? RssFragment)?.dismissCategoriesPopup()
             }
         }
     }
@@ -839,6 +844,10 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     }
 
     private fun syncPageSelection(position: Int) {
+        if (position != pagePosition) {
+            (fragmentMap[idExplore] as? ExploreFragment)?.dismissCategoriesPopup()
+            (fragmentMap[idRss] as? RssFragment)?.dismissCategoriesPopup()
+        }
         pagePosition = position
         refreshHomeListeningCapsule()
         binding.bottomNavigationView.menu.findItem(getMenuItemId(realPositions[position])).isChecked = true

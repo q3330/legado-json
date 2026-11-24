@@ -60,6 +60,7 @@ internal fun RssTopBar(
     categoriesExpanded: Boolean = false,
     onOpenSourcePicker: () -> Unit = {},
     onToggleCategories: () -> Unit = {},
+    onDismissCategories: () -> Unit = {},
     onCategoryAnchorPosition: (Float) -> Unit = {},
     onToggleModernStyle: () -> Unit,
     onQueryChange: (String) -> Unit,
@@ -189,7 +190,10 @@ internal fun RssTopBar(
         Spacer(Modifier.width(spacerWidth))
         Box {
             NgSearchBarActionButton(
-                onClick = menuState::onAnchorClick,
+                onClick = {
+                    onDismissCategories()
+                    menuState.onAnchorClick()
+                },
                 contentDescription = stringResource(R.string.group),
             )
             NgExpandableActionMenu(

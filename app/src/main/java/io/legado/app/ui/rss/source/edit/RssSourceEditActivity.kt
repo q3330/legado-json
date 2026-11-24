@@ -257,8 +257,14 @@ class RssSourceEditActivity :
     }
 
     private fun saveAndFinish() {
-        saveSource {
-            setResult(RESULT_OK)
+        val prevUrl = originalSource.sourceUrl
+        saveSource { saved ->
+            setResult(
+                RESULT_OK,
+                Intent()
+                    .putExtra("origin", saved.sourceUrl)
+                    .putExtra("oldOrigin", prevUrl),
+            )
             forceFinish = true
             finish()
         }

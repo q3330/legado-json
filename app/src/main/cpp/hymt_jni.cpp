@@ -407,6 +407,18 @@ Java_io_legado_app_help_translate_HyMtNative_nativeLoadModel(
     mparams.n_gpu_layers = 0;
 
     g_model = llama_model_load_from_file(model_path.c_str(), mparams);
+    if (g_model == nullptr && mparams.load_mode != LLAMA_LOAD_MODE_NONE) {
+        __android_log_print(
+            ANDROID_LOG_WARN,
+            kLogTag,
+            "load_mode=%d failed for %s, retrying with LLAMA_LOAD_MODE_NONE",
+            static_cast<int>(mparams.load_mode),
+            model_path.c_str()
+        );
+        clear_llama_log();
+        mparams.load_mode = LLAMA_LOAD_MODE_NONE;
+        g_model = llama_model_load_from_file(model_path.c_str(), mparams);
+    }
     if (g_model == nullptr) {
         const std::string detail = take_llama_log();
         std::string err = "llama_model_load_from_file failed for " + model_path;

@@ -54,14 +54,6 @@ data class BookSourcePart(
     var hasJs: Boolean = false
 ) {
 
-    override fun hashCode(): Int {
-        return bookSourceUrl.hashCode()
-    }
-
-    override fun equals(other: Any?): Boolean {
-        return if (other is BookSourcePart) other.bookSourceUrl == bookSourceUrl else false
-    }
-
     fun getDisPlayNameGroup(): String {
         return if (bookSourceGroup.isNullOrBlank()) {
             bookSourceName

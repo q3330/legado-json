@@ -376,6 +376,16 @@
             android:name=".ui.config.translate.TranslateConfigActivity"
             android:configChanges="orientation|screenSize"
             android:hardwareAccelerated="true" />
+        <!-- 分类字典 -->
+        <activity
+            android:name=".ui.config.translate.CategoryDictionaryActivity"
+            android:configChanges="orientation|screenSize"
+            android:hardwareAccelerated="true" />
+        <!-- 浏览历史 -->
+        <activity
+            android:name=".ui.book.readRecord.BrowseHistoryActivity"
+            android:configChanges="orientation|screenSize"
+            android:hardwareAccelerated="true" />
         <!-- 文件管理 -->
         <activity
             android:name=".ui.file.FileManageActivity"

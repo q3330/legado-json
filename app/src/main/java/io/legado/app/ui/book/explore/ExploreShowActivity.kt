@@ -92,6 +92,7 @@ class ExploreShowActivity :
     }
 
     private fun showBookInfo(book: SearchBook) {
+        viewModel.cancelTranslation()
         startActivity<BookInfoActivity> {
             putExtra("name", book.name)
             putExtra("author", book.author)
@@ -100,6 +101,7 @@ class ExploreShowActivity :
     }
 
     override fun onPause() {
+        viewModel.cancelTranslation()
         saveExploreInfoMaps()
         super.onPause()
     }

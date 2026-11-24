@@ -38,10 +38,11 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             when (session.method) {
                 Method.OPTIONS -> {
                     val response = newFixedLengthResponse("")
-                    response.addHeader("Access-Control-Allow-Methods", "POST")
+                    response.addHeader("Access-Control-Allow-Methods", "GET, POST")
                     response.addHeader("Access-Control-Allow-Headers", "content-type")
-                    response.addHeader("Access-Control-Allow-Origin", session.headers["origin"])
-                    //response.addHeader("Access-Control-Max-Age", "3600");
+                    allowedOriginHeader(session.headers["origin"])?.let {
+                        response.addHeader("Access-Control-Allow-Origin", it)
+                    }
                     return response
                 }
 
@@ -131,7 +132,9 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                 }
             }
             response.addHeader("Access-Control-Allow-Methods", "GET, POST")
-            response.addHeader("Access-Control-Allow-Origin", session.headers["origin"])
+            allowedOriginHeader(session.headers["origin"])?.let {
+                response.addHeader("Access-Control-Allow-Origin", it)
+            }
             LogUtils.d(TAG) {
                 "${session.method.name} - $uri - ${session.queryParameterString} - End($startAt)"
             }
@@ -140,9 +143,25 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             LogUtils.d(TAG) {
                 "${session.method.name} - $uri - ${session.queryParameterString} - Error End($startAt)\n$e\n${e.stackTraceStr}"
             }
-            return newFixedLengthResponse(e.message)
+            return newFixedLengthResponse(
+                Response.Status.INTERNAL_ERROR,
+                "application/json; charset=utf-8",
+                GSON.toJson(ReturnData().setErrorMsg(e.localizedMessage ?: "Internal Server Error"))
+            )
         }
 
+    }
+
+    private fun allowedOriginHeader(origin: String?): String? {
+        val cleaned = origin?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val host = runCatching { java.net.URI(cleaned).host }.getOrNull()?.lowercase() ?: return null
+        val allowed = host == "localhost" ||
+            host == "127.0.0.1" ||
+            host == "::1" ||
+            host.startsWith("192.168.") ||
+            host.startsWith("10.") ||
+            host.matches(Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\..*"))
+        return if (allowed) cleaned else null
     }
 
     companion object {

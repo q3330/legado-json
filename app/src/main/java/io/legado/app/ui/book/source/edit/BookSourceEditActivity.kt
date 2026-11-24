@@ -178,9 +178,17 @@ class BookSourceEditActivity :
         when (itemId) {
             R.id.menu_fullscreen_edit -> onFullEditClicked()
 
-            R.id.menu_save -> viewModel.save(getSource()) {
-                setResult(RESULT_OK, Intent().putExtra("origin", it.bookSourceUrl))
-                finish()
+            R.id.menu_save -> {
+                val oldOrigin = viewModel.bookSource?.bookSourceUrl
+                viewModel.save(getSource()) {
+                    setResult(
+                        RESULT_OK,
+                        Intent()
+                            .putExtra("origin", it.bookSourceUrl)
+                            .putExtra("oldOrigin", oldOrigin),
+                    )
+                    finish()
+                }
             }
 
             R.id.menu_debug_source -> viewModel.save(getSource()) { source ->

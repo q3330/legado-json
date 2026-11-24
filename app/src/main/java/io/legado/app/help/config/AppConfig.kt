@@ -66,7 +66,8 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     const val DEFAULT_FILE_PICKER_SYSTEM = "system"
     const val DEFAULT_FILE_PICKER_BUILT_IN = "built_in"
 
-    val isCronet = appCtx.getPrefBoolean(PreferKey.cronet)
+    val isCronet: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.cronet, true)
     var useAntiAlias = appCtx.getPrefBoolean(PreferKey.antiAlias)
     var userAgent: String = getPrefUserAgent()
     var customHosts = appCtx.getPrefString(PreferKey.customHosts)
@@ -573,6 +574,12 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         get() = appCtx.getPrefInt("exploreCategoryLayoutMode", 4).coerceIn(0, 4)
         set(value) {
             appCtx.putPrefInt("exploreCategoryLayoutMode", value.coerceIn(0, 4))
+        }
+
+    var bookInfoLargeCoverLayout: Boolean
+        get() = appCtx.getPrefBoolean("bookInfoLargeCoverLayout", true)
+        set(value) {
+            appCtx.putPrefBoolean("bookInfoLargeCoverLayout", value)
         }
 
     var bookSourceDedupeMode: Int
@@ -1118,5 +1125,5 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefBoolean(PreferKey.enableMangaGray, value)
         }
 
-    val autoUpdateVariant get() = appCtx.getPrefBoolean("autoUpdateVariant", true)
+    val autoUpdateVariant get() = appCtx.getPrefBoolean("autoUpdateVariant", false)
 }

@@ -168,19 +168,6 @@ internal fun VideoEpisodeSheet(
                             Text("选集", color = colors.content, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                             Text(if (query.isBlank()) "${group?.items?.size ?: 0}集" else "${items.size}/$totalCount",
                                 Modifier.padding(start = 10.dp), color = colors.muted, fontSize = 12.sp)
-                            if (downloadMode) {
-                                Text(
-                                    text = "点选剧集下载",
-                                    modifier = Modifier
-                                        .padding(start = 8.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(EpisodeDownloadGreen.copy(alpha = 0.16f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    color = EpisodeDownloadGreen,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
                             Spacer(Modifier.weight(1f))
                         }
                         if (onToggleTranslate != null) {
@@ -195,28 +182,6 @@ internal fun VideoEpisodeSheet(
                                 borderColor = colors.content,
                             )
                         }
-                        EpisodeIcon(
-                            icon = R.drawable.ic_download_line,
-                            label = if (downloadMode) "退出下载模式" else "下载剧集",
-                            onClick = {
-                                val targetCurrent = currentItem?.chapter ?: items.firstOrNull()?.chapter
-                                if (items.size <= 1 && targetCurrent != null) {
-                                    onDownloadEpisode(targetCurrent)
-                                } else if (!downloadMode) {
-                                    downloadMode = true
-                                    if (targetCurrent != null) {
-                                        val key = episodeCacheKey(targetCurrent)
-                                        val curStatus = downloadStates[key]?.status
-                                        if (curStatus == null || curStatus == VideoDownloadStatus.IDLE || curStatus == VideoDownloadStatus.FAILED) {
-                                            onDownloadEpisode(targetCurrent)
-                                        }
-                                    }
-                                } else {
-                                    downloadMode = false
-                                }
-                            },
-                            active = downloadMode,
-                        )
                         if (hasTools) {
                             EpisodeIcon(R.drawable.ic_search, if (searching) "收起搜索" else "搜索剧集", {
                                 searching = !searching

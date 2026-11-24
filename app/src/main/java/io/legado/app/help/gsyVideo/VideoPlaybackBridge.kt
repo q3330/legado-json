@@ -91,6 +91,9 @@ object VideoPlaybackBridge : VideoPlaybackTarget, GSYMediaPlayerListener {
     fun detach(owner: Any, surface: Surface) {
         if (lease.detach(owner, surface)) {
             manager.setDisplay(null)
+            if (mutableOwner.value === owner) {
+                mutableOwner.value = null
+            }
         }
     }
 

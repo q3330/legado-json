@@ -1,6 +1,8 @@
 package io.legado.app.ui.rss.source.manage
 
+import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,12 +46,13 @@ import io.legado.app.utils.takePersistableReadPermission
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class SourceInputRequest { IMPORT_ONLINE, ADD_GROUP, REMOVE_GROUP }
 
@@ -101,6 +104,41 @@ class RssSourceActivity :
     private var clearGroupsConfirm by mutableStateOf(false)
     private var checkDialogVisible by mutableStateOf(false)
     private var sourceFlowJob: Job? = null
+    private var hasCompletedInitialCreate = false
+
+    private val editSourceResult = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val origin = result.data?.getStringExtra("origin")
+        val oldOrigin = result.data?.getStringExtra("oldOrigin")
+        if (!origin.isNullOrBlank()) {
+            lifecycleScope.launch(IO) {
+                val updated = appDb.rssSourceDao.getByKey(origin)
+                val latestGroups = appDb.rssSourceDao.allGroups()
+                withContext(Main) {
+                    groups = latestGroups
+                    if (updated != null) {
+                        val patched = rawSources.toMutableList()
+                        if (!oldOrigin.isNullOrBlank() && oldOrigin != origin) {
+                            patched.removeAll { it.sourceUrl == oldOrigin }
+                        }
+                        val idx = patched.indexOfFirst { it.sourceUrl == origin }
+                        if (idx >= 0) {
+                            patched[idx] = updated
+                        } else {
+                            patched.add(0, updated)
+                        }
+                        rawSources = patched
+                        applySort()
+                    }
+                    updateSourceFlow(query)
+                }
+            }
+        } else {
+            updateSourceFlow(query)
+        }
+    }
 
     private val qrCodeResult = registerForActivityResult(QrCodeResult()) {
         it ?: return@registerForActivityResult
@@ -178,6 +216,10 @@ class RssSourceActivity :
                         selectedCount = selection.size,
                         onDismiss = { typeDialogVisible = false },
                         onSelectType = { typeValue ->
+                            val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                            updateRawSourcesOptimistically { list ->
+                                list.map { if (it.sourceUrl in targetUrls) it.copy(type = typeValue) else it }
+                            }
                             viewModel.updateSelectionType(selection, typeValue)
                             typeDialogVisible = false
                         },
@@ -190,6 +232,10 @@ class RssSourceActivity :
                         message = "确定要清除已选 ${selection.size} 个订阅源的分组吗？",
                         onDismiss = { clearGroupsConfirm = false },
                         onConfirm = {
+                            val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                            updateRawSourcesOptimistically { list ->
+                                list.map { if (it.sourceUrl in targetUrls) it.copy(sourceGroup = null) else it }
+                            }
                             viewModel.clearSelectionGroups(selection)
                             clearGroupsConfirm = false
                         },
@@ -225,14 +271,28 @@ class RssSourceActivity :
                         onDismiss = { deleteRequest = null },
                         onConfirm = {
                             when (request) {
-                                is SourceDeleteRequest.One -> viewModel.del(request.source)
+                                is SourceDeleteRequest.One -> {
+                                    updateRawSourcesOptimistically { list ->
+                                        list.filterNot { it.sourceUrl == request.source.sourceUrl }
+                                    }
+                                    selectedUrls = selectedUrls - request.source.sourceUrl
+                                    viewModel.del(request.source)
+                                }
                                 is SourceDeleteRequest.Selection -> {
+                                    val removed = request.sources.mapTo(hashSetOf(), RssSource::sourceUrl)
+                                    updateRawSourcesOptimistically { list ->
+                                        list.filterNot { it.sourceUrl in removed }
+                                    }
                                     viewModel.del(*request.sources.toTypedArray())
                                     selectedUrls = emptySet()
                                 }
                                 is SourceDeleteRequest.Section -> {
+                                    val removed = request.sources.mapTo(hashSetOf(), RssSource::sourceUrl)
+                                    updateRawSourcesOptimistically { list ->
+                                        list.filterNot { it.sourceUrl in removed }
+                                    }
                                     viewModel.del(*request.sources.toTypedArray())
-                                    selectedUrls = selectedUrls - request.sources.map(RssSource::sourceUrl).toSet()
+                                    selectedUrls = selectedUrls - removed
                                 }
                             }
                             deleteRequest = null
@@ -247,11 +307,62 @@ class RssSourceActivity :
         updateSourceFlow()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (hasCompletedInitialCreate) {
+            lifecycleScope.launch(IO) {
+                val latestGroups = appDb.rssSourceDao.allGroups()
+                withContext(Main) {
+                    groups = latestGroups
+                }
+            }
+            updateSourceFlow(query)
+        } else {
+            hasCompletedInitialCreate = true
+        }
+    }
+
+    private fun updateRawSourcesOptimistically(transform: (List<RssSource>) -> List<RssSource>) {
+        rawSources = transform(rawSources).filter(::matchesCurrentQuery)
+        applySort()
+        selectedUrls = selectedUrls.intersect(rawSources.mapTo(hashSetOf(), RssSource::sourceUrl))
+    }
+
+    private fun matchesCurrentQuery(source: RssSource): Boolean {
+        val searchKey = query
+        return when {
+            searchKey.isBlank() -> true
+            searchKey == getString(R.string.enabled) -> source.enabled
+            searchKey == getString(R.string.disabled) -> !source.enabled
+            searchKey == getString(R.string.need_login) -> !source.loginUrl.isNullOrBlank()
+            searchKey == getString(R.string.no_group) -> {
+                source.sourceGroup.isNullOrBlank() || source.sourceGroup?.contains("未分组") == true
+            }
+            searchKey == RSS_SINGLE_URL_QUERY -> source.singleUrl
+            searchKey.startsWith(RSS_TYPE_QUERY_PREFIX) -> {
+                val typeInt = searchKey.substringAfter(RSS_TYPE_QUERY_PREFIX).toIntOrNull() ?: 0
+                source.type == typeInt
+            }
+            searchKey.startsWith(RSS_GROUP_QUERY_PREFIX) -> {
+                val group = searchKey.substringAfter(RSS_GROUP_QUERY_PREFIX)
+                source.sourceGroup?.splitNotBlank(",")?.contains(group) == true
+            }
+            else -> {
+                source.sourceName.contains(searchKey, ignoreCase = true) ||
+                    source.sourceUrl.contains(searchKey, ignoreCase = true) ||
+                    source.sourceGroup?.contains(searchKey, ignoreCase = true) == true ||
+                    source.sourceComment?.contains(searchKey, ignoreCase = true) == true
+            }
+        }
+    }
+
     private fun handleAction(action: RssSourceManageAction) {
         val selection = selectedSources()
         when (action) {
             RssSourceManageAction.Back -> finish()
-            RssSourceManageAction.Add -> startActivity<RssSourceEditActivity>()
+            RssSourceManageAction.Add -> {
+                editSourceResult.launch(Intent(this, RssSourceEditActivity::class.java))
+            }
             RssSourceManageAction.ImportLocal -> {
                 importDoc.launch(arrayOf("text/*", "application/json"))
             }
@@ -268,8 +379,24 @@ class RssSourceActivity :
             RssSourceManageAction.DeleteSelection -> {
                 if (selection.isNotEmpty()) deleteRequest = SourceDeleteRequest.Selection(selection)
             }
-            RssSourceManageAction.EnableSelection -> viewModel.enableSelection(selection)
-            RssSourceManageAction.DisableSelection -> viewModel.disableSelection(selection)
+            RssSourceManageAction.EnableSelection -> {
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                    updateRawSourcesOptimistically { list ->
+                        list.map { if (it.sourceUrl in targetUrls) it.copy(enabled = true) else it }
+                    }
+                    viewModel.enableSelection(selection)
+                }
+            }
+            RssSourceManageAction.DisableSelection -> {
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                    updateRawSourcesOptimistically { list ->
+                        list.map { if (it.sourceUrl in targetUrls) it.copy(enabled = false) else it }
+                    }
+                    viewModel.disableSelection(selection)
+                }
+            }
             RssSourceManageAction.ConfigureSelectionType -> {
                 if (selection.isNotEmpty()) typeDialogVisible = true
             }
@@ -288,8 +415,30 @@ class RssSourceActivity :
             RssSourceManageAction.OpenCheckTask -> startActivity<RssSourceCheckActivity>()
             RssSourceManageAction.StopCheckTask -> viewModel.stopCheck()
             RssSourceManageAction.DismissCheckTask -> viewModel.dismissCheck()
-            RssSourceManageAction.TopSelection -> viewModel.topSource(*selection.toTypedArray())
-            RssSourceManageAction.BottomSelection -> viewModel.bottomSource(*selection.toTypedArray())
+            RssSourceManageAction.TopSelection -> {
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                    var minOrder = (rawSources.minOfOrNull(RssSource::customOrder) ?: 0) - 1
+                    updateRawSourcesOptimistically { list ->
+                        val updatedMap = selection.associate { it.sourceUrl to it.copy(customOrder = minOrder--) }
+                        val moved = selection.mapNotNull { updatedMap[it.sourceUrl] }
+                        moved + list.filterNot { it.sourceUrl in targetUrls }
+                    }
+                    viewModel.topSource(*selection.toTypedArray())
+                }
+            }
+            RssSourceManageAction.BottomSelection -> {
+                if (selection.isNotEmpty()) {
+                    val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                    var maxOrder = (rawSources.maxOfOrNull(RssSource::customOrder) ?: 0) + 1
+                    updateRawSourcesOptimistically { list ->
+                        val updatedMap = selection.associate { it.sourceUrl to it.copy(customOrder = maxOrder++) }
+                        val moved = selection.mapNotNull { updatedMap[it.sourceUrl] }
+                        list.filterNot { it.sourceUrl in targetUrls } + moved
+                    }
+                    viewModel.bottomSource(*selection.toTypedArray())
+                }
+            }
             RssSourceManageAction.ExportOrShareSelection -> showExportSheet(selection)
             RssSourceManageAction.CompleteSelectionInterval -> completeSelectionInterval()
             RssSourceManageAction.SelectAll -> {
@@ -369,10 +518,17 @@ class RssSourceActivity :
                 }
             }
             is RssSourceManageAction.ToggleEnabled -> {
-                viewModel.update(action.source.copy(enabled = action.enabled))
+                val updated = action.source.copy(enabled = action.enabled)
+                updateRawSourcesOptimistically { list ->
+                    list.map { if (it.sourceUrl == updated.sourceUrl) updated else it }
+                }
+                viewModel.update(updated)
             }
-            is RssSourceManageAction.Edit -> startActivity<RssSourceEditActivity> {
-                putExtra("sourceUrl", action.source.sourceUrl)
+            is RssSourceManageAction.Edit -> {
+                editSourceResult.launch(
+                    Intent(this, RssSourceEditActivity::class.java)
+                        .putExtra("sourceUrl", action.source.sourceUrl)
+                )
             }
             is RssSourceManageAction.Debug -> startActivity<RssSourceDebugActivity> {
                 putExtra("key", action.source.sourceUrl)
@@ -387,14 +543,33 @@ class RssSourceActivity :
             }
             is RssSourceManageAction.SwipeDelete -> {
                 selectedUrls = selectedUrls - action.source.sourceUrl
+                updateRawSourcesOptimistically { list ->
+                    list.filterNot { it.sourceUrl == action.source.sourceUrl }
+                }
                 viewModel.del(action.source)
             }
-            is RssSourceManageAction.Top -> viewModel.topSource(action.source)
-            is RssSourceManageAction.Bottom -> viewModel.bottomSource(action.source)
+            is RssSourceManageAction.Top -> {
+                val minOrder = (rawSources.minOfOrNull(RssSource::customOrder) ?: 0) - 1
+                val updated = action.source.copy(customOrder = minOrder)
+                updateRawSourcesOptimistically { list ->
+                    listOf(updated) + list.filterNot { it.sourceUrl == updated.sourceUrl }
+                }
+                viewModel.topSource(action.source)
+            }
+            is RssSourceManageAction.Bottom -> {
+                val maxOrder = (rawSources.maxOfOrNull(RssSource::customOrder) ?: 0) + 1
+                val updated = action.source.copy(customOrder = maxOrder)
+                updateRawSourcesOptimistically { list ->
+                    list.filterNot { it.sourceUrl == updated.sourceUrl } + listOf(updated)
+                }
+                viewModel.bottomSource(action.source)
+            }
             is RssSourceManageAction.Reorder -> {
                 val reordered = action.sources.mapIndexed { index, source ->
                     source.copy(customOrder = index + 1)
                 }
+                rawSources = reordered
+                applySort()
                 viewModel.update(*reordered.toTypedArray())
             }
             is RssSourceManageAction.ToggleSection -> {
@@ -484,7 +659,6 @@ class RssSourceActivity :
                 rawSources = list
                 applySort()
                 selectedUrls = selectedUrls.intersect(list.mapTo(hashSetOf(), RssSource::sourceUrl))
-                delay(100)
             }
         }
     }
@@ -536,10 +710,24 @@ class RssSourceActivity :
                 showDialogFragment(ImportRssSourceDialog(text))
             }
             SourceInputRequest.ADD_GROUP -> if (text.isNotBlank()) {
-                viewModel.selectionAddToGroups(selectedSources(), text)
+                val selection = selectedSources()
+                val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                updateRawSourcesOptimistically { list ->
+                    list.map {
+                        if (it.sourceUrl in targetUrls) it.copy().apply { addGroup(text) } else it
+                    }
+                }
+                viewModel.selectionAddToGroups(selection, text)
             }
             SourceInputRequest.REMOVE_GROUP -> if (text.isNotBlank()) {
-                viewModel.selectionRemoveFromGroups(selectedSources(), text)
+                val selection = selectedSources()
+                val targetUrls = selection.mapTo(hashSetOf(), RssSource::sourceUrl)
+                updateRawSourcesOptimistically { list ->
+                    list.map {
+                        if (it.sourceUrl in targetUrls) it.copy().apply { removeGroup(text) } else it
+                    }
+                }
+                viewModel.selectionRemoveFromGroups(selection, text)
             }
         }
         inputRequest = null

@@ -250,6 +250,7 @@ class JsSourceEditActivity : BaseActivity<ComposeActivityBinding>(imageBg = fals
     ) {
         lifecycleScope.launch {
             try {
+                val oldOrigin = openedSourceUrl
                 val source = JsSourceUpsert.save(text, openedSourceUrl)
                 openedSourceUrl = source.bookSourceUrl
                 stage = stage.afterSuccessfulSave()
@@ -260,7 +261,12 @@ class JsSourceEditActivity : BaseActivity<ComposeActivityBinding>(imageBg = fals
                     }
                 }
                 if (showSuccessToast) toastOnUi(R.string.success)
-                setResult(Activity.RESULT_OK, Intent().putExtra("origin", source.bookSourceUrl))
+                setResult(
+                    Activity.RESULT_OK,
+                    Intent()
+                        .putExtra("origin", source.bookSourceUrl)
+                        .putExtra("oldOrigin", oldOrigin),
+                )
                 onSuccess?.invoke(source)
                 if (finishAfterSave) super.finish()
             } catch (error: CancellationException) {

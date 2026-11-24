@@ -50,7 +50,7 @@ import io.legado.app.ui.login.SourceLoginActivity
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.ui.main.MainFragmentInterface
 import io.legado.app.ui.widget.dialog.TextDialog
-import io.legado.app.utils.flowWithLifecycleAndDatabaseChange
+import io.legado.app.utils.flowWithLifecycleAndDatabaseChangeFirst
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.putPrefBoolean
@@ -124,6 +124,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     private val loadingSources = mutableStateMapOf<String, Boolean>()
     private var bottomInsetPx by mutableStateOf(0)
     private var scrollToTopToken by mutableStateOf(0L)
+    private var dismissCategoriesToken by mutableStateOf(0L)
     private var exploreFlowJob: Job? = null
     private var groupsFlowJob: Job? = null
     private var bookshelfFlowJob: Job? = null
@@ -172,6 +173,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                         loadingSourceUrls = loadingSources.keys.toSet(),
                         bottomInsetPx = bottomInsetPx,
                         scrollToTopToken = scrollToTopToken,
+                        dismissCategoriesToken = dismissCategoriesToken,
                         transparentTopBar = requireContext().transparentNavBar ||
                                 requireContext().getPrefBoolean(PreferKey.tNavBar, false),
                         onToggleModernStyle = ::toggleModernStyle,
@@ -253,6 +255,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     }
 
     private fun toggleModernStyle() {
+        cancelModernTranslation()
         val next = !modernStyle
         modernStyle = next
         requireContext().putPrefBoolean(PREF_EXPLORE_MODERN_STYLE, next)
@@ -270,64 +273,68 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         AppConfig.exploreShowLayoutMode = mode.value
     }
 
-    private fun translateModernBooksOnce() {
-        if (modernTranslateJob?.isActive == true) {
+    fun cancelModernTranslation() {
+        if (modernTranslateJob != null || modernState.isTranslating) {
             modernTranslateJob?.cancel()
             modernTranslateJob = null
             modernState = modernState.copy(isTranslating = false)
+        }
+    }
+
+    private fun translateModernBooksOnce() {
+        if (modernTranslateJob?.isActive == true) {
+            cancelModernTranslation()
             return
         }
-        val books = modernState.books
-        if (books.isEmpty()) return
-        applyCachedModernBookTitles(books)
-        val stateSnapshot = modernState
-        val namesToTranslate = BookTitleTranslator.selectExplorePageBatchToTranslate(
-            books = books,
-            bookPages = stateSnapshot.bookPages,
+        val initialBooks = modernState.books
+        if (initialBooks.isEmpty()) return
+        applyCachedModernBookTitles(initialBooks)
+        val initialSnapshot = modernState
+        val firstBatchCheck = BookTitleTranslator.selectExplorePageBatchToTranslate(
+            books = initialBooks,
+            bookPages = initialSnapshot.bookPages,
             currentPage = modernCurrentPage,
-            firstLoadedPage = stateSnapshot.firstLoadedPage,
-            translatedNames = stateSnapshot.translatedNames,
+            firstLoadedPage = initialSnapshot.firstLoadedPage,
+            translatedNames = initialSnapshot.translatedNames,
         )
-        if (namesToTranslate.isEmpty()) {
-            toastOnUi("当前页书名已全部翻译")
+        if (firstBatchCheck.isEmpty()) {
+            toastOnUi("当前列表书名已全部翻译")
             return
         }
         modernState = modernState.copy(isTranslating = true)
         modernTranslateJob = viewLifecycleOwner.lifecycleScope.launch(IO) {
             try {
                 BookTitleTranslator.withTranslationSession {
-                    namesToTranslate.chunked(BookTitleTranslator.EXPLORE_TRANSLATE_STEP_SIZE).forEach { batch ->
-                        val translated = BookTitleTranslator.translateBatch(batch) { origin, dst ->
-                            if (dst.isNotBlank() && dst != origin) {
+                    val attemptedNames = HashSet<String>()
+                    while (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive != false) {
+                        val snapshot = withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            applyCachedModernBookTitles(modernState.books)
+                            modernState
+                        }
+                        val batch = BookTitleTranslator.selectExplorePageBatchToTranslate(
+                            books = snapshot.books,
+                            bookPages = snapshot.bookPages,
+                            currentPage = modernCurrentPage,
+                            firstLoadedPage = snapshot.firstLoadedPage,
+                            translatedNames = snapshot.translatedNames,
+                            attemptedNames = attemptedNames,
+                            batchLimit = BookTitleTranslator.EXPLORE_TRANSLATE_BATCH_SIZE,
+                        )
+                        if (batch.isEmpty()) break
+                        attemptedNames.addAll(batch)
+                        // 合并多组书名为一次翻译需求发送给翻译引擎，待整批返回后再更新书籍列表并继续下一批
+                        val translated = BookTitleTranslator.translateBatch(batch)
+                        if (translated.isNotEmpty()) {
+                            withContext(kotlinx.coroutines.Dispatchers.Main) {
                                 modernState.books.forEach { book ->
-                                    if (book.name == origin) {
+                                    translated[book.name]?.let { translatedTitle ->
                                         TranslateHistoryStore.recordBookTitle(
                                             bookKey = book.bookUrl,
                                             originalTitle = book.name,
-                                            translatedTitle = dst,
+                                            translatedTitle = translatedTitle,
                                         )
                                     }
                                 }
-                                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                                    if (modernState.translatedNames[origin] != dst) {
-                                        modernState = modernState.copy(
-                                            translatedNames = modernState.translatedNames + (origin to dst),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (translated.isNotEmpty()) {
-                            modernState.books.forEach { book ->
-                                translated[book.name]?.let { translatedTitle ->
-                                    TranslateHistoryStore.recordBookTitle(
-                                        bookKey = book.bookUrl,
-                                        originalTitle = book.name,
-                                        translatedTitle = translatedTitle,
-                                    )
-                                }
-                            }
-                            withContext(kotlinx.coroutines.Dispatchers.Main) {
                                 modernState = modernState.copy(
                                     translatedNames = modernState.translatedNames + translated,
                                 )
@@ -364,7 +371,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         bookshelfFlowJob?.cancel()
         bookshelfFlowJob = viewLifecycleOwner.lifecycleScope.launch {
             appDb.bookDao.flowAll()
-                .flowWithLifecycleAndDatabaseChange(
+                .flowWithLifecycleAndDatabaseChangeFirst(
                     viewLifecycleOwner.lifecycle,
                     Lifecycle.State.RESUMED,
                     AppDatabase.BOOK_TABLE_NAME,
@@ -391,7 +398,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         groupsFlowJob?.cancel()
         groupsFlowJob = viewLifecycleOwner.lifecycleScope.launch {
             appDb.bookSourceDao.flowExploreGroups()
-                .flowWithLifecycleAndDatabaseChange(
+                .flowWithLifecycleAndDatabaseChangeFirst(
                     viewLifecycleOwner.lifecycle,
                     Lifecycle.State.RESUMED,
                     AppDatabase.BOOK_SOURCE_TABLE_NAME
@@ -419,7 +426,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                 type != null -> appDb.bookSourceDao.flowTypeExplore(type)
                 group != null -> appDb.bookSourceDao.flowGroupExplore(group)
                 else -> appDb.bookSourceDao.flowExplore()
-            }.flowWithLifecycleAndDatabaseChange(
+            }.flowWithLifecycleAndDatabaseChangeFirst(
                 viewLifecycleOwner.lifecycle,
                 Lifecycle.State.RESUMED,
                 AppDatabase.BOOK_SOURCE_TABLE_NAME
@@ -699,6 +706,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         val kindUrl = kind.url?.takeIf(String::isNotBlank) ?: return
         val fullSource = modernFullSource ?: return
         modernBooksJob?.cancel()
+        cancelModernTranslation()
         modernRequestId++
         modernState = modernState.copy(
             selectedKind = kind,
@@ -709,6 +717,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             firstLoadedPage = 1,
             lastLoadedPage = 0,
             hasMore = true,
+            isTranslating = false,
             isContentLoading = false,
             contentError = null,
             selectionRevision = modernState.selectionRevision + 1,
@@ -717,6 +726,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     }
 
     private fun refreshModernContent() {
+        cancelModernTranslation()
         val fullSource = modernFullSource
         val activeSearch = modernState.activeSearchQuery.takeIf { modernState.isSearchMode && it.isNotBlank() }
         if (fullSource != null && activeSearch != null) {
@@ -894,6 +904,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     }
 
     private fun openBookInfo(book: SearchBook) {
+        cancelModernTranslation()
         startActivity<BookInfoActivity> {
             putExtra("name", book.name)
             putExtra("author", book.author)
@@ -1087,6 +1098,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     }
 
     override fun onPause() {
+        cancelModernTranslation()
         if (this::composeView.isInitialized) composeView.clearFocus()
         saveExploreInfoMaps()
         super.onPause()
@@ -1111,7 +1123,13 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         super.onDestroyView()
     }
 
+    fun dismissCategoriesPopup() {
+        cancelModernTranslation()
+        dismissCategoriesToken++
+    }
+
     fun compressExplore() {
+        dismissCategoriesToken++
         if (expandedSourceUrl != null) {
             expandedSourceUrl = null
         } else {

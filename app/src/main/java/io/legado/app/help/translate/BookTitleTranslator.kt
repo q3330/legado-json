@@ -38,7 +38,7 @@ object BookTitleTranslator {
 
     private const val MAX_CACHE_ENTRIES = 8000
     private const val BATCH_DELIMITER = "\n§§§\n"
-    const val EXPLORE_TRANSLATE_BATCH_SIZE = 8
+    const val EXPLORE_TRANSLATE_BATCH_SIZE = 4
     const val EXPLORE_TRANSLATE_STEP_SIZE = 2
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -114,6 +114,7 @@ object BookTitleTranslator {
         currentPage: Int,
         firstLoadedPage: Int,
         translatedNames: Map<String, String>,
+        attemptedNames: Set<String> = emptySet(),
         batchLimit: Int = EXPLORE_TRANSLATE_BATCH_SIZE,
     ): List<String> {
         if (books.isEmpty()) return emptyList()
@@ -123,6 +124,7 @@ object BookTitleTranslator {
         fun isUntranslated(book: SearchBook): Boolean {
             val name = book.name
             return name !in translatedNames &&
+                name !in attemptedNames &&
                 resolveBookDisplayName(book.bookUrl, name) == name &&
                 needsTranslation(name)
         }
@@ -155,6 +157,7 @@ object BookTitleTranslator {
 
     suspend fun <T> withTranslationSession(block: suspend () -> T): T {
         activeTranslationSessions.incrementAndGet()
+        LocalHyMtTranslator.cancelScheduledUnload()
         return try {
             block()
         } finally {
@@ -169,7 +172,7 @@ object BookTitleTranslator {
     fun releaseLocalModelsAsync() {
         persistScope.launch {
             if (activeTranslationSessions.get() <= 0) {
-                LocalHyMtTranslator.unloadAsync()
+                LocalHyMtTranslator.scheduleUnloadAfterSession()
                 LocalNmtTranslator.unloadAllAsync()
                 MlKitTranslator.closeAllClientsAsync()
             }

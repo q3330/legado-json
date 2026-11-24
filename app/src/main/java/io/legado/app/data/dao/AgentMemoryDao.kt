@@ -72,6 +72,30 @@ interface AgentMemoryDao {
     @Query("select * from agentMemories where id = :id")
     fun get(id: String): AgentMemory?
 
+    @Query(
+        """
+        select * from agentMemories
+        where scopeType = :scopeType
+          and scopeKey = :scopeKey
+          and domain = :domain
+          and memoryType = :memoryType
+          and title = :title
+          and status = 'active'
+        order by updatedAt desc
+        limit 1
+        """
+    )
+    fun findActiveByNaturalKey(
+        scopeType: String,
+        scopeKey: String,
+        domain: String,
+        memoryType: String,
+        title: String,
+    ): AgentMemory?
+
+    @Query("delete from agentMemories where id = :id")
+    fun deleteById(id: String): Int
+
     @Query("select count(*) from agentMemories")
     fun countAll(): Int
 

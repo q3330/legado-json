@@ -8,11 +8,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.Request
 import splitties.init.appCtx
 import java.io.File
@@ -53,6 +55,7 @@ object LocalHyMtModelManager {
 
     private val scope = CoroutineScope(SupervisorJob() + IO)
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
 
     private val _downloadStates = MutableStateFlow<Map<String, LocalHyMtDownloadState>>(emptyMap())
     val downloadStates: StateFlow<Map<String, LocalHyMtDownloadState>> = _downloadStates.asStateFlow()
@@ -63,7 +66,7 @@ object LocalHyMtModelManager {
     val catalog: List<LocalHyMtModelSpec> = listOf(
         LocalHyMtModelSpec(
             id = "hymt2-1.8b-1.25bit",
-            name = "Hy-MT2-1.8B (1.25Bit · 极速版)",
+            name = "Hy-MT2-1.8B · 1.25Bit",
             summary = "腾讯混元 2.0 极速 1.25-bit 量化，33 语种直译，体积最小、速度最快（运行内存约 1GB）",
             repoId = "tencent/Hy-MT2-1.8B-1.25Bit-GGUF",
             fileName = "Hy-MT2-1.8B-1.25Bit.gguf",
@@ -74,7 +77,7 @@ object LocalHyMtModelManager {
         ),
         LocalHyMtModelSpec(
             id = "hymt2-1.8b-q4km",
-            name = "Hy-MT2-1.8B (Q4_K_M · 高精度版)",
+            name = "Hy-MT2-1.8B · Q4_K_M",
             summary = "腾讯混元 2.0 官方 4-bit 量化，译文精度高于 1.25Bit，适合质量对比（约 1.1GB）",
             repoId = "tencent/Hy-MT2-1.8B-GGUF",
             fileName = "Hy-MT2-1.8B-Q4_K_M.gguf",
@@ -85,7 +88,7 @@ object LocalHyMtModelManager {
         ),
         LocalHyMtModelSpec(
             id = "plamo3-translate-0.8b-q4km",
-            name = "PLaMo-3-Translate-0.8B (Q4_K_M · 轻量版)",
+            name = "PLaMo-3-0.8B · Q4_K_M",
             summary = "PFN × NICT 53 语种专用翻译模型，手机端轻量快速，日/英/中互译表现优秀（约 0.57GB）",
             repoId = "pfnet/plamo-3-translate-0.8b-GGUF",
             fileName = "plamo-3-translate-0.8b-Q4_K_M.gguf",
@@ -96,7 +99,7 @@ object LocalHyMtModelManager {
         ),
         LocalHyMtModelSpec(
             id = "plamo3-translate-2b-q40",
-            name = "PLaMo-3-Translate-2B (Q4_0 · 手机加速版)",
+            name = "PLaMo-3-2B · Q4_0",
             summary = "官方手机 Arm CPU 优化量化版，骁龙等移动设备推理更快，53 语种高精度互译（约 1.70GB）",
             repoId = "pfnet/plamo-3-translate-2b-GGUF",
             fileName = "plamo-3-translate-2b-Q4_0.gguf",
@@ -107,7 +110,7 @@ object LocalHyMtModelManager {
         ),
         LocalHyMtModelSpec(
             id = "plamo3-translate-2b-q4km",
-            name = "PLaMo-3-Translate-2B (Q4_K_M · 推荐高精度)",
+            name = "PLaMo-3-2B · Q4_K_M",
             summary = "PFN 官方默认推荐量化版，质量最接近原始 BF16，适合中日英多语种高质量对比（约 1.81GB）",
             repoId = "pfnet/plamo-3-translate-2b-GGUF",
             fileName = "plamo-3-translate-2b-Q4_K_M.gguf",
@@ -118,7 +121,7 @@ object LocalHyMtModelManager {
         ),
         LocalHyMtModelSpec(
             id = "plamo3-translate-2b-q3km",
-            name = "PLaMo-3-Translate-2B (Q3_K_M · 紧凑版)",
+            name = "PLaMo-3-2B · Q3_K_M",
             summary = "较小体积的 2B 量化版，精度明显优于 Q2_K，兼顾存储空间与翻译质量（约 1.50GB）",
             repoId = "pfnet/plamo-3-translate-2b-GGUF",
             fileName = "plamo-3-translate-2b-Q3_K_M.gguf",
@@ -164,6 +167,12 @@ object LocalHyMtModelManager {
         return if (file.isFile) file.length() else 0L
     }
 
+    fun downloadUrl(spec: LocalHyMtModelSpec, mirrorBaseUrl: String = TranslateConfig.hyMtMirrorBaseUrl): String? {
+        if (!spec.downloadable || spec.repoId.isBlank()) return null
+        val mirror = mirrorBaseUrl.trimEnd('/')
+        return "$mirror/${spec.repoId}/resolve/main/${spec.fileName}"
+    }
+
     fun startDownload(spec: LocalHyMtModelSpec) {
         if (!spec.downloadable || spec.repoId.isBlank()) return
         if (jobs[spec.id]?.isActive == true) return
@@ -172,8 +181,8 @@ object LocalHyMtModelManager {
             val targetFile = modelFile(spec.id)
             val tmpFile = File(modelsRoot, "${targetFile.name}.tmp")
             if (tmpFile.exists()) tmpFile.delete()
-            val mirror = TranslateConfig.hyMtMirrorBaseUrl.trimEnd('/')
-            val url = "$mirror/${spec.repoId}/resolve/main/${spec.fileName}"
+            val url = downloadUrl(spec) ?: return@launch
+            var call: Call? = null
             try {
                 updateState(
                     LocalHyMtDownloadState(
@@ -184,7 +193,10 @@ object LocalHyMtModelManager {
                     )
                 )
                 val request = Request.Builder().url(url).build()
-                okHttpClient.newCall(request).execute().use { resp ->
+                call = okHttpClient.newCall(request)
+                activeCalls[spec.id] = call
+                call.execute().use { resp ->
+                    ensureActive()
                     if (!resp.isSuccessful) {
                         error("下载 ${spec.fileName} 失败 (HTTP ${resp.code})")
                     }
@@ -196,6 +208,7 @@ object LocalHyMtModelManager {
                         tmpFile.outputStream().use { output ->
                             val buf = ByteArray(16 * 1024)
                             while (true) {
+                                ensureActive()
                                 val read = input.read(buf)
                                 if (read <= 0) break
                                 output.write(buf, 0, read)
@@ -203,6 +216,7 @@ object LocalHyMtModelManager {
                                 val now = System.currentTimeMillis()
                                 if (now - lastUiAt >= 200L) {
                                     lastUiAt = now
+                                    ensureActive()
                                     updateState(
                                         LocalHyMtDownloadState(
                                             modelId = spec.id,
@@ -216,6 +230,7 @@ object LocalHyMtModelManager {
                         }
                     }
                 }
+                ensureActive()
                 if (!hasGgufMagic(tmpFile)) {
                     tmpFile.delete()
                     error("下载文件校验失败：非有效 GGUF 格式")
@@ -228,15 +243,24 @@ object LocalHyMtModelManager {
                 _downloadStates.update { it - spec.id }
             } catch (e: Throwable) {
                 tmpFile.delete()
-                AppLog.put("下载 Hy-MT2 模型失败(${spec.id})：${e.localizedMessage}", e)
-                updateState(
-                    LocalHyMtDownloadState(
-                        modelId = spec.id,
-                        downloading = false,
-                        error = e.localizedMessage ?: e.javaClass.simpleName,
+                if (call?.isCanceled() == true || jobs[spec.id] == null) {
+                    _downloadStates.update { it - spec.id }
+                } else {
+                    AppLog.put("下载端侧大模型失败(${spec.id})：${e.localizedMessage}", e)
+                    updateState(
+                        LocalHyMtDownloadState(
+                            modelId = spec.id,
+                            downloading = false,
+                            error = e.localizedMessage ?: e.javaClass.simpleName,
+                        )
                     )
-                )
+                }
             } finally {
+                if (call != null) {
+                    activeCalls.remove(spec.id, call)
+                } else {
+                    activeCalls.remove(spec.id)
+                }
                 jobs.remove(spec.id)
             }
         }
@@ -244,6 +268,7 @@ object LocalHyMtModelManager {
     }
 
     fun cancelDownload(modelId: String) {
+        activeCalls.remove(modelId)?.cancel()
         jobs.remove(modelId)?.cancel()
         File(modelsRoot, "${modelFile(modelId).name}.tmp").delete()
         _downloadStates.update { it - modelId }

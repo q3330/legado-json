@@ -191,6 +191,7 @@ object VideoPlay : CoroutineScope by MainScope(){
                 withContext(Main) {
                     player.mapHeadData = analyzeUrl.headerMap
                     val url = analyzeUrl.url
+                    VideoDownloadCache.ensureAutoCache(source, book, null, mUrl)
                     player.setUp(url, false, File(appCtx.externalCache, "exoplayer"), videoTitle)
                     if (autoPlay) {
                         player.startPlayLogic()
@@ -346,6 +347,7 @@ object VideoPlay : CoroutineScope by MainScope(){
                     is File -> danmakuFile = danmaku
                 }
                 val playUrl = analyzeUrl.url
+                VideoDownloadCache.ensureAutoCache(source, book, chapter, mUrl)
                 withContext(Main) {
                     player.mapHeadData = analyzeUrl.headerMap
                     player.setUp(playUrl, false, File(appCtx.externalCache, "exoplayer"), chapter.title)

@@ -31,7 +31,9 @@ class AssetsWeb(rootPath: String) {
     }
 
     private fun getMimeType(path: String): String {
-        val suffix = path.substring(path.lastIndexOf("."))
+        val dotIndex = path.lastIndexOf(".")
+        if (dotIndex < 0) return "text/html"
+        val suffix = path.substring(dotIndex)
         return when {
             suffix.equals(".html", ignoreCase = true)
                     || suffix.equals(".htm", ignoreCase = true) -> "text/html"

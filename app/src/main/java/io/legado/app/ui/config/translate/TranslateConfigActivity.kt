@@ -102,6 +102,7 @@ import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.utils.SelectFileContract
 import io.legado.app.utils.getClipText
+import io.legado.app.utils.openUrl
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
@@ -163,6 +164,7 @@ class TranslateConfigActivity : BaseActivity<ComposeActivityBinding>(imageBg = f
                     onFinish = ::finish,
                     onToast = ::toastOnUi,
                     onCopy = { text -> sendToClip(text) },
+                    onOpenUrl = { url -> openUrl(url) },
                     onReadClip = { getClipText() },
                     onImportNmtZip = { spec ->
                         pendingImportModelSpec = spec
@@ -242,6 +244,7 @@ private fun TranslateConfigRoot(
     onFinish: () -> Unit,
     onToast: (String) -> Unit,
     onCopy: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onReadClip: () -> String?,
     onImportNmtZip: (LocalNmtModelSpec) -> Unit,
     onImportHyMtGguf: (LocalHyMtModelSpec) -> Unit,
@@ -338,6 +341,7 @@ private fun TranslateConfigRoot(
                     onImportHyMtGguf = onImportHyMtGguf,
                     onToast = onToast,
                     onCopy = onCopy,
+                    onOpenUrl = onOpenUrl,
                     onReadClip = onReadClip,
                 )
             }
@@ -577,6 +581,7 @@ private fun TranslateEngineDetailView(
     onImportHyMtGguf: (LocalHyMtModelSpec) -> Unit,
     onToast: (String) -> Unit,
     onCopy: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onReadClip: () -> String?,
 ) {
     var selectedTab by remember(engine.id) { mutableIntStateOf(0) }
@@ -603,6 +608,7 @@ private fun TranslateEngineDetailView(
                 onImportHyMtGguf = onImportHyMtGguf,
                 onToast = onToast,
                 onCopy = onCopy,
+                onOpenUrl = onOpenUrl,
                 onReadClip = onReadClip,
                 modifier = Modifier.weight(1f),
             )
@@ -654,6 +660,7 @@ private fun TranslateEngineConfigTab(
     onImportHyMtGguf: (LocalHyMtModelSpec) -> Unit,
     onToast: (String) -> Unit,
     onCopy: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onReadClip: () -> String?,
     modifier: Modifier = Modifier,
 ) {
@@ -675,11 +682,6 @@ private fun TranslateEngineConfigTab(
 
     var jsonText by remember(engine.id) { mutableStateOf("") }
     var jsonError by remember(engine.id) { mutableStateOf<String?>(null) }
-
-    var globalEnabled by remember { mutableStateOf(TranslateConfig.enabled) }
-    var globalIntro by remember { mutableStateOf(TranslateConfig.translateIntro) }
-    var globalCatalog by remember { mutableStateOf(TranslateConfig.translateCatalog) }
-    var globalContentDefault by remember { mutableStateOf(TranslateConfig.translateContentDefault) }
 
     var testInput by remember { mutableStateOf("New Action Movie & Free Videos") }
     var testing by remember { mutableStateOf(false) }
@@ -1032,26 +1034,40 @@ private fun TranslateEngineConfigTab(
                     Spacer(Modifier.height(8.dp))
                     when (selectedType) {
                         TranslateProvider.HY_MT_OFFLINE -> {
-                            val hymtOptions = remember(hymtInstalledRevision) {
-                                LocalHyMtModelManager.catalog
-                                    .filter { it.downloadable || LocalHyMtModelManager.isInstalled(it.id) }
-                                    .ifEmpty { LocalHyMtModelManager.catalog }
-                                    .map { spec ->
-                                        val ok = LocalHyMtModelManager.isInstalled(spec.id)
+                            val installedHyMtModels = remember(hymtInstalledRevision) {
+                                LocalHyMtModelManager.catalog.filter { LocalHyMtModelManager.isInstalled(it.id) }
+                            }
+                            val effectiveHyMtSelectedId = remember(installedHyMtModels, localModelId) {
+                                when {
+                                    installedHyMtModels.any { it.id == localModelId } -> localModelId
+                                    installedHyMtModels.isNotEmpty() -> installedHyMtModels.first().id
+                                    else -> ""
+                                }
+                            }
+                            LaunchedEffect(effectiveHyMtSelectedId, installedHyMtModels) {
+                                if (installedHyMtModels.isNotEmpty() && localModelId != effectiveHyMtSelectedId) {
+                                    localModelId = effectiveHyMtSelectedId
+                                }
+                            }
+                            val hymtOptions = remember(installedHyMtModels) {
+                                if (installedHyMtModels.isEmpty()) {
+                                    listOf(NgFormSelectOption(label = "暂无已下载模型（请在下方下载或导入）", value = ""))
+                                } else {
+                                    installedHyMtModels.map { spec ->
                                         NgFormSelectOption(
-                                            label = if (ok) "${spec.name} [已安装]" else "${spec.name} [未下载]",
+                                            label = spec.name,
                                             value = spec.id,
                                         )
                                     }
+                                }
                             }
                             NgFormSelectField(
                                 label = "端侧推理模型",
-                                selectedValue = localModelId.ifBlank {
-                                    LocalHyMtModelManager.catalog.firstOrNull()?.id.orEmpty()
-                                },
+                                selectedValue = effectiveHyMtSelectedId,
                                 options = hymtOptions,
-                                onValueChange = { localModelId = it },
+                                onValueChange = { if (it.isNotBlank()) localModelId = it },
                                 arrowIcon = arrow,
+                                enabled = installedHyMtModels.isNotEmpty(),
                                 density = NgFormDensity.COMPACT,
                             )
                         }
@@ -1161,11 +1177,11 @@ private fun TranslateEngineConfigTab(
                 when (selectedType) {
                     TranslateProvider.HY_MT_OFFLINE -> HyMtOfflineModelSection(
                         arrowIcon = arrow,
-                        selectedModelId = localModelId.ifBlank {
-                            LocalHyMtModelManager.catalog.firstOrNull()?.id.orEmpty()
-                        },
+                        selectedModelId = localModelId,
                         onSelectModel = { localModelId = it },
                         onImportHyMtGguf = onImportHyMtGguf,
+                        onOpenUrl = onOpenUrl,
+                        onCopy = onCopy,
                         onToast = onToast,
                     )
                     TranslateProvider.LOCAL_NMT -> NmtOfflineModelSection(
@@ -1180,48 +1196,6 @@ private fun TranslateEngineConfigTab(
                     TranslateProvider.GOOGLE -> Unit
                 }
             }
-
-            TranslateSectionCard("全局翻译设置") {
-                NgFormSwitchRow(
-                    title = "默认启用书籍列表与详情翻译",
-                    checked = globalEnabled,
-                    onCheckedChange = {
-                        globalEnabled = it
-                        TranslateConfig.enabled = it
-                    },
-                    density = NgFormDensity.COMPACT,
-                )
-                Spacer(Modifier.height(6.dp))
-                NgFormSwitchRow(
-                    title = "同时翻译详情页简介",
-                    checked = globalIntro,
-                    onCheckedChange = {
-                        globalIntro = it
-                        TranslateConfig.translateIntro = it
-                    },
-                    density = NgFormDensity.COMPACT,
-                )
-                Spacer(Modifier.height(6.dp))
-                NgFormSwitchRow(
-                    title = "默认启用目录与章节名翻译",
-                    checked = globalCatalog,
-                    onCheckedChange = {
-                        globalCatalog = it
-                        TranslateConfig.translateCatalog = it
-                    },
-                    density = NgFormDensity.COMPACT,
-                )
-                Spacer(Modifier.height(6.dp))
-                NgFormSwitchRow(
-                    title = "默认启用正文自动翻译",
-                    checked = globalContentDefault,
-                    onCheckedChange = {
-                        globalContentDefault = it
-                        TranslateConfig.translateContentDefault = it
-                    },
-                    density = NgFormDensity.COMPACT,
-                )
-            }
         }
     }
 }
@@ -1229,6 +1203,7 @@ private fun TranslateEngineConfigTab(
 @Composable
 internal fun TranslateSectionCard(
     title: String,
+    titleTrailing: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(NgTheme.shapes.largeDp.dp)
@@ -1240,12 +1215,22 @@ internal fun TranslateSectionCard(
             .border(0.6.dp, colorResource(R.color.ng_translucent_management_card_stroke), shape)
             .padding(14.dp),
     ) {
-        Text(
-            text = title,
-            color = Color(NgTheme.colors.primary),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                color = Color(NgTheme.colors.primary),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            titleTrailing?.invoke(this)
+        }
         Spacer(Modifier.height(10.dp))
         content()
     }

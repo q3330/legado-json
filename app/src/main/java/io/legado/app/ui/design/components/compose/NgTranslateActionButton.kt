@@ -184,6 +184,7 @@ fun NgToolbarTranslateButton(
     onClick: () -> Unit,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    isActive: Boolean = false,
     size: Dp = 32.dp,
     iconSize: Dp = 18.dp,
     cornerRadius: Dp = 10.dp,
@@ -192,7 +193,7 @@ fun NgToolbarTranslateButton(
 ) {
     val isModelLoading by BookTitleTranslator.isLoadingModel.collectAsState()
     val shape = RoundedCornerShape(cornerRadius)
-    val iconTint = if (isTranslating) {
+    val iconTint = if (isTranslating || isActive) {
         colorResource(R.color.ng_success)
     } else {
         idleTint

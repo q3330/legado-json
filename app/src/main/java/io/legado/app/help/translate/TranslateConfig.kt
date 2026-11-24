@@ -104,6 +104,7 @@ object TranslateConfig {
     private const val KEY_TARGET_LANG = "target_lang"
     private const val KEY_NMT_MIRROR = "nmt_mirror_base_url"
     private const val KEY_HYMT_MIRROR = "hymt_mirror_base_url"
+    private const val KEY_HYMT_UNLOAD_DELAY_SECONDS = "hymt_unload_delay_seconds"
     private const val KEY_ENGINES_JSON = "engines_json"
     private const val KEY_BOOK_TRANSLATE_PREFIX = "book_tr_"
     private const val KEY_BOOK_CATALOG_TRANSLATE_PREFIX = "book_tr_catalog_"
@@ -199,6 +200,18 @@ object TranslateConfig {
         }
         set(value) {
             prefs.edit { putString(KEY_HYMT_MIRROR, normalizeMirrorUrl(value)) }
+            notifyChanged()
+        }
+
+    const val HYMT_UNLOAD_DELAY_STEP_SECONDS = 15
+    const val HYMT_UNLOAD_DELAY_DEFAULT_SECONDS = 60
+
+    var hyMtUnloadDelaySeconds: Int
+        get() = prefs.getInt(KEY_HYMT_UNLOAD_DELAY_SECONDS, HYMT_UNLOAD_DELAY_DEFAULT_SECONDS)
+            .coerceAtLeast(0)
+        set(value) {
+            val clamped = value.coerceAtLeast(0)
+            prefs.edit { putInt(KEY_HYMT_UNLOAD_DELAY_SECONDS, clamped) }
             notifyChanged()
         }
 

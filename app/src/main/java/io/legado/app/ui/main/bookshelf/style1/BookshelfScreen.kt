@@ -71,6 +71,7 @@ internal fun BookshelfScreen(
     dockSearchPosition: BookshelfFloatingDockSearchPosition,
     isTranslating: Boolean = false,
     onTranslateBooks: () -> Unit = {},
+    onHistoryClick: () -> Unit = {},
     onSearchClick: () -> Unit,
     onGroupClick: (Int) -> Unit,
     onGroupLongClick: (Int) -> Unit,
@@ -123,6 +124,7 @@ internal fun BookshelfScreen(
             groupGridMode = groupGridMode,
             isTranslating = isTranslating,
             onTranslateBooks = onTranslateBooks,
+            onHistoryClick = onHistoryClick,
             onSearchClick = onSearchClick,
             onGroupClick = onGroupClick,
             onOpenSortMenu = onOpenSortMenu,
@@ -140,6 +142,7 @@ private fun BookshelfModernTopBar(
     groupGridMode: Boolean,
     isTranslating: Boolean = false,
     onTranslateBooks: () -> Unit = {},
+    onHistoryClick: () -> Unit = {},
     onSearchClick: () -> Unit,
     onGroupClick: (Int) -> Unit,
     onOpenSortMenu: () -> List<NgExpandableActionMenuItem>,
@@ -177,6 +180,12 @@ private fun BookshelfModernTopBar(
                 variant = NgSearchBarVariant.TOOLBAR,
             )
         }
+        Spacer(Modifier.width(spacerWidth))
+        NgSearchBarActionButton(
+            onClick = onHistoryClick,
+            contentDescription = "浏览历史",
+            icon = painterResource(R.drawable.ic_history),
+        )
         Spacer(Modifier.width(spacerWidth))
         NgSearchBarTranslateButton(
             isTranslating = isTranslating,

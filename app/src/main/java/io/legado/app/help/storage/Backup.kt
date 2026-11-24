@@ -81,7 +81,10 @@ object Backup {
             ReadHighlightRuleStore.fileName,
             BookCover.configFileName,
             "config.xml",
-            "videoConfig.xml"
+            "videoConfig.xml",
+            "translateConfig.xml",
+            "category_dictionary.json",
+            "translate_history.json"
         )
     }
 
@@ -196,7 +199,8 @@ object Backup {
             preferences.forEach { (key, value) ->
                 run {
                     when (key) {
-                        PreferKey.webDavPassword -> {
+                        PreferKey.webDavPassword,
+                        PreferKey.aiProvidersJson -> {
                             edit.putString(key, aes.runCatching {
                                 encryptBase64(value.toString())
                             }.getOrDefault(value.toString()))
@@ -230,6 +234,28 @@ object Backup {
                 }
             }
             check(edit.commit() && File(backupPath, "videoConfig.xml").isFile) { "无法写入视频备份设置" }
+            BackupPreferences.open(backupPath, "translateConfig")?.let { tsp ->
+                val tedit = tsp.edit().clear()
+                appCtx.getSharedPreferences("translate_config", Context.MODE_PRIVATE).all.forEach { (key, value) ->
+                    when (value) {
+                        is Int -> tedit.putInt(key, value)
+                        is Boolean -> tedit.putBoolean(key, value)
+                        is Long -> tedit.putLong(key, value)
+                        is Float -> tedit.putFloat(key, value)
+                        is String -> tedit.putString(key, value)
+                    }
+                }
+                tedit.commit()
+            }
+            listOf("category_dictionary.json", "translate_history.json").forEach { fileName ->
+                val src = File(appCtx.filesDir, fileName)
+                if (src.isFile && src.length() > 0L) {
+                    runCatching {
+                        FileUtils.createFileIfNotExist(backupPath + File.separator + fileName)
+                            .writeText(src.readText())
+                    }
+                }
+            }
         }
         currentCoroutineContext().ensureActive()
         val zipFileName = getNowZipFileName()

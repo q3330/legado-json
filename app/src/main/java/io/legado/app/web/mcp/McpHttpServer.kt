@@ -20,12 +20,28 @@ class McpHttpServer(
                 """{"error":"MCP server only allows localhost or private LAN clients"}"""
             )
         }
+        val origin = session.headers["origin"]
+        if (!origin.isNullOrBlank() && !isAllowedOrigin(origin)) {
+            return newFixedLengthResponse(
+                Response.Status.FORBIDDEN,
+                "application/json; charset=utf-8",
+                """{"error":"Cross-origin requests from external sites are not allowed"}"""
+            )
+        }
         McpService.serve()
         val contentType = ContentType(session.headers["content-type"]).tryUTF8()
         session.headers["content-type"] = contentType.contentTypeHeader
         val files = HashMap<String, String>()
         val postData = if (session.method == Method.POST) {
-            session.parseBody(files)
+            try {
+                session.parseBody(files)
+            } catch (e: Exception) {
+                return newFixedLengthResponse(
+                    Response.Status.BAD_REQUEST,
+                    "application/json; charset=utf-8",
+                    """{"jsonrpc":"2.0","error":{"code":-32700,"message":"Invalid request body"}}"""
+                )
+            }
             files["postData"]
         } else {
             null
@@ -34,6 +50,12 @@ class McpHttpServer(
     }
 
     companion object {
+        internal fun isAllowedOrigin(origin: String): Boolean {
+            val host = runCatching { java.net.URI(origin.trim()).host }.getOrNull() ?: return false
+            if (host.equals("localhost", ignoreCase = true)) return true
+            return isAllowedClientIp(host)
+        }
+
         internal fun isAllowedClientIp(remoteIp: String?): Boolean {
             val cleaned = remoteIp?.trim()?.substringBefore('%').orEmpty()
             if (cleaned.isEmpty()) return false

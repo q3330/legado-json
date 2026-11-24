@@ -133,6 +133,7 @@ internal fun RssModernView(
     ) {
         RssShowContentCard(
             sourceKey = selectedSource?.sourceName.orEmpty(),
+            sourceUrl = selectedSource?.sourceUrl,
             sorts = state.sorts,
             selectedSort = if (state.isSearchMode) -1 else state.selectedSortIndex,
             articles = state.articles,

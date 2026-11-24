@@ -26,11 +26,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +71,7 @@ internal fun RssScreen(
     modernStyle: Boolean,
     modernState: RssModernUiState,
     bottomInsetPx: Int,
+    dismissCategoriesToken: Long = 0L,
     transparentTopBar: Boolean,
     onToggleModernStyle: () -> Unit,
     onModernSelectSource: (RssSource) -> Unit,
@@ -91,6 +97,22 @@ internal fun RssScreen(
     var sourcePickerVisible by remember { mutableStateOf(false) }
     var categoriesExpanded by remember(modernState.selectedSourceUrl) { mutableStateOf(false) }
     var categoryAnchorX by remember { mutableStateOf<Float?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                categoriesExpanded = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(modernStyle) {
+        if (!modernStyle) categoriesExpanded = false
+    }
+    LaunchedEffect(dismissCategoriesToken) {
+        if (dismissCategoriesToken > 0L) categoriesExpanded = false
+    }
     val selectedModernSource = remember(sources, modernState.selectedSourceUrl) {
         sources.firstOrNull { it.sourceUrl == modernState.selectedSourceUrl } ?: sources.firstOrNull()
     }
@@ -113,18 +135,37 @@ internal fun RssScreen(
             currentSourceName = selectedModernSource?.sourceName.orEmpty(),
             searchEnabled = modernState.canSearch,
             categoriesExpanded = categoriesExpanded,
-            onOpenSourcePicker = { sourcePickerVisible = true },
+            onOpenSourcePicker = {
+                categoriesExpanded = false
+                sourcePickerVisible = true
+            },
             onToggleCategories = { categoriesExpanded = !categoriesExpanded },
+            onDismissCategories = { categoriesExpanded = false },
             onCategoryAnchorPosition = { categoryAnchorX = it },
-            onToggleModernStyle = onToggleModernStyle,
-            onQueryChange = if (modernStyle) onModernSearchQueryChange else onQueryChange,
+            onToggleModernStyle = {
+                categoriesExpanded = false
+                onToggleModernStyle()
+            },
+            onQueryChange = { q ->
+                if (categoriesExpanded) categoriesExpanded = false
+                if (modernStyle) onModernSearchQueryChange(q) else onQueryChange(q)
+            },
             onSearch = { q ->
                 categoriesExpanded = false
                 onModernSearchSubmit(q)
             },
-            onGroupSelected = onGroupSelected,
-            onOpenFavorites = onOpenFavorites,
-            onOpenSourceManage = onOpenSourceManage
+            onGroupSelected = {
+                categoriesExpanded = false
+                onGroupSelected(it)
+            },
+            onOpenFavorites = {
+                categoriesExpanded = false
+                onOpenFavorites()
+            },
+            onOpenSourceManage = {
+                categoriesExpanded = false
+                onOpenSourceManage()
+            }
         )
         if (modernStyle) {
             RssModernView(

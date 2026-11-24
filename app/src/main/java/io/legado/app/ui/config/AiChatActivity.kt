@@ -132,6 +132,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -205,6 +206,7 @@ import io.legado.app.help.ai.AiChatContextUsage
 import io.legado.app.help.ai.AiChatCompactionRecord
 import io.legado.app.help.ai.AiChatPromptUsageAnchor
 import io.legado.app.help.ai.AiChatHistoryStore
+import io.legado.app.help.ai.AiChatSessionRunner
 import io.legado.app.help.ai.AiChatInteraction
 import io.legado.app.help.ai.AiChatInteractionOption
 import io.legado.app.help.ai.AiChatInteractionParser
@@ -589,7 +591,22 @@ private fun AiChatRoute(onBack: () -> Unit) {
             }
         )
     }
-    var input by remember { mutableStateOf(initialInput) }
+    var input by remember {
+        mutableStateOf(
+            initialInput.ifBlank { AiChatSessionRunner.getDraft(activeSessionId) }
+        )
+    }
+    LaunchedEffect(activeSessionId) {
+        if (initialInput.isBlank()) {
+            val savedDraft = AiChatSessionRunner.getDraft(activeSessionId)
+            if (savedDraft != input) {
+                input = savedDraft
+            }
+        }
+    }
+    LaunchedEffect(activeSessionId, input) {
+        AiChatSessionRunner.saveDraft(activeSessionId, input)
+    }
     var sending by remember { mutableStateOf(false) }
     var sendingJob by remember { mutableStateOf<Job?>(null) }
     var activeLoadingMessageId by remember { mutableStateOf<String?>(null) }
@@ -782,6 +799,10 @@ private fun AiChatRoute(onBack: () -> Unit) {
         }
     }
 
+    val liveRuns by AiChatSessionRunner.activeRuns.collectAsState()
+    val completedSessionEvent by AiChatSessionRunner.completedSessionEvent.collectAsState()
+    var pendingRestoreSessionId by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         val history = withContext(Dispatchers.IO) {
             AiChatHistoryStore.loadIndex()
@@ -790,7 +811,16 @@ private fun AiChatRoute(onBack: () -> Unit) {
         sessions += history.sessions.filterNot { it.id in currentSessionIds }
         sessions.sortChatSessions()
         historyLoaded = true
-        refreshContextUsage()
+        val restoreId = if (entrySource.isNullOrBlank() && initialModeEntryContext == null && messages.isEmpty()) {
+            AiChatSessionRunner.latestRunningSessionId() ?: history.activeSessionId
+        } else {
+            null
+        }
+        if (restoreId != null && sessions.any { it.id == restoreId }) {
+            pendingRestoreSessionId = restoreId
+        } else {
+            refreshContextUsage()
+        }
         selectedDrawerIndex = 2
     }
     LaunchedEffect(configVersion) {
@@ -985,7 +1015,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
     }
 
     fun saveHistory(activeId: String? = activeSessionId) {
-        scope.launch(Dispatchers.IO) {
+        AiChatSessionRunner.appScope.launch {
             AiChatHistoryStore.setActiveSessionId(activeId)
         }
     }
@@ -994,7 +1024,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
         snapshot: AiChatSessionSnapshot,
         makeActive: Boolean = false
     ) {
-        scope.launch(Dispatchers.IO) {
+        AiChatSessionRunner.appScope.launch {
             AiChatHistoryStore.saveSessionSnapshot(snapshot)
             if (makeActive) {
                 AiChatHistoryStore.setActiveSessionId(snapshot.id)
@@ -1288,6 +1318,73 @@ private fun AiChatRoute(onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(pendingRestoreSessionId, historyLoaded) {
+        val targetId = pendingRestoreSessionId ?: return@LaunchedEffect
+        val target = sessions.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+        pendingRestoreSessionId = null
+        openSession(target)
+    }
+    LaunchedEffect(activeSessionId, liveRuns) {
+        val sid = activeSessionId ?: return@LaunchedEffect
+        val run = liveRuns[sid]
+        if (run != null) {
+            sending = true
+            activeLoadingMessageId = run.loadingMessageId
+            activeLoadingStartedAt = run.startedAt
+            activeStreamContentTarget = run.streamContent
+            activeStreamReasoningTarget = run.streamReasoning
+            activeStreamToolTraceTarget = run.toolTrace
+            activeStreamMemoryTraceTarget = run.memoryTrace
+            run.contextStatusText?.let { contextStatusText = it }
+            if (messages.none { it.id == run.loadingMessageId }) {
+                messages += ChatUiMessage(
+                    id = run.loadingMessageId,
+                    role = ChatRole.ASSISTANT,
+                    content = run.streamContent.ifBlank { "正在思考..." },
+                    reasoning = run.streamReasoning.takeIf { it.isNotBlank() },
+                    toolTrace = run.toolTrace,
+                    memoryTrace = run.memoryTrace,
+                    loading = true,
+                )
+            }
+        }
+    }
+    LaunchedEffect(activeSessionId, liveRuns[activeSessionId]?.pendingConfirmation) {
+        val sid = activeSessionId ?: return@LaunchedEffect
+        val pending = liveRuns[sid]?.pendingConfirmation ?: return@LaunchedEffect
+        val approved = confirmToolCalls(pending.toolCalls)
+        AiChatSessionRunner.resolveConfirmation(sid, approved)
+    }
+    LaunchedEffect(completedSessionEvent) {
+        val event = completedSessionEvent ?: return@LaunchedEffect
+        val completedId = event.first
+        val loaded = withContext(Dispatchers.IO) {
+            AiChatHistoryStore.loadSession(completedId)
+        } ?: return@LaunchedEffect
+        val idx = sessions.indexOfFirst { it.id == completedId }
+        if (idx >= 0) {
+            sessions[idx] = loaded
+        } else {
+            sessions.add(0, loaded)
+        }
+        sessions.sortChatSessions()
+        if (completedId !in loadedSessionDetailIds) {
+            loadedSessionDetailIds += completedId
+        }
+        if (activeSessionId == completedId && !AiChatSessionRunner.isRunning(completedId)) {
+            applyLoadedSession(loaded)
+            sending = false
+            sendingJob = null
+            activeLoadingMessageId = null
+            activeLoadingStartedAt = null
+            activeStreamContentTarget = ""
+            activeStreamReasoningTarget = ""
+            activeStreamToolTraceTarget = emptyList()
+            activeStreamMemoryTraceTarget = emptyList()
+            refreshContextUsage()
+        }
+    }
+
     fun sendCurrentMessages(activeUserMessageIds: List<String> = emptyList()) {
         if (!ensureSkillToolSupport()) {
             updateDeliveryState(activeUserMessageIds, ChatDeliveryState.RECOVERABLE)
@@ -1348,176 +1445,157 @@ private fun AiChatRoute(onBack: () -> Unit) {
             listState.scrollToItem(messages.lastIndex)
         }
         sendingJob?.cancel()
-        sendingJob = scope.launch {
+        sendingJob = AiChatSessionRunner.launchRun(
+            conversationId = conversationId,
+            loadingMessageId = loadingId,
+            startedAt = startedAt,
+        ) {
             var latestDurableUpdate: AiChatDurableContextUpdate? = null
+            var latestStreamContent = ""
+            var latestStreamReasoning = ""
+            var latestStreamToolTrace: List<String> = emptyList()
             val requestMessages = uploadMessagesBeforeSend
                 .map { it.deepCopy().asJsonObject }
                 .toMutableList()
             val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    AiChatHistoryStore.saveSessionSnapshot(durableBaseSession)
-                    chatClient.send(
-                        messages = requestMessages,
-                        conversationId = conversationId,
-                        turnId = turnId,
-                        skillId = activeSkill?.id?.removePrefix("skill.").orEmpty(),
-                        skillRevision = activeSkill?.skillRuntimeRevision.orEmpty(),
-                        skillContentHash = activeSkill?.skillContentHash.orEmpty(),
-                        availableSkillIds = activeSkill?.availableSkillIds.orEmpty(),
-                        memoryPolicy = activeAgentMode.memoryPolicy,
-                        runtimeHooks = activeAgentMode.runtimeHooks +
-                            if (activeAgentMode.allowsUserSkills) {
-                                activeSkill?.skillRuntime?.runtimeHooks.orEmpty()
-                            } else {
-                                emptyList()
-                            },
-                        promptUsageAnchor = promptUsageAnchor,
-                        onStreamUpdate = { update: AiChatStreamUpdate ->
-                            scope.launch {
-                                if (activeLoadingMessageId == loadingId) {
-                                    activeStreamContentTarget = update.content
-                                    activeStreamReasoningTarget = update.reasoning.orEmpty()
-                                    activeStreamToolTraceTarget = update.toolTrace
-                                    activeStreamMemoryTraceTarget = update.memoryTrace
-                                }
+                AiChatHistoryStore.saveSessionSnapshot(durableBaseSession)
+                AiChatHistoryStore.setActiveSessionId(conversationId)
+                chatClient.send(
+                    messages = requestMessages,
+                    conversationId = conversationId,
+                    turnId = turnId,
+                    skillId = activeSkill?.id?.removePrefix("skill.").orEmpty(),
+                    skillRevision = activeSkill?.skillRuntimeRevision.orEmpty(),
+                    skillContentHash = activeSkill?.skillContentHash.orEmpty(),
+                    availableSkillIds = activeSkill?.availableSkillIds.orEmpty(),
+                    memoryPolicy = activeAgentMode.memoryPolicy,
+                    runtimeHooks = activeAgentMode.runtimeHooks +
+                        if (activeAgentMode.allowsUserSkills) {
+                            activeSkill?.skillRuntime?.runtimeHooks.orEmpty()
+                        } else {
+                            emptyList()
+                        },
+                    promptUsageAnchor = promptUsageAnchor,
+                    onStreamUpdate = { update: AiChatStreamUpdate ->
+                        latestStreamContent = update.content
+                        latestStreamReasoning = update.reasoning.orEmpty()
+                        latestStreamToolTrace = update.toolTrace
+                        AiChatSessionRunner.updateStream(
+                            conversationId = conversationId,
+                            content = update.content,
+                            reasoning = update.reasoning.orEmpty(),
+                            toolTrace = update.toolTrace,
+                            memoryTrace = update.memoryTrace,
+                        )
+                    },
+                    onDurableContextUpdate = { update ->
+                        latestDurableUpdate = update
+                        AiChatHistoryStore.saveDurableTurn(
+                            baseSession = durableBaseSession,
+                            assistantMessageId = loadingId,
+                            update = update
+                        )
+                    },
+                    onContextEvent = { event: AiChatContextEvent ->
+                        when (event.type) {
+                            AiChatContextEventType.STARTED -> {
+                                AiChatSessionRunner.updateContextStatus(
+                                    conversationId,
+                                    "正在自动压缩上下文..."
+                                )
                             }
-                        },
-                        onDurableContextUpdate = { update ->
-                            latestDurableUpdate = update
-                            AiChatHistoryStore.saveDurableTurn(
-                                baseSession = durableBaseSession,
-                                assistantMessageId = loadingId,
-                                update = update
-                            )
-                        },
-                        onContextEvent = { event: AiChatContextEvent ->
-                            scope.launch {
-                                when (event.type) {
-                                    AiChatContextEventType.STARTED -> {
-                                        event.beforeUsage?.let { contextUsage = it }
-                                        contextStatusText = "正在自动压缩上下文..."
-                                    }
-                                    AiChatContextEventType.COMPLETED -> {
-                                        val after = event.afterTokens ?: event.beforeTokens
-                                        event.afterUsage?.let { contextUsage = it }
-                                        event.compaction?.let {
-                                            contextCompactionCount = it.revision
-                                        }
-                                        contextStatusText =
-                                            "上下文已自动压缩 · ${formatContextTokens(event.beforeTokens)} → ${formatContextTokens(after)}"
-                                    }
-                                }
+                            AiChatContextEventType.COMPLETED -> {
+                                val after = event.afterTokens ?: event.beforeTokens
+                                AiChatSessionRunner.updateContextStatus(
+                                    conversationId,
+                                    "上下文已自动压缩 · ${formatContextTokens(event.beforeTokens)} → ${formatContextTokens(after)}"
+                                )
                             }
-                        },
-                        enabledMcpCapabilityIds = mcpCapabilityIds,
-                        onToolConfirmationRequired = { pendingCalls ->
-                            confirmToolCalls(pendingCalls)
                         }
-                    )
-                }
+                    },
+                    enabledMcpCapabilityIds = mcpCapabilityIds,
+                    onToolConfirmationRequired = { pendingCalls ->
+                        AiChatSessionRunner.awaitConfirmation(conversationId, pendingCalls)
+                    }
+                )
             }
             val elapsedMs = System.currentTimeMillis() - startedAt
             val canceled = result.exceptionOrNull() is CancellationException
-            result.onSuccess {
-                updateDeliveryState(activeUserMessageIds, ChatDeliveryState.SENT)
-                uploadMessages.clear()
-                uploadMessages.addAll(
-                    it.contextMessages.map { message -> message.deepCopy().asJsonObject }
-                )
-                val loadingIndex = messages.indexOfFirst { message -> message.id == loadingId }
-                val completedMessage = it.toUiMessage(elapsedMs)
-                val compactionMessages = it.contextCompactions.map { record ->
-                    ChatUiMessage(
-                        role = ChatRole.ASSISTANT,
-                        content = "上下文已自动压缩",
-                        contextCompaction = record
-                    )
-                }
-                if (loadingIndex >= 0) {
-                    messages.removeAt(loadingIndex)
-                    messages.addAll(loadingIndex, compactionMessages + completedMessage)
-                } else {
-                    messages += compactionMessages
-                    messages += completedMessage
-                }
-                contextUsage = it.contextUsage
-                contextCompactionCount = AiChatContextManager.compactionRevision(uploadMessages)
-            }.onFailure {
-                val durable = latestDurableUpdate
-                uploadMessages.clear()
-                uploadMessages.addAll(
-                    (durable?.contextMessages ?: uploadMessagesBeforeSend).map { message ->
-                        message.deepCopy().asJsonObject
+            val now = System.currentTimeMillis()
+            val finalSnapshot = result.fold(
+                onSuccess = { turnResult ->
+                    val updatedUserMessages = durableBaseSession.messages.map { msg ->
+                        if (msg.id in activeUserMessageIds) {
+                            msg.copy(deliveryState = AiChatMessageSnapshot.DELIVERY_SENT)
+                        } else {
+                            msg
+                        }
                     }
-                )
-                val partialContent = durable?.visibleContent
-                    ?.takeIf { content -> content.isNotBlank() }
-                    ?: activeStreamContentTarget.takeIf { content -> content.isNotBlank() }
-                if (partialContent != null) {
-                    updateMessage(loadingId) { loading ->
-                        loading.copy(
+                    val compactionSnapshots = turnResult.contextCompactions.map { record ->
+                        ChatUiMessage(
+                            role = ChatRole.ASSISTANT,
+                            content = "上下文已自动压缩",
+                            contextCompaction = record
+                        ).toSnapshot()
+                    }
+                    val completedSnapshot = turnResult.toUiMessage(elapsedMs).toSnapshot()
+                    durableBaseSession.copy(
+                        updatedAt = now,
+                        messages = updatedUserMessages + compactionSnapshots + completedSnapshot,
+                        uploadMessages = turnResult.contextMessages.map { it.deepCopy().asJsonObject }
+                    )
+                },
+                onFailure = { err ->
+                    val durable = latestDurableUpdate
+                    val delivery = if (canceled) {
+                        AiChatMessageSnapshot.DELIVERY_IN_FLIGHT
+                    } else {
+                        AiChatMessageSnapshot.DELIVERY_FAILED
+                    }
+                    val updatedUserMessages = durableBaseSession.messages.map { msg ->
+                        if (msg.id in activeUserMessageIds) {
+                            msg.copy(deliveryState = delivery)
+                        } else {
+                            msg
+                        }
+                    }.toMutableList()
+                    val partialContent = durable?.visibleContent?.takeIf { it.isNotBlank() }
+                        ?: latestStreamContent.takeIf { it.isNotBlank() }
+                    if (partialContent != null) {
+                        updatedUserMessages += AiChatMessageSnapshot(
+                            id = loadingId,
+                            role = AiChatMessageSnapshot.ROLE_ASSISTANT,
                             content = partialContent,
-                            reasoning = durable?.reasoning ?: activeStreamReasoningTarget.takeIf { reasoning ->
-                                reasoning.isNotBlank()
-                            },
-                            toolTrace = durable?.toolTrace ?: activeStreamToolTraceTarget,
+                            meta = if (canceled) "已中断，可恢复" else "执行中断，结果已保留",
+                            reasoning = durable?.reasoning ?: latestStreamReasoning.takeIf { it.isNotBlank() },
+                            toolTrace = durable?.toolTrace ?: latestStreamToolTrace,
                             toolReceipts = durable?.toolReceipts.orEmpty(),
-                            loading = false,
-                            meta = if (canceled) "已中断，可恢复" else "执行中断，结果已保留"
                         )
                     }
-                } else {
-                    messages.removeAll { message -> message.id == loadingId }
-                }
-                contextStatusText = null
-                updateDeliveryState(
-                    activeUserMessageIds,
-                    if (canceled) ChatDeliveryState.RECOVERABLE else ChatDeliveryState.FAILED
-                )
-                if (it !is CancellationException) {
-                    messages += ChatUiMessage(
-                        role = ChatRole.ASSISTANT,
-                        content = it.localizedMessage ?: it.toString(),
-                        meta = "error"
+                    if (!canceled) {
+                        updatedUserMessages += ChatUiMessage(
+                            role = ChatRole.ASSISTANT,
+                            content = err.localizedMessage ?: err.toString(),
+                            meta = "error"
+                        ).toSnapshot()
+                    }
+                    durableBaseSession.copy(
+                        updatedAt = now,
+                        messages = updatedUserMessages,
+                        uploadMessages = (durable?.contextMessages ?: uploadMessagesBeforeSend).map {
+                            it.deepCopy().asJsonObject
+                        }
                     )
                 }
-            }
-            persistActiveSession()
-            sending = false
-            sendingJob = null
-            activeLoadingMessageId = null
-            activeLoadingStartedAt = null
-            activeStreamContentTarget = ""
-            activeStreamReasoningTarget = ""
-            activeStreamToolTraceTarget = emptyList()
-            activeStreamMemoryTraceTarget = emptyList()
-            refreshContextUsage()
-            if (canceled) {
-                contextStatusText = null
-                return@launch
-            }
-            val queuedMessages = messages.filter {
-                it.role == ChatRole.USER && it.deliveryState == ChatDeliveryState.QUEUED
-            }
-            if (queuedMessages.isNotEmpty()) {
-                val queuedIds = queuedMessages.map { it.id }
-                queuedMessages.forEach { message ->
-                    uploadMessages += chatClient.newUserMessage(
-                        AiChatContextManager.removeEmbeddedSkill(
-                            message.uploadContent?.takeIf { it.isNotBlank() } ?: message.content
-                        )
-                    )
-                }
-                updateDeliveryState(queuedIds, ChatDeliveryState.IN_FLIGHT)
-                refreshContextUsage()
-                persistActiveSession()
-                sendCurrentMessages(queuedIds)
-            }
+            )
+            AiChatHistoryStore.saveSessionSnapshot(finalSnapshot)
+            AiChatHistoryStore.setActiveSessionId(conversationId)
         }
     }
 
     fun stopSending() {
         if (!sending) return
+        AiChatSessionRunner.cancelRun(activeSessionId)
         sendingJob?.cancel()
     }
 

@@ -149,7 +149,7 @@ internal fun RssSourceDebugScreen(
                         .fillMaxWidth()
                         .heightIn(max = 360.dp),
                 ) {
-                    itemsIndexed(sortKinds) { _, (title, url) ->
+                    itemsIndexed(sortKinds, key = { idx, item -> "${idx}_${item.first}_${item.second}" }) { _, (title, url) ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

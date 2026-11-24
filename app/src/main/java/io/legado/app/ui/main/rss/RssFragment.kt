@@ -36,7 +36,7 @@ import io.legado.app.ui.rss.read.ReadRssActivity
 import io.legado.app.ui.rss.source.edit.RssSourceEditActivity
 import io.legado.app.ui.rss.source.manage.RssSourceActivity
 import io.legado.app.ui.rss.subscription.RuleSubActivity
-import io.legado.app.utils.flowWithLifecycleAndDatabaseChange
+import io.legado.app.utils.flowWithLifecycleAndDatabaseChangeFirst
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.openUrl
@@ -78,6 +78,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
         referentialEqualityPolicy()
     )
     private var bottomInsetPx by mutableStateOf(0)
+    private var dismissCategoriesToken by mutableStateOf(0L)
     private var groupsFlowJob: Job? = null
     private var rssFlowJob: Job? = null
     private var modernLoadJob: Job? = null
@@ -106,6 +107,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
                         modernStyle = modernStyle,
                         modernState = modernState,
                         bottomInsetPx = bottomInsetPx,
+                        dismissCategoriesToken = dismissCategoriesToken,
                         transparentTopBar = requireContext().transparentNavBar ||
                                 requireContext().getPrefBoolean(PreferKey.tNavBar, false),
                         onToggleModernStyle = ::toggleModernStyle,
@@ -160,7 +162,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
         groupsFlowJob = viewLifecycleOwner.lifecycleScope.launch {
             appDb.rssSourceDao.flowEnabledGroups().catch {
                 AppLog.put("订阅界面获取分组数据失败\n${it.localizedMessage}", it)
-            }.flowWithLifecycleAndDatabaseChange(
+            }.flowWithLifecycleAndDatabaseChangeFirst(
                 viewLifecycleOwner.lifecycle,
                 Lifecycle.State.RESUMED,
                 AppDatabase.RSS_SOURCE_TABLE_NAME
@@ -198,7 +200,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
                 query.isNotEmpty() -> appDb.rssSourceDao.flowEnabled(query)
                 group != null -> appDb.rssSourceDao.flowEnabledByGroup(group)
                 else -> appDb.rssSourceDao.flowEnabled()
-            }.flowWithLifecycleAndDatabaseChange(
+            }.flowWithLifecycleAndDatabaseChangeFirst(
                 viewLifecycleOwner.lifecycle,
                 Lifecycle.State.RESUMED,
                 AppDatabase.RSS_SOURCE_TABLE_NAME
@@ -641,6 +643,10 @@ class RssFragment() : Fragment(), MainFragmentInterface {
     override fun onPause() {
         if (this::composeView.isInitialized) composeView.clearFocus()
         super.onPause()
+    }
+
+    fun dismissCategoriesPopup() {
+        dismissCategoriesToken++
     }
 
     override fun onDestroyView() {
