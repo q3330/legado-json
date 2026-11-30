@@ -46,7 +46,6 @@ import io.legado.app.ui.design.theme.NgTheme
 internal data class GeneralConfigScreenState(
     val language: String = "auto",
     val replaceEnableDefault: Boolean = true,
-    val showAddToShelfAlert: Boolean = true,
     val updateToVariant: String = "default_version",
     val autoUpdateVariant: Boolean = false,
     val showMangaUi: Boolean = true,
@@ -62,7 +61,6 @@ internal fun GeneralConfigScreen(
     state: GeneralConfigScreenState,
     onLanguageClick: () -> Unit,
     onReplaceEnableDefaultChanged: (Boolean) -> Unit,
-    onShowAddToShelfAlertChanged: (Boolean) -> Unit,
     onUpdateToVariantClick: () -> Unit,
     onAutoUpdateVariantChanged: (Boolean) -> Unit,
     onShowMangaUiChanged: (Boolean) -> Unit,
@@ -98,12 +96,6 @@ internal fun GeneralConfigScreen(
                 summary = stringResource(R.string.replace_enable_default_s),
                 checked = state.replaceEnableDefault,
                 onCheckedChange = onReplaceEnableDefaultChanged,
-            )
-            GeneralSwitchSettingItem(
-                title = stringResource(R.string.show_add_to_shelf_alert_title),
-                summary = stringResource(R.string.show_add_to_shelf_alert_summary),
-                checked = state.showAddToShelfAlert,
-                onCheckedChange = onShowAddToShelfAlertChanged,
             )
             GeneralChoiceSettingItem(
                 title = stringResource(R.string.update_to_variant_title),

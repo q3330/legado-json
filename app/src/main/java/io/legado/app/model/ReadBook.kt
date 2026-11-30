@@ -136,6 +136,7 @@ object ReadBook : CoroutineScope by MainScope() {
         callBack?.upMenuView()
         callBack?.upPageAnim()
         upWebBook(book)
+        io.legado.app.help.book.BrowseHistoryStore.recordBook(book, bookSource, touchTimestamp = true)
         lastBookProgress = null
         webBookProgress = null
         TextFile.clear()

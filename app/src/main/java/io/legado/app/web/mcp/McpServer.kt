@@ -24,6 +24,7 @@ import io.legado.app.help.source.exploreKinds
 import io.legado.app.help.source.clearExploreKindsCache
 import io.legado.app.help.source.renderRole
 import io.legado.app.model.Debug
+import io.legado.app.model.DebugSession
 import io.legado.app.model.jsSource.isJsSource
 import io.legado.app.model.ReadBook
 import io.legado.app.model.webBook.SearchModel
@@ -33,7 +34,10 @@ import io.legado.app.utils.getPrefBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import splitties.init.appCtx
@@ -42,6 +46,7 @@ import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -84,7 +89,8 @@ object McpServer {
     private const val MAX_BOOK_SOURCE_LIMIT = 300
     private const val DEFAULT_SEARCH_RESULT_LIMIT = 50
     private const val MAX_SEARCH_RESULT_LIMIT = 200
-    private val debugRunLock = ReentrantLock()
+    private const val MAX_CONCURRENT_DEBUG_SESSIONS = 6
+    private val debugConcurrencySemaphore = Semaphore(MAX_CONCURRENT_DEBUG_SESSIONS)
     private val aiChatMessageListType = object : TypeToken<List<AiChatMessageSnapshot>>() {}.type
 
     fun isEnabled(): Boolean = BuildConfig.DEBUG || appCtx.getPrefBoolean(PreferKey.mcpService, false)
@@ -332,7 +338,7 @@ object McpServer {
             ),
             tool(
                 name = "book_source_debug",
-                description = "Debug a Legado book source and return collected debug logs. Supports debugging an unsaved draft via source_override without writing to database.",
+                description = "Debug a Legado book source in an isolated concurrent session (safe while Debug UI is open and supports up to 6 concurrent calls). Supports debugging an unsaved draft via source_override without writing to database.",
                 properties = mapOf(
                     "tag" to stringSchema("Optional saved BookSource.bookSourceUrl (required unless source_override provides bookSourceUrl)"),
                     "key" to stringSchema("Keyword, URL, title::url, ++tocUrl, or --contentUrl used by Legado debug"),
@@ -353,6 +359,35 @@ object McpServer {
                     )
                 ),
                 required = listOf("key")
+            ),
+            tool(
+                name = "book_source_debug_batch",
+                description = "Run 1..6 book source debug tasks concurrently in isolated native sessions (e.g. test search + explore + multiple candidate drafts in parallel) and return compact per-task stage summaries to save tokens.",
+                properties = mapOf(
+                    "tasks" to mapOf(
+                        "type" to "array",
+                        "description" to "1..6 debug task objects, each containing key and optional tag, source_override, mode.",
+                        "items" to mapOf(
+                            "type" to "object",
+                            "properties" to mapOf(
+                                "tag" to stringSchema("Optional saved BookSource.bookSourceUrl"),
+                                "key" to stringSchema("Keyword, URL, title::url, ++tocUrl, or --contentUrl"),
+                                "source_override" to mapOf("type" to "object"),
+                                "mode" to mapOf(
+                                    "type" to "string",
+                                    "enum" to listOf("auto", "search", "detail", "explore", "toc", "content"),
+                                    "default" to "auto"
+                                )
+                            ),
+                            "required" to listOf("key")
+                        )
+                    ),
+                    "timeout_seconds" to mapOf(
+                        "type" to "number",
+                        "default" to 35
+                    )
+                ),
+                required = listOf("tasks")
             ),
             tool(
                 name = "book_search",
@@ -702,6 +737,7 @@ object McpServer {
             "book_source_delete" -> deleteBookSources(arguments)
             "book_source_set_enabled" -> setBookSourcesEnabled(arguments)
             "book_source_debug" -> runBookSourceDebug(arguments)
+            "book_source_debug_batch" -> runBookSourceDebugBatch(arguments)
             "rss_source_debug" -> runRssSourceDebug(arguments)
             "book_search" -> runBookSearch(arguments)
             "bookshelf_search" -> runBookSearch(arguments)
@@ -810,24 +846,22 @@ object McpServer {
                     if (state == -1 || state == 1000) latch.countDown()
                 }
             }
+            val acquired = debugConcurrencySemaphore.tryAcquire(5, TimeUnit.SECONDS)
+            check(acquired) { "Too many concurrent MCP debug sessions (max $MAX_CONCURRENT_DEBUG_SESSIONS)" }
+            val session = DebugSession(source.sourceUrl, callback)
             try {
-                check(debugRunLock.tryLock()) { "Another MCP debugger is active; finish it first" }
                 try {
-                    require(Debug.callback == null) { "Another native debugger is active; finish it first" }
-                    Debug.callback = callback
-                    try {
-                        if (key.isNullOrBlank()) {
-                            runBlocking(Dispatchers.IO) { withTimeout(seconds * 1000L) { Debug.startDebug(scope, source) } }
-                        } else Debug.startDebug(scope, source, key)
-                        latch.await((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
-                    } finally {
-                        // Do not cancel a UI debugger that took ownership during this request.
-                        if (Debug.callback === callback) Debug.cancelDebug(true)
+                    runBlocking(Dispatchers.IO) {
+                        withTimeout(seconds * 1000L) {
+                            session.startRssDebug(scope, source, key)
+                        }
                     }
+                    latch.await((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
                 } finally {
-                    debugRunLock.unlock()
+                    session.cancel()
                 }
             } finally {
+                debugConcurrencySemaphore.release()
                 scope.cancel()
             }
             val done = latch.count == 0L
@@ -957,21 +991,18 @@ object McpServer {
                 }
             }
         }
+        val acquired = debugConcurrencySemaphore.tryAcquire(5, TimeUnit.SECONDS)
+        check(acquired) { "Too many concurrent MCP debug sessions (max $MAX_CONCURRENT_DEBUG_SESSIONS)" }
+        val session = DebugSession(source.bookSourceUrl, callback)
         try {
-            check(debugRunLock.tryLock()) { "Another MCP debugger is active; finish it first" }
             try {
-                require(Debug.callback == null) { "Another native debugger is active; finish it first" }
-                Debug.callback = callback
-                try {
-                    Debug.startDebug(scope, source, transformedKey)
-                    latch.await((timeoutSeconds * 1000).toLong(), TimeUnit.MILLISECONDS)
-                } finally {
-                    if (Debug.callback === callback) Debug.cancelDebug(true)
-                }
+                session.startBookDebug(scope, source, transformedKey)
+                latch.await((timeoutSeconds * 1000).toLong(), TimeUnit.MILLISECONDS)
             } finally {
-                debugRunLock.unlock()
+                session.cancel()
             }
         } finally {
+            debugConcurrencySemaphore.release()
             scope.cancel()
         }
         val done = latch.count == 0L
@@ -995,6 +1026,80 @@ object McpServer {
                 "error_message" to errorMessage
             ),
             warnings = listOfNotNull(errorMessage)
+        )
+    }
+
+    private fun runBookSourceDebugBatch(arguments: JsonObject): Map<String, Any?> {
+        val tasksArr = arguments.get("tasks")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: throw IllegalArgumentException("tasks array is required")
+        require(tasksArr.size() in 1..MAX_CONCURRENT_DEBUG_SESSIONS) {
+            "tasks must contain 1..$MAX_CONCURRENT_DEBUG_SESSIONS items"
+        }
+        val timeoutSeconds = (arguments.get("timeout_seconds").asDoubleOrNull() ?: 35.0)
+            .coerceIn(5.0, 120.0)
+        val batchStart = System.currentTimeMillis()
+        val taskObjects = tasksArr.mapIndexed { idx, el ->
+            require(el.isJsonObject) { "tasks[$idx] must be an object" }
+            el.asJsonObject
+        }
+        val results = runBlocking(Dispatchers.IO) {
+            coroutineScope {
+                taskObjects.mapIndexed { idx, taskArgs ->
+                    async(Dispatchers.IO) {
+                        val t0 = System.currentTimeMillis()
+                        runCatching {
+                            val subArgs = taskArgs.deepCopy().apply {
+                                if (!has("timeout_seconds")) addProperty("timeout_seconds", timeoutSeconds)
+                            }
+                            val res = runBookSourceDebug(subArgs)
+                            @Suppress("UNCHECKED_CAST")
+                            val data = res["normalized_data"] as? Map<String, Any?> ?: emptyMap()
+                            @Suppress("UNCHECKED_CAST")
+                            val logs = (data["logs"] as? List<String>).orEmpty()
+                            val stageMarkers = logs.filter { line ->
+                                line.contains("︾") || line.contains("︽") ||
+                                    line.contains("┌") || line.contains("└") ||
+                                    line.contains("≡网络诊断") || line.contains("获取成功")
+                            }.take(12).map { it.take(180) }
+                            linkedMapOf<String, Any?>(
+                                "index" to idx,
+                                "book_source_url" to data["book_source_url"],
+                                "key" to data["key"],
+                                "success" to (data["success"] == true),
+                                "done" to (data["done"] == true),
+                                "failed" to (data["failed"] == true),
+                                "elapsed_ms" to (System.currentTimeMillis() - t0),
+                                "error_message" to data["error_message"],
+                                "stage_summary" to stageMarkers,
+                                "tail_logs" to if (data["success"] == true) null else logs.takeLast(8).map { it.take(260) },
+                            ).filterValues { it != null }
+                        }.getOrElse { err ->
+                            linkedMapOf<String, Any?>(
+                                "index" to idx,
+                                "key" to taskArgs.get("key").asStringOrNull(),
+                                "success" to false,
+                                "done" to false,
+                                "failed" to true,
+                                "elapsed_ms" to (System.currentTimeMillis() - t0),
+                                "error_message" to (err.localizedMessage ?: err.javaClass.simpleName),
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        val passed = results.count { it["success"] == true }
+        return toolResult(
+            ok = passed > 0,
+            upstreamEndpoint = "native://bookSourceDebugBatch",
+            normalizedData = mapOf(
+                "total" to results.size,
+                "passed" to passed,
+                "failed" to (results.size - passed),
+                "total_elapsed_ms" to (System.currentTimeMillis() - batchStart),
+                "results" to results,
+            ),
+            warnings = if (passed == results.size) emptyList() else listOf("${results.size - passed}/${results.size} 个并发调试任务失败")
         )
     }
 

@@ -13,11 +13,50 @@ import splitties.init.appCtx
 
 object AiProviderStore {
 
+    const val LOCAL_GGUF_PROVIDER_ID = "local_gguf"
+
+    fun localGgufProviderOrNull(): AiProviderSetting? {
+        val installed = io.legado.app.help.translate.LocalHyMtModelManager.installedModels()
+        if (installed.isEmpty()) return null
+        val models = installed.map { spec ->
+            val abilities = buildList {
+                if (spec.effectiveSupportsTools()) add(AiModelAbility.TOOL)
+                if (spec.effectiveSupportsReasoning()) add(AiModelAbility.REASONING)
+            }
+            AiModel(
+                id = spec.id,
+                name = spec.name,
+                type = AiModelType.CHAT,
+                inputModalities = listOf(AiModelModality.TEXT),
+                outputModalities = listOf(AiModelModality.TEXT),
+                abilities = abilities,
+            )
+        }
+        return AiProviderSetting(
+            id = LOCAL_GGUF_PROVIDER_ID,
+            type = AiProviderType.LOCAL_GGUF,
+            enabled = true,
+            builtIn = true,
+            name = "本地模型 (GGUF)",
+            apiKey = "local",
+            baseUrl = "local://gguf",
+            model = models.first().id,
+            models = models,
+            availableModelIds = models.map { it.id },
+            availableModelSelectionInitialized = true,
+        )
+    }
+
+    fun providersWithLocal(): List<AiProviderSetting> {
+        return listOfNotNull(localGgufProviderOrNull()) + providers()
+    }
+
     @Synchronized
     fun providers(): List<AiProviderSetting> {
+        val rawJson = appCtx.getPrefString(PreferKey.aiProvidersJson).orEmpty()
         val saved = readSavedProviders()
-        if (saved.isEmpty()) {
-            // 只在首次初始化时启用全部内置提供商，之后尊重用户手动禁用的状态。
+        if (rawJson.isBlank() && saved.isEmpty()) {
+            // 只在首次初始化时启用全部内置提供商，之后尊重用户手动禁用或删除的状态。
             val migrated = enableBuiltInAiProviders(migrateLegacyConfig(AiDefaultProviders.all()))
             saveProviders(migrated)
             return migrated
@@ -36,6 +75,9 @@ object AiProviderStore {
     }
 
     fun provider(id: String): AiProviderSetting? {
+        if (id == LOCAL_GGUF_PROVIDER_ID) {
+            return localGgufProviderOrNull()
+        }
         return providers().firstOrNull { it.id == id }
     }
 
@@ -87,16 +129,14 @@ object AiProviderStore {
         val providers = providers()
         val provider = providers.firstOrNull { it.id == id } ?: return false
         if (provider.builtIn) {
-            return false
+            markBuiltInProviderDeleted(id)
         }
         val wasActive = appCtx.getPrefString(PreferKey.aiActiveProviderId) == id
         val remaining = providers.filterNot { it.id == id }
         saveProviders(remaining)
         if (wasActive) {
             val nextActive = remaining.firstOrNull { it.enabled } ?: remaining.firstOrNull()
-            if (nextActive != null) {
-                setActiveProvider(nextActive.id)
-            }
+            setActiveProvider(nextActive?.id.orEmpty())
         }
         return true
     }
@@ -128,7 +168,8 @@ object AiProviderStore {
         val providers = providers()
         return providers.firstOrNull { it.id == current }?.id
             ?: providers.firstOrNull { it.enabled }?.id
-            ?: providers.first().id
+            ?: providers.firstOrNull()?.id
+            ?: ""
     }
 
     fun setActiveProvider(id: String) {
@@ -136,7 +177,10 @@ object AiProviderStore {
     }
 
     fun activeProvider(): AiProviderSetting {
-        return provider(activeProviderId()) ?: providers().first()
+        val providers = providers()
+        return provider(activeProviderId())
+            ?: providers.firstOrNull()
+            ?: AiDefaultProviders.all().first()
     }
 
     private fun readSavedProviders(): List<AiProviderSetting> {
@@ -159,10 +203,28 @@ object AiProviderStore {
         }.getOrNull()
     }
 
+    private fun readDeletedBuiltInProviderIds(): Set<String> {
+        val raw = appCtx.getPrefString(PreferKey.aiDeletedBuiltInProviderIds).orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
+    private fun markBuiltInProviderDeleted(id: String) {
+        val updated = readDeletedBuiltInProviderIds() + id
+        appCtx.putPrefString(
+            PreferKey.aiDeletedBuiltInProviderIds,
+            updated.joinToString(",")
+        )
+    }
+
     private fun mergeWithDefaults(saved: List<AiProviderSetting>): List<AiProviderSetting> {
         val defaults = AiDefaultProviders.all()
         val defaultsById = defaults.associateBy { it.id }
         val savedIds = saved.map { it.id }.toSet()
+        val deletedIds = readDeletedBuiltInProviderIds()
         val mergedSaved = saved.map { savedProvider ->
             val default = defaultsById[savedProvider.id]
             if (default == null) {
@@ -171,7 +233,7 @@ object AiProviderStore {
                 mergeProvider(default, savedProvider)
             }
         }
-        val missingDefaults = defaults.filter { it.id !in savedIds }
+        val missingDefaults = defaults.filter { it.id !in savedIds && it.id !in deletedIds }
         return mergedSaved + missingDefaults
     }
 
@@ -310,6 +372,7 @@ object AiProviderStore {
             AiProviderType.CLAUDE -> "https://api.anthropic.com/v1"
             AiProviderType.GOOGLE -> "https://generativelanguage.googleapis.com/v1beta"
             AiProviderType.OPENAI -> "https://api.openai.com/v1"
+            AiProviderType.LOCAL_GGUF -> "local://gguf"
         }
         return AiProviderSetting(
             id = "",
@@ -327,6 +390,7 @@ object AiProviderStore {
             AiProviderType.CLAUDE -> "custom_anthropic"
             AiProviderType.GOOGLE -> "custom_google"
             AiProviderType.OPENAI -> "custom_openai"
+            AiProviderType.LOCAL_GGUF -> LOCAL_GGUF_PROVIDER_ID
         }
         val ids = providers().map { it.id }.toSet()
         var index = 1

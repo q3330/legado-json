@@ -1,9 +1,16 @@
 package io.legado.app.help.translate
 
+import androidx.annotation.Keep
 import io.legado.app.constant.AppLog
 import java.io.ByteArrayOutputStream
 
 internal object HyMtNative {
+    @Keep
+    fun interface StreamBytesCallback {
+        @Keep
+        fun onSnapshotBytes(utf8Bytes: ByteArray): Boolean
+    }
+
     var isLibraryLoaded: Boolean = false
         private set
     var loadError: String? = null
@@ -25,6 +32,16 @@ internal object HyMtNative {
         return nativeLoadModel(modelPath, threads, ctxSize)
     }
 
+    private fun encodeStopSequences(stopSequences: List<String>): ByteArray? {
+        if (stopSequences.isEmpty()) return null
+        val out = ByteArrayOutputStream()
+        stopSequences.forEachIndexed { idx, s ->
+            if (idx > 0) out.write(0)
+            out.write(s.toByteArray(Charsets.UTF_8))
+        }
+        return out.toByteArray()
+    }
+
     fun generate(
         prompt: String,
         maxTokens: Int,
@@ -35,16 +52,6 @@ internal object HyMtNative {
         stopSequences: List<String> = emptyList(),
     ): String {
         if (!isLibraryLoaded) return ""
-        val stopBytes = if (stopSequences.isEmpty()) {
-            null
-        } else {
-            val out = ByteArrayOutputStream()
-            stopSequences.forEachIndexed { idx, s ->
-                if (idx > 0) out.write(0)
-                out.write(s.toByteArray(Charsets.UTF_8))
-            }
-            out.toByteArray()
-        }
         val outBytes = nativeGenerateUtf8(
             prompt.toByteArray(Charsets.UTF_8),
             maxTokens,
@@ -52,9 +59,42 @@ internal object HyMtNative {
             topP,
             repeatPenalty,
             rawPrompt,
-            stopBytes,
+            encodeStopSequences(stopSequences),
         ) ?: return ""
         return outBytes.toString(Charsets.UTF_8)
+    }
+
+    fun generateStream(
+        prompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        topP: Float,
+        repeatPenalty: Float,
+        rawPrompt: Boolean = false,
+        stopSequences: List<String> = emptyList(),
+        onSnapshot: ((String) -> Boolean)? = null,
+    ): String {
+        if (!isLibraryLoaded) return ""
+        val cb = onSnapshot?.let { listener ->
+            StreamBytesCallback { bytes ->
+                listener(bytes.toString(Charsets.UTF_8))
+            }
+        }
+        val outBytes = nativeGenerateStreamUtf8(
+            prompt.toByteArray(Charsets.UTF_8),
+            maxTokens,
+            temperature,
+            topP,
+            repeatPenalty,
+            rawPrompt,
+            encodeStopSequences(stopSequences),
+            cb,
+        ) ?: return ""
+        return outBytes.toString(Charsets.UTF_8)
+    }
+
+    fun requestAbort() {
+        if (isLibraryLoaded) nativeRequestAbort()
     }
 
     fun unloadModel() {
@@ -66,6 +106,11 @@ internal object HyMtNative {
     fun modelArchitecture(): String {
         if (!isLibraryLoaded) return ""
         return nativeModelArch()?.toString(Charsets.UTF_8).orEmpty()
+    }
+
+    fun chatTemplate(): String {
+        if (!isLibraryLoaded) return ""
+        return nativeChatTemplate()?.toString(Charsets.UTF_8).orEmpty()
     }
 
     fun isPlamoTemplate(): Boolean = isLibraryLoaded && nativeIsPlamoTemplate()
@@ -92,11 +137,26 @@ internal object HyMtNative {
         stopSeqsUtf8: ByteArray?,
     ): ByteArray?
 
+    private external fun nativeGenerateStreamUtf8(
+        promptUtf8: ByteArray,
+        maxTokens: Int,
+        temperature: Float,
+        topP: Float,
+        repeatPenalty: Float,
+        rawPrompt: Boolean,
+        stopSeqsUtf8: ByteArray?,
+        callback: StreamBytesCallback?,
+    ): ByteArray?
+
+    private external fun nativeRequestAbort()
+
     private external fun nativeUnloadModel()
 
     private external fun nativeIsLoaded(): Boolean
 
     private external fun nativeModelArch(): ByteArray?
+
+    private external fun nativeChatTemplate(): ByteArray?
 
     private external fun nativeIsPlamoTemplate(): Boolean
 

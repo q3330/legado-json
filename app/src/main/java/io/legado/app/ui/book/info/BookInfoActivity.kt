@@ -64,6 +64,7 @@ import io.legado.app.help.book.removeType
 import io.legado.app.help.book.supportsReadAloud
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.gsyVideo.VideoBookExporter
 import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.help.translate.TranslateHistoryStore
@@ -177,9 +178,16 @@ class BookInfoActivity :
             }
         }
     }
+    private var pendingVideoCacheAfterSelectDir = false
     private val localBookTreeSelect = registerForActivityResult(SelectDirectoryContract()) {
         it.uri?.let { treeUri ->
             AppConfig.defaultBookTreeUri = treeUri.toString()
+            if (pendingVideoCacheAfterSelectDir) {
+                pendingVideoCacheAfterSelectDir = false
+                viewModel.getBook(false)?.takeIf { b -> b.isVideo && !b.isLocal }?.let(::startCacheVideoBook)
+            }
+        } ?: run {
+            pendingVideoCacheAfterSelectDir = false
         }
     }
     private val readBookResult = registerForActivityResult(
@@ -337,6 +345,24 @@ class BookInfoActivity :
             updateOtherWorksUiItems()
         }
         viewModel.waitDialogData.observe(this) { upWaitDialogStatus(it) }
+        lifecycleScope.launch {
+            VideoBookExporter.statesFlow.collect { map ->
+                val cur = viewModel.getBook(false) ?: return@collect
+                if (!cur.isVideo || cur.isLocal) return@collect
+                val prog = map[cur.bookUrl] ?: return@collect
+                uiState = uiState.copy(
+                    showCache = true,
+                    cache = BookInfoCacheUiState(
+                        cached = prog.completedEpisodes,
+                        total = prog.totalEpisodes,
+                        enabled = prog.totalEpisodes > 0 || prog.running,
+                        customLabel = if (prog.running || !prog.error.isNullOrBlank()) prog.statusLabel() else null,
+                        customFraction = if (prog.running) prog.fraction else null,
+                        running = prog.running,
+                    ),
+                )
+            }
+        }
         viewModel.initData(intent)
     }
 
@@ -697,10 +723,10 @@ class BookInfoActivity :
             sourceAvailable = viewModel.bookSource != null,
             loginAvailable = !viewModel.bookSource?.loginUrl.isNullOrBlank(),
             showToc = !book.isWebFile,
-            showCache = book.menuCapabilities.showCache,
+            showCache = book.menuCapabilities.showCache || (book.isVideo && !book.isLocal),
             hasClearableCache = if (bookChanged) false else uiState.hasClearableCache,
             cache = if (bookChanged) BookInfoCacheUiState() else uiState.cache.copy(
-                enabled = book.menuCapabilities.download && uiState.cache.total > 0,
+                enabled = (book.menuCapabilities.download || (book.isVideo && !book.isLocal)) && uiState.cache.total > 0,
             ),
             showListen = book.supportsReadAloud,
             primaryActionIsPlay = book.isAudio || book.isVideo,
@@ -1632,10 +1658,42 @@ class BookInfoActivity :
             return
         }
         val book = snapshot.book.copy()
+        val isOnlineVideo = book.isVideo && !book.isLocal
         uiState = uiState.copy(
-            showCache = book.menuCapabilities.showCache,
+            showCache = book.menuCapabilities.showCache || isOnlineVideo,
         )
         cacheProgressJob = lifecycleScope.launch {
+            if (isOnlineVideo) {
+                val activeProg = VideoBookExporter.statesFlow.value[book.bookUrl]
+                val (exportedCount, totalEpisodes) = withContext(IO) {
+                    val chapters = chaptersForBook(book.bookUrl, snapshot.chapters)
+                        ?: appDb.bookChapterDao.getChapterList(book.bookUrl)
+                    VideoBookExporter.countExportedEpisodes(book, chapters)
+                }
+                if (viewModel.bookInfo.value === snapshot) {
+                    if (activeProg?.running == true) {
+                        uiState = uiState.copy(
+                            cache = BookInfoCacheUiState(
+                                cached = activeProg.completedEpisodes,
+                                total = activeProg.totalEpisodes.takeIf { it > 0 } ?: totalEpisodes,
+                                enabled = true,
+                                customLabel = activeProg.statusLabel(),
+                                customFraction = activeProg.fraction,
+                                running = true,
+                            ),
+                        )
+                    } else {
+                        uiState = uiState.copy(
+                            cache = BookInfoCacheUiState(
+                                cached = exportedCount,
+                                total = totalEpisodes,
+                                enabled = totalEpisodes > 0,
+                            ),
+                        )
+                    }
+                }
+                return@launch
+            }
             val status = withContext(IO) {
                 val chapters = chaptersForBook(book.bookUrl, snapshot.chapters)
                     ?: appDb.bookChapterDao.getChapterList(book.bookUrl)
@@ -1655,7 +1713,42 @@ class BookInfoActivity :
         }
     }
 
+    private fun startCacheVideoBook(book: Book) {
+        val chapterList = viewModel.currentChapterList(book)
+        if (chapterList.isNullOrEmpty()) {
+            toastOnUi(R.string.chapter_list_empty)
+            return
+        }
+        if (VideoBookExporter.isRunning(book.bookUrl)) {
+            VideoBookExporter.startOrCancelExport(viewModel.bookSource, book, chapterList)
+            return
+        }
+        if (AppConfig.defaultBookTreeUri.isNullOrBlank()) {
+            pendingVideoCacheAfterSelectDir = true
+            toastOnUi("请先选择书籍保存位置")
+            localBookTreeSelect.launch(null)
+            return
+        }
+        val launchExport = {
+            val currentBook = viewModel.getBook(false) ?: book
+            val latestChapters = viewModel.currentChapterList(currentBook).orEmpty().ifEmpty { chapterList }
+            VideoBookExporter.startOrCancelExport(viewModel.bookSource, currentBook, latestChapters)
+        }
+        if (!viewModel.inBookshelf) {
+            viewModel.addToBookshelf {
+                updateInBookshelfState()
+                launchExport()
+            }
+        } else {
+            launchExport()
+        }
+    }
+
     private fun startCacheBook(book: Book) {
+        if (book.isVideo && !book.isLocal) {
+            startCacheVideoBook(book)
+            return
+        }
         if (!book.menuCapabilities.download) {
             return
         }

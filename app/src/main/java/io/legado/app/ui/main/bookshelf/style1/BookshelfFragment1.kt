@@ -115,8 +115,6 @@ class BookshelfFragment1() : BaseBookshelfFragment(R.layout.fragment_bookshelf1)
     private var configuredTopBarStyle by mutableStateOf(
         AppConfig.bookshelfTopBarStyle
     )
-    private var isTranslatingBooks by mutableStateOf(false)
-    private var bookshelfTranslateJob: Job? = null
     override val groupId: Long get() = selectedGroup?.groupId ?: 0
 
     override val books: List<Book>
@@ -130,58 +128,6 @@ class BookshelfFragment1() : BaseBookshelfFragment(R.layout.fragment_bookshelf1)
         pendingGroupSelection = true
         initView()
         initBookGroupData()
-    }
-
-    private fun translateCurrentBooksOnce() {
-        if (bookshelfTranslateJob?.isActive == true) {
-            bookshelfTranslateJob?.cancel()
-            bookshelfTranslateJob = null
-            isTranslatingBooks = false
-            return
-        }
-        val visibleBooks = if (showGroupGrid) {
-            groupGridBooks
-        } else {
-            fragmentMap[groupId]?.currentBooks() ?: books
-        }
-        if (visibleBooks.isEmpty()) return
-        val namesToTranslate = visibleBooks.asSequence()
-            .filter { book ->
-                BookTitleTranslator.resolveBookDisplayName(book.bookUrl, book.name) == book.name &&
-                    BookTitleTranslator.needsTranslation(book.name)
-            }
-            .map { it.name }
-            .distinct()
-            .toList()
-        if (namesToTranslate.isEmpty()) {
-            toastOnUi("当前列表已全部翻译")
-            return
-        }
-        isTranslatingBooks = true
-        bookshelfTranslateJob = viewLifecycleOwner.lifecycleScope.launch(IO) {
-            try {
-                BookTitleTranslator.withTranslationSession {
-                    namesToTranslate.chunked(15).forEach { batch ->
-                        val translated = BookTitleTranslator.translateBatch(batch)
-                        if (translated.isNotEmpty()) {
-                            visibleBooks.forEach { book ->
-                                translated[book.name]?.let { translatedTitle ->
-                                    TranslateHistoryStore.recordBookTitle(
-                                        bookKey = book.bookUrl,
-                                        originalTitle = book.name,
-                                        translatedTitle = translatedTitle,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } finally {
-                withContext(Main) {
-                    isTranslatingBooks = false
-                }
-            }
-        }
     }
 
     private val selectedGroup: BookGroup?
@@ -219,8 +165,6 @@ class BookshelfFragment1() : BaseBookshelfFragment(R.layout.fragment_bookshelf1)
                     dockContentTopInsetPx = dockContentTopInsetPx,
                     dockTransparency = dockTransparency,
                     dockSearchPosition = dockSearchPosition,
-                    isTranslating = isTranslatingBooks,
-                    onTranslateBooks = ::translateCurrentBooksOnce,
                     onHistoryClick = {
                         startActivity<BrowseHistoryActivity>()
                     },

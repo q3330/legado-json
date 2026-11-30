@@ -26,6 +26,7 @@ import io.legado.app.ui.design.theme.NgTheme
 
 internal const val SOURCE_EDITOR_FETCH_SITE_NAME_ID = 0x57000001
 internal const val SOURCE_EDITOR_SAVE_LOCAL_ID = 0x57000002
+internal const val SOURCE_EDITOR_BROWSER_VERIFY_ID = 0x57000003
 
 internal fun sourceEditorMenuItems(
     hasSearch: Boolean,
@@ -97,14 +98,24 @@ internal fun SourceEditorTopBar(
     NgEditorTopBar(
         title = stringResource(title),
         onBack = onBack,
-        actions = listOf(
-            NgEditorTopBarAction(painterResource(R.drawable.ic_code), stringResource(R.string.edit_content),
-                { onAction(R.id.menu_fullscreen_edit) }),
-            NgEditorTopBarAction(painterResource(R.drawable.ic_save), stringResource(R.string.action_save),
-                { onAction(R.id.menu_save) }),
-            NgEditorTopBarAction(painterResource(R.drawable.ic_bug_report), stringResource(R.string.debug_source),
-                { onAction(R.id.menu_debug_source) }, iconSize = 21.dp),
-        ),
+        actions = buildList {
+            if (hasSearch) {
+                add(
+                    NgEditorTopBarAction(
+                        painterResource(R.drawable.ic_web_outline),
+                        "内置浏览器验证",
+                        { onAction(SOURCE_EDITOR_BROWSER_VERIFY_ID) },
+                        iconSize = 20.dp,
+                    )
+                )
+            }
+            add(NgEditorTopBarAction(painterResource(R.drawable.ic_code), stringResource(R.string.edit_content),
+                { onAction(R.id.menu_fullscreen_edit) }))
+            add(NgEditorTopBarAction(painterResource(R.drawable.ic_save), stringResource(R.string.action_save),
+                { onAction(R.id.menu_save) }))
+            add(NgEditorTopBarAction(painterResource(R.drawable.ic_bug_report), stringResource(R.string.debug_source),
+                { onAction(R.id.menu_debug_source) }, iconSize = 21.dp))
+        },
         trailingContent = {
             Box {
                 NgEditorTopBarIconButton(

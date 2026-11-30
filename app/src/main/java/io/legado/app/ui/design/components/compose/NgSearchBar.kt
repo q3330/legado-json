@@ -255,6 +255,7 @@ fun NgSearchBarActionButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     icon: Painter = painterResource(R.drawable.ic_grid_menu),
+    iconSize: Dp = 20.dp,
     enabled: Boolean = true,
     tint: Color? = null,
 ) {
@@ -285,7 +286,7 @@ fun NgSearchBarActionButton(
             Icon(
                 painter = icon,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(iconSize),
                 tint = contentColor,
             )
         }

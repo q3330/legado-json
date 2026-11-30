@@ -70,8 +70,11 @@ object McpInternalToolCatalog {
             capability(
                 id = "book_source.debug",
                 title = "制作与调试书源",
-                description = "抓取网页源码、WebView 嗅探抓包、单步规则试算及运行草稿书源调试",
+                description = "低开销 DOM 结构摘要、离线模板检索、网页抓取、WebView 嗅探、单步规则试算及多线程并发草稿调试",
+                "book_source_inspect_dom",
+                "book_source_match_templates",
                 "book_source_debug",
+                "book_source_debug_batch",
                 "book_source_fetch_html",
                 "book_source_webview_capture",
                 "book_source_eval_rule"
@@ -317,6 +320,159 @@ object McpInternalToolCatalog {
     }
 
     fun capability(id: String): McpInternalToolCapability? = capabilityById[id]
+
+    /**
+     * 返回 MCP 工具的中文显示名称；内部工具调用协议名（toolName）保持原英文不变。
+     */
+    fun displayNameOf(toolName: String): String {
+        val normalized = toolName.trim().removePrefix("mcp__legado__")
+        return toolDisplayNames[normalized] ?: normalized
+    }
+
+    /**
+     * 将 AI 对话工具调用轨迹（如 `book_source_inspect_dom({...})`）中的英文工具名替换为中文显示名。
+     */
+    fun formatToolTraceDisplay(traceEntry: String): String {
+        val parenIdx = traceEntry.indexOf('(')
+        val rawName = (if (parenIdx > 0) traceEntry.substring(0, parenIdx) else traceEntry).trim()
+        val displayName = displayNameOf(rawName)
+        if (displayName == rawName) return traceEntry
+        return if (parenIdx > 0) {
+            "$displayName${traceEntry.substring(parenIdx)}"
+        } else {
+            displayName
+        }
+    }
+
+    private val toolDisplayNames: Map<String, String> = mapOf(
+        // 通用 & 技能
+        "legado_ping" to "服务连通性检测",
+        "legado_get_api_summary" to "读取服务接口摘要",
+        "use_skill" to "加载技能文档",
+        // 书源查询 / 管理 / 制作与调试
+        "book_source_list" to "查询书源列表",
+        "book_source_stats_get" to "统计书源数量",
+        "book_source_get" to "读取书源详情",
+        "book_source_save" to "保存书源",
+        "book_source_delete" to "删除书源",
+        "book_source_set_enabled" to "启停书源",
+        "book_search" to "跨源搜索书籍",
+        "book_source_inspect_dom" to "页面结构分析",
+        "book_source_match_templates" to "匹配历史书源模板",
+        "book_source_debug" to "真机调试书源",
+        "book_source_debug_batch" to "并发批量调试书源",
+        "book_source_fetch_html" to "抓取网页源码",
+        "book_source_webview_capture" to "WebView 嗅探抓包",
+        "book_source_eval_rule" to "单步规则求值",
+        // 发现
+        "explore_source_list" to "查询发现书源",
+        "book_source_explore_kinds_get" to "读取发现分类",
+        "explore_books" to "浏览发现书单",
+        "explore_book_info" to "读取发现书籍详情",
+        "explore_source_set_enabled" to "启停发现入口",
+        // 订阅源与文章
+        "rss_source_list" to "查询订阅源列表",
+        "rss_source_stats_get" to "统计订阅源数量",
+        "rss_source_get" to "读取订阅源详情",
+        "rss_source_export" to "导出订阅源",
+        "rss_source_categories" to "读取订阅源分类",
+        "rss_source_save" to "保存订阅源",
+        "rss_source_import" to "导入订阅源",
+        "rss_source_delete" to "删除订阅源",
+        "rss_source_set_enabled" to "启停订阅源",
+        "rss_source_debug" to "真机调试订阅源",
+        "rss_articles_fetch" to "拉取订阅文章",
+        "rss_article_list" to "查询订阅文章列表",
+        "rss_article_get" to "读取订阅文章详情",
+        "rss_article_content_get" to "读取订阅文章正文",
+        "rss_star_list" to "查询订阅收藏",
+        "rss_star_get" to "读取订阅收藏详情",
+        "rss_star_save" to "保存订阅收藏",
+        "rss_star_delete" to "删除订阅收藏",
+        "rss_read_record_list" to "查询订阅阅读记录",
+        "rss_read_record_get" to "读取订阅阅读记录",
+        "rss_read_record_save" to "保存订阅阅读记录",
+        "rss_read_record_delete" to "删除订阅阅读记录",
+        "rss_rule_subscription_list" to "查询规则订阅列表",
+        "rss_rule_subscription_get" to "读取规则订阅详情",
+        "rss_rule_subscription_save" to "保存规则订阅",
+        "rss_rule_subscription_delete" to "删除规则订阅",
+        "rss_rule_subscription_refresh" to "刷新规则订阅",
+        // 书架与阅读
+        "bookshelf_stats_get" to "统计书架信息",
+        "bookshelf_book_list" to "查询书架书籍",
+        "bookshelf_book_get" to "读取书籍详情",
+        "bookshelf_current_book_get" to "读取当前在读书籍",
+        "bookshelf_book_upsert" to "新增或更新书籍",
+        "bookshelf_book_delete" to "删除书架书籍",
+        "bookshelf_group_list" to "查询书架分组",
+        "bookshelf_group_get" to "读取分组详情",
+        "bookshelf_group_upsert" to "保存书架分组",
+        "bookshelf_group_delete" to "删除书架分组",
+        "bookshelf_book_group_update" to "修改书籍分组",
+        "bookshelf_chapter_list" to "读取章节目录",
+        "bookshelf_chapter_content_get" to "读取章节正文",
+        "bookshelf_text_window_get" to "读取正文片段",
+        "bookshelf_chapter_snippets_get" to "读取章节摘要片段",
+        "bookshelf_text_search" to "搜索正文关键词",
+        "bookshelf_cache_status_get" to "查询章节缓存状态",
+        "bookshelf_cache_download" to "下载章节缓存",
+        "bookshelf_cache_clear" to "清理章节缓存",
+        "bookshelf_bookmark_list" to "查询书签列表",
+        "bookshelf_bookmark_get" to "读取书签详情",
+        "bookshelf_bookmark_upsert" to "保存书签",
+        "bookshelf_bookmark_delete" to "删除书签",
+        "bookshelf_search" to "搜书查询",
+        "bookshelf_book_sources_get" to "查询书籍可用来源",
+        "bookshelf_change_source_preview" to "换源预览",
+        "bookshelf_character_profile_get" to "读取角色资料卡",
+        "bookshelf_character_list" to "查询角色列表",
+        "bookshelf_character_get" to "读取角色详情",
+        "bookshelf_character_upsert" to "保存角色资料",
+        "bookshelf_character_delete" to "删除角色资料",
+        "bookshelf_character_set_enabled" to "启停角色资料",
+        "bookshelf_replace_rule_list" to "查询本书净化规则",
+        "bookshelf_replace_rule_get" to "读取本书净化规则",
+        "bookshelf_replace_rule_upsert" to "保存本书净化规则",
+        "bookshelf_replace_rule_delete" to "删除本书净化规则",
+        "bookshelf_replace_rule_set_enabled" to "启停本书净化规则",
+        "bookshelf_replace_rule_draft_upsert" to "保存净化规则草稿",
+        "bookshelf_replace_rule_draft_apply" to "应用净化规则草稿",
+        "bookshelf_replace_rule_rollback" to "回滚净化规则",
+        // 设置与全局规则
+        "settings_rule_stats_get" to "统计规则数量",
+        "settings_txt_toc_rule_list" to "查询 TXT 目录规则",
+        "settings_txt_toc_rule_get" to "读取 TXT 目录规则",
+        "settings_txt_toc_rule_upsert" to "保存 TXT 目录规则",
+        "settings_txt_toc_rule_delete" to "删除 TXT 目录规则",
+        "settings_txt_toc_rule_set_enabled" to "启停 TXT 目录规则",
+        "settings_replace_rule_list" to "查询全局净化规则",
+        "settings_replace_rule_get" to "读取全局净化规则",
+        "settings_replace_rule_upsert" to "保存全局净化规则",
+        "settings_replace_rule_delete" to "删除全局净化规则",
+        "settings_replace_rule_set_enabled" to "启停全局净化规则",
+        "settings_dict_rule_list" to "查询字典规则",
+        "settings_dict_rule_get" to "读取字典规则",
+        "settings_dict_rule_upsert" to "保存字典规则",
+        "settings_dict_rule_delete" to "删除字典规则",
+        "settings_dict_rule_set_enabled" to "启停字典规则",
+        // AI 数据
+        "agent_memory_status_get" to "查询 AI 记忆状态",
+        "agent_memory_search" to "检索 AI 记忆",
+        "agent_memory_upsert" to "写入 AI 记忆",
+        "agent_memory_batch_upsert" to "批量写入 AI 记忆",
+        "ai_chat_conversation_list" to "查询 AI 对话列表",
+        "ai_chat_conversation_get" to "读取 AI 对话详情",
+        "ai_model_cache_list" to "查询模型缓存列表",
+        // 开发调试
+        "network_log_list" to "查询网络请求日志",
+        "network_log_get" to "读取网络请求详情",
+        "network_log_clear" to "清空网络请求日志",
+        "debug_log_list" to "查询调试日志",
+        "debug_log_get" to "读取调试日志详情",
+        "debug_log_clear" to "清空调试日志",
+        "read_aloud_storyboard_debug_get" to "读取听书分镜快照",
+    )
 
     fun sideEffectOf(
         toolName: String,

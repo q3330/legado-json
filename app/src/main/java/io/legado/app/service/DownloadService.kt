@@ -19,6 +19,7 @@ import io.legado.app.constant.IntentAction
 import io.legado.app.constant.NotificationId
 import io.legado.app.help.update.AppUpdateDownloadVerifier
 import io.legado.app.model.Download
+import io.legado.app.utils.ConvertUtils
 import io.legado.app.utils.IntentType
 import io.legado.app.utils.openFileUri
 import io.legado.app.utils.servicePendingIntent
@@ -306,10 +307,27 @@ class DownloadService : BaseService() {
                         else -> getString(R.string.unknown_state)
                     }
                     downloads[id]?.let { downloadInfo ->
+                        val now = System.currentTimeMillis()
+                        val elapsedMs = (now - downloadInfo.lastTimeMs).coerceAtLeast(1L)
+                        val deltaBytes = (progress.toLong() - downloadInfo.lastBytes).coerceAtLeast(0L)
+                        val speedBytesPerSec = if (downloadInfo.lastBytes > 0L) deltaBytes * 1000L / elapsedMs else 0L
+                        downloadInfo.lastBytes = progress.toLong()
+                        downloadInfo.lastTimeMs = now
+                        val statusText = if (cursor.getInt(statusIndex) == DownloadManager.STATUS_RUNNING) {
+                            val speedStr = "${ConvertUtils.formatFileSize(speedBytesPerSec)}/s"
+                            if (max > 0) {
+                                val pct = (progress.toLong() * 100L / max).toInt().coerceIn(0, 100)
+                                "$status $pct% · $speedStr"
+                            } else {
+                                "$status · $speedStr"
+                            }
+                        } else {
+                            status
+                        }
                         upDownloadNotification(
                             id,
                             downloadInfo.notificationId,
-                            "${downloadInfo.fileName} $status",
+                            "${downloadInfo.fileName} $statusText",
                             max,
                             progress,
                             downloadInfo.startTime
@@ -391,6 +409,8 @@ class DownloadService : BaseService() {
         val expectedSize: Long = -1L,
         val expectedSha256: String? = null,
         val startTime: Long = System.currentTimeMillis(),
+        var lastBytes: Long = 0L,
+        var lastTimeMs: Long = System.currentTimeMillis(),
     ) {
         val url: String
             get() = urls[sourceIndex]

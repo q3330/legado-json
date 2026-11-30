@@ -52,7 +52,9 @@ class AiChatClient {
         val setting = AiProviderStore.provider(selection.providerId)
             ?: error("AI provider not found: ${selection.providerId}")
         check(setting.enabled) { "AI provider is disabled" }
-        check(setting.type == AiProviderType.OPENAI) { "AI 聊天暂只支持 OpenAI 兼容提供商" }
+        check(setting.type == AiProviderType.OPENAI || setting.type == AiProviderType.LOCAL_GGUF) {
+            "AI 聊天暂只支持 OpenAI 兼容或本地 GGUF 模型"
+        }
         val model = resolveModel(setting, selection.modelId)
         val activeSkill = AiChatContextManager.activeSkillSnapshot(messages)
         val tools = if (model.abilities.contains(AiModelAbility.TOOL)) {
@@ -148,7 +150,9 @@ class AiChatClient {
         val setting = AiProviderStore.provider(selection.providerId)
             ?: error("AI provider not found: ${selection.providerId}")
         check(setting.enabled) { "AI provider is disabled" }
-        check(setting.type == AiProviderType.OPENAI) { "AI 聊天暂只支持 OpenAI 兼容提供商" }
+        check(setting.type == AiProviderType.OPENAI || setting.type == AiProviderType.LOCAL_GGUF) {
+            "AI 聊天暂只支持 OpenAI 兼容或本地 GGUF 模型"
+        }
         val model = resolveModel(setting, selection.modelId)
         val params = AiConfig.assistantChatParams(model.abilities.contains(AiModelAbility.REASONING))
         val activeSkill = AiChatContextManager.activeSkillSnapshot(messages)
@@ -259,32 +263,43 @@ class AiChatClient {
         }
             while (true) {
             currentCoroutineContext().ensureActive()
-            val stream = setting.streamResponseEnabled
-            val body = buildRequestBody(setting, model, requestMessages, tools, params, stream)
-            val request = Request.Builder()
-                .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
-                .apply {
-                    if (setting.apiKey.isNotBlank()) {
-                        addHeader("Authorization", "Bearer ${setting.apiKey}")
-                    }
-                }
-                .addOpenCodeProviderHeaders(setting, conversationId)
-                .addHeader("Content-Type", "application/json")
-                .post(jsonBody(body))
-                .build()
-            val reasoningKey = setting.reasoningOptions(model.id)
-                .reasoningOutputField
-                .ifBlank { "reasoning_content" }
             val completion = try {
-                if (stream) {
-                    client.executeStreamChat(
-                        request = request,
-                        reasoningKey = reasoningKey,
-                        deferVisibleContent = tools.isNotEmpty(),
-                        onStreamUpdate = onStreamUpdate
+                if (setting.type == AiProviderType.LOCAL_GGUF) {
+                    executeLocalGgufChat(
+                        model = model,
+                        messages = requestMessages,
+                        tools = tools,
+                        params = params,
+                        stepIndex = stepNumber,
+                        onStreamUpdate = onStreamUpdate,
                     )
                 } else {
-                    client.executeJsonChat(request, reasoningKey)
+                    val stream = setting.streamResponseEnabled
+                    val body = buildRequestBody(setting, model, requestMessages, tools, params, stream)
+                    val request = Request.Builder()
+                        .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
+                        .apply {
+                            if (setting.apiKey.isNotBlank()) {
+                                addHeader("Authorization", "Bearer ${setting.apiKey}")
+                            }
+                        }
+                        .addOpenCodeProviderHeaders(setting, conversationId)
+                        .addHeader("Content-Type", "application/json")
+                        .post(jsonBody(body))
+                        .build()
+                    val reasoningKey = setting.reasoningOptions(model.id)
+                        .reasoningOutputField
+                        .ifBlank { "reasoning_content" }
+                    if (stream) {
+                        client.executeStreamChat(
+                            request = request,
+                            reasoningKey = reasoningKey,
+                            deferVisibleContent = tools.isNotEmpty(),
+                            onStreamUpdate = onStreamUpdate
+                        )
+                    } else {
+                        client.executeJsonChat(request, reasoningKey)
+                    }
                 }
             } catch (error: IllegalStateException) {
                 if (!contextOverflowRecoveryAttempted &&
@@ -929,7 +944,9 @@ class AiChatClient {
         val setting = AiProviderStore.provider(selection.providerId)
             ?: error("AI provider not found: ${selection.providerId}")
         check(setting.enabled) { "上下文压缩模型所属的 AI provider 已禁用" }
-        check(setting.type == AiProviderType.OPENAI) { "上下文压缩暂只支持 OpenAI 兼容提供商" }
+        check(setting.type == AiProviderType.OPENAI || setting.type == AiProviderType.LOCAL_GGUF) {
+            "上下文压缩暂只支持 OpenAI 兼容提供商或本地 GGUF 模型"
+        }
         val model = resolveModel(setting, selection.modelId)
         val prompt = appCtx.assets.open(CONTEXT_COMPACTION_PROMPT_ASSET)
             .bufferedReader(Charsets.UTF_8)
@@ -955,28 +972,39 @@ class AiChatClient {
                     addProperty("content", "请将以上上下文压缩为可继续当前任务的接续摘要。")
                 })
             }
-            val body = buildRequestBody(
-                setting = setting,
-                model = model,
-                messages = compactionMessages,
-                tools = emptyList(),
-                params = AiTextParams(temperature = 0f, disableThinking = true),
-                stream = false
-            )
-            val request = Request.Builder()
-                .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
-                .apply {
-                    if (setting.apiKey.isNotBlank()) {
-                        addHeader("Authorization", "Bearer ${setting.apiKey}")
-                    }
-                }
-                .addOpenCodeProviderHeaders(setting, conversationId)
-                .addHeader("Content-Type", "application/json")
-                .post(jsonBody(body))
-                .build()
             val completion = try {
-                aiHttpClient(setting.timeoutSeconds)
-                    .executeJsonChat(request, setting.reasoningOptions(model.id).reasoningOutputField)
+                if (setting.type == AiProviderType.LOCAL_GGUF) {
+                    executeLocalGgufChat(
+                        model = model,
+                        messages = compactionMessages,
+                        tools = emptyList(),
+                        params = AiTextParams(temperature = 0.2f, disableThinking = true),
+                        stepIndex = 0,
+                        onStreamUpdate = {},
+                    )
+                } else {
+                    val body = buildRequestBody(
+                        setting = setting,
+                        model = model,
+                        messages = compactionMessages,
+                        tools = emptyList(),
+                        params = AiTextParams(temperature = 0f, disableThinking = true),
+                        stream = false
+                    )
+                    val request = Request.Builder()
+                        .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
+                        .apply {
+                            if (setting.apiKey.isNotBlank()) {
+                                addHeader("Authorization", "Bearer ${setting.apiKey}")
+                            }
+                        }
+                        .addOpenCodeProviderHeaders(setting, conversationId)
+                        .addHeader("Content-Type", "application/json")
+                        .post(jsonBody(body))
+                        .build()
+                    aiHttpClient(setting.timeoutSeconds)
+                        .executeJsonChat(request, setting.reasoningOptions(model.id).reasoningOutputField)
+                }
             } catch (error: IllegalStateException) {
                 if (!error.isContextWindowExceeded()) throw error
                 val reduced = AiChatContextManager
@@ -1124,7 +1152,300 @@ class AiChatClient {
 
     private fun resolveModel(setting: AiProviderSetting, modelId: String): AiModel {
         val model = setting.models.firstOrNull { it.id == modelId } ?: AiModel(id = modelId, name = modelId)
+        if (setting.type == AiProviderType.LOCAL_GGUF) return model
         return AiModelRegistry.enrich(model)
+    }
+
+    private suspend fun executeLocalGgufChat(
+        model: AiModel,
+        messages: List<JsonObject>,
+        tools: List<JsonObject>,
+        params: AiTextParams,
+        stepIndex: Int,
+        onStreamUpdate: (AiChatStreamUpdate) -> Unit,
+    ): ChatCompletionSnapshot {
+        val effectiveTools = if (AiConfig.memoryEnabled) {
+            tools
+        } else {
+            tools.filterNot { tool ->
+                val fnName = tool.objectOrNull("function")?.stringOrNull("name").orEmpty()
+                fnName.startsWith("agent_memory_")
+            }
+        }
+        val hasActiveSkill = AiChatContextManager.activeSkillSnapshot(messages) != null
+        val wantLocalTools = effectiveTools.isNotEmpty() &&
+            (hasActiveSkill || shouldAttachLocalMcpTools(messages))
+        val activeLocalTools = if (wantLocalTools) effectiveTools else emptyList()
+        val validToolNames = activeLocalTools.mapNotNull {
+            it.objectOrNull("function")?.stringOrNull("name")?.takeIf { n -> n.isNotBlank() }
+        }
+        val toolsAppendix = buildCompactLocalToolsPrompt(activeLocalTools)
+        val lastToolIndices = messages.indices.filter { messages[it].stringOrNull("role") == "tool" }
+            .takeLast(3)
+            .toHashSet()
+        val turnMessages = messages.mapIndexedNotNull { idx, rawMsg ->
+            val projected = AiChatContextManager.providerMessage(rawMsg)
+            val role = projected.stringOrNull("role").orEmpty().ifBlank { "user" }
+            var content = projected.get("content").contentText().trim()
+            if (role == "system" && content.startsWith("你是 Legado / 阅读NG 内置 AI 助手")) {
+                content = "你是阅读应用内置的本地 AI 助手。请用自然、准确、简洁的中文直接回应用户。"
+            }
+            if (role == "tool" && content.length > 1_800) {
+                content = if (idx in lastToolIndices) {
+                    content.take(2_400) + "\n...[工具输出较长，已截断尾部]..."
+                } else {
+                    compactHistoricalToolContent(content)
+                }
+            }
+            val toolCallsArr = projected.arrayOrNull("tool_calls")
+            val renderedToolCalls = if (role == "assistant" && toolCallsArr != null && toolCallsArr.size() > 0) {
+                buildString {
+                    toolCallsArr.forEach { el ->
+                        val fn = el.takeIf { it.isJsonObject }?.asJsonObject?.objectOrNull("function") ?: return@forEach
+                        val fnName = fn.stringOrNull("name").orEmpty()
+                        val fnArgs = fn.stringOrNull("arguments").orEmpty().ifBlank { "{}" }
+                        if (fnName.isNotBlank()) {
+                            appendLine("""<tool_call>{"name": "$fnName", "arguments": $fnArgs}</tool_call>""")
+                        }
+                    }
+                }.trim()
+            } else ""
+            if (content.isBlank() && renderedToolCalls.isBlank()) return@mapIndexedNotNull null
+            io.legado.app.help.translate.LocalHyMtTranslator.LocalChatTurnMessage(
+                role = role,
+                content = content,
+                toolCallsRendered = renderedToolCalls,
+            )
+        }
+
+        val callerCtx = currentCoroutineContext()
+        val result = withContext(IO) {
+            io.legado.app.help.translate.LocalHyMtTranslator.generateStructuredChat(
+                modelId = model.id,
+                messages = turnMessages,
+                toolsSystemAppendix = toolsAppendix,
+                params = params,
+                defaultEnableThinking = model.abilities.contains(AiModelAbility.REASONING),
+                onPartial = { partialContent, partialReasoning ->
+                    val stillActive = callerCtx[kotlinx.coroutines.Job]?.isActive != false
+                    if (stillActive) {
+                        val visible = stripLocalToolCallBlocksForStream(partialContent)
+                        onStreamUpdate(
+                            AiChatStreamUpdate(
+                                content = visible,
+                                reasoning = partialReasoning,
+                            )
+                        )
+                    }
+                    stillActive
+                },
+            )
+        }
+
+        val (cleanContent, parsedCalls) = extractLocalToolCalls(
+            content = result.content,
+            validToolNames = validToolNames,
+            stepIndex = stepIndex,
+        )
+        val toolCallsJson = JsonArray().apply {
+            parsedCalls.forEach { add(it) }
+        }
+        val assistantMsg = JsonObject().apply {
+            addProperty("role", "assistant")
+            addProperty("content", cleanContent)
+            if (!result.reasoning.isNullOrBlank()) {
+                addProperty("reasoning_content", result.reasoning)
+            }
+            if (toolCallsJson.size() > 0) {
+                add("tool_calls", toolCallsJson)
+            }
+        }
+        return ChatCompletionSnapshot(
+            message = assistantMsg,
+            content = cleanContent,
+            reasoning = result.reasoning,
+            model = model.id,
+            finishReason = if (toolCallsJson.size() > 0) "tool_calls" else "stop",
+            usage = null,
+            toolCalls = toolCallsJson,
+        )
+    }
+
+    private fun shouldAttachLocalMcpTools(messages: List<JsonObject>): Boolean {
+        if (messages.any { it.stringOrNull("role") == "tool" }) return true
+        val recentUserText = messages.asReversed()
+            .filter { it.stringOrNull("role") == "user" }
+            .take(2)
+            .joinToString("\n") { it.get("content").contentText() }
+        if (recentUserText.isBlank()) return false
+        val appActionKeywords = listOf(
+            "书源", "订阅源", "书架", "搜书", "找书", "目录", "章节", "正文",
+            "替换规则", "净化规则", "调试", "校验", "导入", "导出", "备份",
+            "阅读进度", "书签", "笔记", "RSS", "rss", "MCP", "工具", "记忆"
+        )
+        return appActionKeywords.any { recentUserText.contains(it, ignoreCase = true) }
+    }
+
+    private fun buildCompactLocalToolsPrompt(tools: List<JsonObject>): String {
+        if (tools.isEmpty()) return ""
+        val sb = StringBuilder()
+        sb.appendLine("# Tools")
+        sb.appendLine("你可以按需调用以下应用内工具。无需工具时直接回答用户；需要调用工具时，严格输出如下格式（每次可输出一个或多个）：")
+        sb.appendLine("""<tool_call>{"name": "工具完整名称", "arguments": {"参数名": "参数值"}}</tool_call>""")
+        sb.appendLine("<tools>")
+        for (tool in tools) {
+            val fn = tool.objectOrNull("function") ?: continue
+            val name = fn.stringOrNull("name").orEmpty()
+            if (name.isBlank()) continue
+            val desc = fn.stringOrNull("description").orEmpty().lineSequence().firstOrNull().orEmpty().take(120)
+            val compactTool = JsonObject().apply {
+                addProperty("name", name)
+                if (desc.isNotBlank()) addProperty("description", desc)
+                fn.objectOrNull("parameters")?.let { paramsObj ->
+                    val compactParams = JsonObject().apply {
+                        addProperty("type", "object")
+                        paramsObj.objectOrNull("properties")?.let { props ->
+                            val slimProps = JsonObject()
+                            for ((k, v) in props.entrySet()) {
+                                val vObj = v.takeIf { it.isJsonObject }?.asJsonObject
+                                if (vObj != null) {
+                                    slimProps.add(k, JsonObject().apply {
+                                        vObj.stringOrNull("type")?.let { addProperty("type", it) }
+                                        vObj.stringOrNull("description")?.take(60)?.let { addProperty("description", it) }
+                                        vObj.arrayOrNull("enum")?.let { add("enum", it) }
+                                    })
+                                }
+                            }
+                            add("properties", slimProps)
+                        }
+                        paramsObj.arrayOrNull("required")?.let { add("required", it) }
+                    }
+                    add("parameters", compactParams)
+                }
+            }
+            sb.appendLine(compactTool.toString())
+        }
+        sb.append("</tools>")
+        return sb.toString()
+    }
+
+    private fun stripLocalToolCallBlocksForStream(text: String): String {
+        if (text.isEmpty()) return ""
+        val cutMarkers = listOf("<tool_call>", "<|tool_call>", "<｜tool▁calls▁begin｜>", "<｜tool▁call▁begin｜>")
+        val firstCut = cutMarkers.mapNotNull { m -> text.indexOf(m).takeIf { it >= 0 } }.minOrNull()
+        return if (firstCut != null) text.substring(0, firstCut).trim() else text
+    }
+
+    private fun resolveLocalToolFullName(rawName: String, validToolNames: List<String>): String? {
+        val trimmed = rawName.trim().removeSurrounding("\"").removeSurrounding("'")
+        if (trimmed.isEmpty()) return null
+        if (validToolNames.isEmpty()) {
+            return if (trimmed.startsWith(MCP_TOOL_PREFIX)) trimmed else "$MCP_TOOL_PREFIX$trimmed"
+        }
+        validToolNames.firstOrNull { it.equals(trimmed, ignoreCase = true) }?.let { return it }
+        val prefixed = if (trimmed.startsWith(MCP_TOOL_PREFIX)) trimmed else "$MCP_TOOL_PREFIX$trimmed"
+        validToolNames.firstOrNull { it.equals(prefixed, ignoreCase = true) }?.let { return it }
+        return null
+    }
+
+    private fun extractLocalToolCalls(
+        content: String,
+        validToolNames: List<String>,
+        stepIndex: Int,
+    ): Pair<String, List<JsonObject>> {
+        if (content.isBlank() || validToolNames.isEmpty()) return content to emptyList()
+        val calls = ArrayList<JsonObject>()
+        var remaining = content
+        var callSeq = 0
+
+        fun addCall(rawName: String, argsObj: JsonObject) {
+            val fullName = resolveLocalToolFullName(rawName, validToolNames) ?: return
+            callSeq += 1
+            calls.add(JsonObject().apply {
+                addProperty("id", "local_call_${stepIndex}_$callSeq")
+                addProperty("type", "function")
+                add("function", JsonObject().apply {
+                    addProperty("name", fullName)
+                    addProperty("arguments", argsObj.toString())
+                })
+            })
+        }
+
+        // 1 & 2: <tool_call>...</tool_call> (JSON or Qwen3.5 <function=name><parameter=k>v</parameter></function>)
+        val toolCallBlockRegex = Regex("(?s)<tool_call>\\s*(.*?)\\s*</tool_call>")
+        toolCallBlockRegex.findAll(remaining).forEach { m ->
+            val body = m.groupValues[1].trim()
+            if (body.startsWith("<function=")) {
+                val fnName = body.substringAfter("<function=").substringBefore(">").trim()
+                val argsObj = JsonObject()
+                val paramRegex = Regex("(?s)<parameter=([^>]+)>\\s*(.*?)\\s*</parameter>")
+                paramRegex.findAll(body).forEach { pm ->
+                    val pKey = pm.groupValues[1].trim()
+                    val pVal = pm.groupValues[2].trim()
+                    val parsedElem = runCatching { JsonParser.parseString(pVal) }.getOrNull()
+                    if (parsedElem != null && (parsedElem.isJsonObject || parsedElem.isJsonArray || parsedElem.isJsonPrimitive)) {
+                        if (parsedElem.isJsonPrimitive && !pVal.startsWith("\"") && pVal !in listOf("true", "false") && pVal.toDoubleOrNull() == null) {
+                            argsObj.addProperty(pKey, pVal)
+                        } else {
+                            argsObj.add(pKey, parsedElem)
+                        }
+                    } else {
+                        argsObj.addProperty(pKey, pVal)
+                    }
+                }
+                addCall(fnName, argsObj)
+            } else {
+                val cleanJson = body.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                val obj = runCatching { JsonParser.parseString(cleanJson).asJsonObject }.getOrNull()
+                if (obj != null) {
+                    val fnName = obj.stringOrNull("name")
+                        ?: obj.objectOrNull("function")?.stringOrNull("name")
+                        ?: ""
+                    val argsElem = obj.get("arguments") ?: obj.get("parameters")
+                        ?: obj.objectOrNull("function")?.get("arguments")
+                    val argsObj = when {
+                        argsElem == null || argsElem.isJsonNull -> JsonObject()
+                        argsElem.isJsonObject -> argsElem.asJsonObject
+                        argsElem.isJsonPrimitive && argsElem.asJsonPrimitive.isString ->
+                            argsElem.asString.parseObjectOrEmpty()
+                        else -> JsonObject()
+                    }
+                    addCall(fnName, argsObj)
+                }
+            }
+        }
+        remaining = toolCallBlockRegex.replace(remaining, "")
+
+        // 3: Gemma 4 <|tool_call>call:NAME{k:<|"|>v<|"|>}<tool_call|>
+        val gemmaCallRegex = Regex("(?s)<\\|tool_call>call:([^{<]+)\\{(.*?)\\}<tool_call\\|>")
+        gemmaCallRegex.findAll(remaining).forEach { m ->
+            val fnName = m.groupValues[1].trim()
+            val rawArgs = m.groupValues[2].replace("<|\"|>", "\"").trim()
+            val jsonCandidate = "{$rawArgs}"
+            val argsObj = runCatching { JsonParser.parseString(jsonCandidate).asJsonObject }.getOrNull()
+                ?: run {
+                    // Unquoted keys fallback: key:"val" -> "key":"val"
+                    val quotedKeys = Regex("""(?<=^|,)\s*([A-Za-z0-9_.-]+)\s*:""")
+                        .replace(rawArgs) { "\"${it.groupValues[1]}\":" }
+                    runCatching { JsonParser.parseString("{$quotedKeys}").asJsonObject }.getOrNull()
+                        ?: JsonObject()
+                }
+            addCall(fnName, argsObj)
+        }
+        remaining = gemmaCallRegex.replace(remaining, "")
+
+        // 4: DeepSeek <｜tool▁call▁begin｜>function<｜tool▁sep｜>NAME\n```json\n{...}\n```<｜tool▁call▁end｜>
+        val dsCallRegex = Regex("(?s)<｜tool▁call▁begin｜>(?:function<｜tool▁sep｜>)?([^\\n<]+)\\s*(?:```json)?\\s*(\\{.*?\\})\\s*(?:```)?\\s*<｜tool▁call▁end｜>")
+        dsCallRegex.findAll(remaining).forEach { m ->
+            val fnName = m.groupValues[1].trim()
+            val argsObj = m.groupValues[2].trim().parseObjectOrEmpty()
+            addCall(fnName, argsObj)
+        }
+        remaining = dsCallRegex.replace(remaining, "")
+            .replace("<｜tool▁calls▁begin｜>", "")
+            .replace("<｜tool▁calls▁end｜>", "")
+
+        return remaining.trim() to calls
     }
 
     private fun buildRequestBody(

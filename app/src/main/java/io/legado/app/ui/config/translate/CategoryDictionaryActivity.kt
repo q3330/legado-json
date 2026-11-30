@@ -64,6 +64,8 @@ import io.legado.app.ui.design.components.NgStatusTagVariant
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
+import io.legado.app.ui.design.components.compose.NgFloatingTabBar
+import io.legado.app.ui.design.components.compose.NgFloatingTabSpec
 import io.legado.app.ui.design.components.compose.NgFloatingTitleToolbar
 import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgFormActionButton
@@ -79,6 +81,7 @@ import io.legado.app.ui.design.components.compose.NgStatusTag
 import io.legado.app.ui.design.components.compose.NgVisualSurface
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.utils.sendToClip
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import kotlinx.coroutines.Dispatchers.IO
@@ -117,9 +120,10 @@ class CategoryDictionaryActivity : BaseActivity<ComposeActivityBinding>(imageBg 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         binding.composeView.setContent {
             NgAppTheme {
-                CategoryDictionaryRoot(
+                CategoryAndHistoryRoot(
                     onFinish = ::finish,
                     onToast = ::toastOnUi,
+                    onCopy = { sendToClip(it) },
                 )
             }
         }
@@ -127,9 +131,85 @@ class CategoryDictionaryActivity : BaseActivity<ComposeActivityBinding>(imageBg 
 }
 
 @Composable
+private fun CategoryAndHistoryRoot(
+    onFinish: () -> Unit,
+    onToast: (String) -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    var activeTab by remember { mutableIntStateOf(0) }
+    var historySelectedBookKey by remember { mutableStateOf<String?>(null) }
+    var historySelectedChapterIndex by remember { mutableStateOf<Int?>(null) }
+
+    if (activeTab == 1) {
+        BackHandler(enabled = historySelectedBookKey != null || historySelectedChapterIndex != null) {
+            if (historySelectedChapterIndex != null) {
+                historySelectedChapterIndex = null
+            } else {
+                historySelectedBookKey = null
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colorResource(R.color.background))
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            if (historySelectedBookKey == null) {
+                NgFloatingTabBar(
+                    items = listOf(
+                        NgFloatingTabSpec(text = "分类字典"),
+                        NgFloatingTabSpec(text = "翻译记录"),
+                    ),
+                    selectedIndex = activeTab,
+                    onTabSelected = { activeTab = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+            TranslateHistoryManageTab(
+                engineId = "",
+                selectedBookKey = historySelectedBookKey,
+                selectedChapterIndex = historySelectedChapterIndex,
+                onSelectBook = {
+                    historySelectedBookKey = it
+                    if (it == null) historySelectedChapterIndex = null
+                },
+                onSelectChapter = { historySelectedChapterIndex = it },
+                onBackToRoot = onFinish,
+                onToast = onToast,
+                onCopy = onCopy,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
+
+    CategoryDictionaryRoot(
+        onFinish = onFinish,
+        onToast = onToast,
+        tabBar = {
+            NgFloatingTabBar(
+                items = listOf(
+                    NgFloatingTabSpec(text = "分类字典"),
+                    NgFloatingTabSpec(text = "翻译记录"),
+                ),
+                selectedIndex = activeTab,
+                onTabSelected = { activeTab = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        },
+    )
+}
+
+@Composable
 private fun CategoryDictionaryRoot(
     onFinish: () -> Unit,
     onToast: (String) -> Unit,
+    tabBar: (@Composable () -> Unit)? = null,
 ) {
     val entries by CategoryDictionaryStore.entriesFlow.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -280,6 +360,7 @@ private fun CategoryDictionaryRoot(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        tabBar?.invoke()
         CategoryDictTopBar(
             query = query,
             activeFilterId = activeFilterId,

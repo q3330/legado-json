@@ -30,6 +30,7 @@ object BookSourceDedupe {
 
     private val preferredVersionCounter = AtomicLong(0L)
     val preferredVersion: Long get() = preferredVersionCounter.get()
+    private val normalizedUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile
     private var cachedRuleScores: Map<String, Int> = emptyMap()
@@ -66,24 +67,34 @@ object BookSourceDedupe {
     }
 
     fun normalizeUrlKey(rawUrl: String): String {
+        normalizedUrlCache[rawUrl]?.let { return it }
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return ""
         val withoutFragment = trimmed.substringBefore('#').trim()
-        if (withoutFragment.isEmpty()) return trimmed.lowercase()
-        val parsed = runCatching { URI(withoutFragment) }.getOrNull()
-        val host = parsed?.host?.lowercase()
-        if (!host.isNullOrBlank()) {
-            val port = parsed.port.takeIf { it > 0 && it != 80 && it != 443 }
-                ?.let { ":$it" }
-                .orEmpty()
-            val path = parsed.rawPath.orEmpty().trimEnd('/')
-            return "$host$port$path"
+        val computed = if (withoutFragment.isEmpty()) {
+            trimmed.lowercase()
+        } else {
+            val parsed = runCatching { URI(withoutFragment) }.getOrNull()
+            val host = parsed?.host?.lowercase()
+            if (!host.isNullOrBlank()) {
+                val port = parsed.port.takeIf { it > 0 && it != 80 && it != 443 }
+                    ?.let { ":$it" }
+                    .orEmpty()
+                val path = parsed.rawPath.orEmpty().trimEnd('/')
+                "$host$port$path"
+            } else {
+                withoutFragment
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .trimEnd('/')
+                    .lowercase()
+            }
         }
-        return withoutFragment
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .trimEnd('/')
-            .lowercase()
+        if (normalizedUrlCache.size > 32768) {
+            normalizedUrlCache.clear()
+        }
+        normalizedUrlCache[rawUrl] = computed
+        return computed
     }
 
     fun normalizeNameKey(rawName: String, fallbackUrl: String): String {

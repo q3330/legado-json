@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import io.legado.app.ui.design.components.view.NgBackdropSourceLayout
 import io.legado.app.ui.design.theme.NgTheme
 
 /**
@@ -36,7 +37,7 @@ fun NgWindowLiquidGlassBackdropHost(
 
     val context = LocalContext.current
     val sourceView = remember(context) {
-        View(context).apply {
+        NgBackdropSourceLayout(context).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             isClickable = false
             isFocusable = false

@@ -44,14 +44,21 @@ internal data class InstalledPetPlugin(
 internal class PetPluginHandle(
     val id: String,
     val provider: PetPlugin,
-    val file: File,
+    val file: File?,
     val sha256: String,
+    private val assetOpener: (() -> PetAssetClosable)? = null,
 ) {
-    fun openAssets() = PetAssetLease(ZipFile(file))
+    fun openAssets(): PetAssetClosable {
+        assetOpener?.let { return it() }
+        val archiveFile = requireNotNull(file) { "宠物安装包文件缺失" }
+        return PetAssetLease(ZipFile(archiveFile))
+    }
 }
 
+internal interface PetAssetClosable : PetAssets, Closeable
+
 /** An open descriptor keeps this revision readable during replacement or removal. */
-internal class PetAssetLease(private val archive: ZipFile) : PetAssets, Closeable {
+internal class PetAssetLease(private val archive: ZipFile) : PetAssetClosable {
     override fun open(path: String): InputStream {
         require(PetPackageInspector.safePath(path)) { "宠物素材路径无效" }
         return archive.getInputStream(archive.getEntry("assets/$path") ?: error("宠物素材缺失"))
@@ -186,6 +193,7 @@ internal object PetPluginStore {
 
     @Synchronized
     fun record(id: String): PetLocalRecord? {
+        BuiltinPetRegistry.record(id)?.let { return it }
         if (!PetIdentity.valid(id)) return null
         val atomic = pointer(id)
         if (!atomic.baseFile.exists() && !File(atomic.baseFile.path + ".bak").exists()) return null
@@ -222,13 +230,18 @@ internal object PetPluginStore {
     }
 
     @Synchronized
-    fun records(): List<PetLocalRecord> = root.listFiles().orEmpty()
-        .mapNotNull { it.name.removeSuffix(".bak").takeIf { name -> name.endsWith(".json") }?.removeSuffix(".json") }
-        .distinct().filter(PetIdentity::valid).mapNotNull(::record)
-        .sortedWith(compareBy({ it.manifest?.name ?: it.id }, { it.id }))
+    fun records(): List<PetLocalRecord> {
+        val builtins = BuiltinPetRegistry.records()
+        val external = root.listFiles().orEmpty()
+            .mapNotNull { it.name.removeSuffix(".bak").takeIf { name -> name.endsWith(".json") }?.removeSuffix(".json") }
+            .distinct().filter(PetIdentity::valid).filterNot(BuiltinPetRegistry::isBuiltin).mapNotNull(::record)
+            .sortedWith(compareBy({ it.manifest?.name ?: it.id }, { it.id }))
+        return builtins + external
+    }
 
     @Synchronized
     fun readPreview(id: String): ByteArray? {
+        BuiltinPetRegistry.readPreview(id)?.let { return it }
         val receipt = installed(id) ?: return null
         val file = packageFile(receipt)
         require(file.isFile && hash(file) == receipt.sha256) { "宠物插件校验失败" }
@@ -288,17 +301,22 @@ internal object PetPluginStore {
     fun file(id: String): File? = installed(id)?.let(::packageFile)?.takeIf { it.isFile }
 
     @Synchronized
-    fun installedChoices(): List<PetChoice> = root.listFiles().orEmpty()
-        .mapNotNull { it.name.removeSuffix(".bak").takeIf { name -> name.endsWith(".json") }?.removeSuffix(".json") }
-        .distinct()
-        .filter(PetIdentity::valid)
-        .mapNotNull(::installed)
-        .filter { it.manifest.apiVersion == 2 && packageFile(it).isFile }
-        .map { PetChoice(it.manifest.id, it.manifest.name) }
-        .sortedWith(compareBy(PetChoice::name, PetChoice::id))
+    fun installedChoices(): List<PetChoice> {
+        val builtins = BuiltinPetRegistry.choices()
+        val external = root.listFiles().orEmpty()
+            .mapNotNull { it.name.removeSuffix(".bak").takeIf { name -> name.endsWith(".json") }?.removeSuffix(".json") }
+            .distinct()
+            .filter(PetIdentity::valid)
+            .filterNot(BuiltinPetRegistry::isBuiltin)
+            .mapNotNull(::installed)
+            .filter { it.manifest.apiVersion == 2 && packageFile(it).isFile }
+            .map { PetChoice(it.manifest.id, it.manifest.name) }
+            .sortedWith(compareBy(PetChoice::name, PetChoice::id))
+        return builtins + external
+    }
 
     @Synchronized
-    fun available(id: String) = file(id) != null
+    fun available(id: String) = BuiltinPetRegistry.isBuiltin(id) || file(id) != null
 
     private fun entry(file: File, manifest: PetPluginManifest): Class<out PetPlugin> {
         val optimized = File(appCtx.codeCacheDir, "pet-plugins").apply { mkdirs() }
@@ -313,6 +331,9 @@ internal object PetPluginStore {
 
     @Synchronized
     fun load(id: String): PetPluginHandle? {
+        if (BuiltinPetRegistry.isBuiltin(id)) {
+            return loaded[id] ?: BuiltinPetRegistry.load(id)?.also { loaded[id] = it }
+        }
         val record = installed(id) ?: return null
         if (record.manifest.apiVersion != 2) {
             failures[id] = PetFailure("api", "宠物接口版本不兼容")

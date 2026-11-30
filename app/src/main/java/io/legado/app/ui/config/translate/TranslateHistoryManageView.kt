@@ -159,7 +159,7 @@ internal fun TranslateHistoryManageTab(
 ) {
     val allBooks by TranslateHistoryStore.booksFlow.collectAsState()
     val books = remember(allBooks, engineId) {
-        allBooks.filter { it.engineId == engineId }
+        if (engineId.isBlank()) allBooks else allBooks.filter { it.engineId == engineId }
     }
     val selectedBook = remember(books, selectedBookKey) {
         selectedBookKey?.let { key -> books.firstOrNull { it.bookKey == key } }
@@ -171,7 +171,7 @@ internal fun TranslateHistoryManageTab(
     when {
         selectedBook != null && selectedChapter != null -> {
             TranslateChapterRecordView(
-                engineId = engineId,
+                engineId = selectedBook.engineId,
                 book = selectedBook,
                 chapter = selectedChapter,
                 onBack = { onSelectChapter(null) },
@@ -185,7 +185,7 @@ internal fun TranslateHistoryManageTab(
         }
         selectedBook != null -> {
             HistoryChapterManageScreen(
-                engineId = engineId,
+                engineId = selectedBook.engineId,
                 book = selectedBook,
                 onBack = { onSelectBook(null) },
                 onClickChapter = { onSelectChapter(it.chapterIndex) },
@@ -265,6 +265,18 @@ private fun HistoryBookManageScreen(
     }
 
     fun clearBookTitleCaches(targetBooks: Collection<TranslatedBookHistory>) {
+        if (engineId.isBlank()) {
+            targetBooks.groupBy { it.engineId }.forEach { (eid, list) ->
+                val titles = buildList(list.size * 2) {
+                    for (book in list) {
+                        add(book.originalTitle)
+                        add(book.originalIntro)
+                    }
+                }
+                BookTitleTranslator.clearCacheEntriesForEngine(eid, titles)
+            }
+            return
+        }
         val titles = buildList(targetBooks.size * 2) {
             for (book in targetBooks) {
                 add(book.originalTitle)
@@ -275,7 +287,7 @@ private fun HistoryBookManageScreen(
     }
 
     fun deleteSingleBook(book: TranslatedBookHistory) {
-        TranslateHistoryStore.deleteBook(book.bookKey, engineId = engineId)
+        TranslateHistoryStore.deleteBook(book.bookKey, engineId = book.engineId)
         clearBookTitleCaches(listOf(book))
         selectedKeys = selectedKeys - book.bookKey
         onToast("已删除《${book.displayTitle}》的翻译记录")
@@ -284,13 +296,24 @@ private fun HistoryBookManageScreen(
     fun deleteSelectedBooks() {
         val targets = visibleBooks.filter { it.bookKey in effectiveSelectedKeys }
         if (targets.isEmpty()) return
-        TranslateHistoryStore.deleteBooks(targets.map { it.bookKey }, engineId = engineId)
+        targets.groupBy { it.engineId }.forEach { (eid, list) ->
+            TranslateHistoryStore.deleteBooks(list.map { it.bookKey }, engineId = eid)
+        }
         clearBookTitleCaches(targets)
         selectedKeys = selectedKeys - targets.mapTo(HashSet()) { it.bookKey }
         onToast("已删除 ${targets.size} 条翻译记录")
     }
 
     fun clearCacheOnly() {
+        if (engineId.isBlank()) {
+            val count = BookTitleTranslator.cacheSize()
+            BookTitleTranslator.clearCache()
+            onToast(
+                if (count > 0) "已清空 $count 条临时译名缓存"
+                else "暂无临时译名缓存"
+            )
+            return
+        }
         val count = BookTitleTranslator.cacheSizeForEngine(engineId)
         BookTitleTranslator.clearCacheForEngine(engineId)
         onToast(
@@ -300,6 +323,13 @@ private fun HistoryBookManageScreen(
     }
 
     fun clearAllEngineHistory() {
+        if (engineId.isBlank()) {
+            TranslateHistoryStore.clearAll()
+            BookTitleTranslator.clearCache()
+            selectedKeys = emptySet()
+            onToast("已清空全部翻译记录与缓存")
+            return
+        }
         TranslateHistoryStore.clearForEngine(engineId)
         BookTitleTranslator.clearCacheForEngine(engineId)
         selectedKeys = emptySet()
@@ -628,7 +658,7 @@ private fun HistoryBookManageScreen(
             onSave = { newTitle, newIntro ->
                 TranslateHistoryStore.updateBookTranslation(
                     bookKey = target.bookKey,
-                    engineId = engineId,
+                    engineId = target.engineId,
                     newTranslatedTitle = newTitle,
                     newTranslatedIntro = newIntro,
                 )

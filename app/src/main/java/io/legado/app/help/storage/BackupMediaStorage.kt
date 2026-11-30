@@ -53,11 +53,10 @@ object BackupMediaStorage {
     }
 
     /**
-     * 获取本地 [File] 形式的视频缓存根目录（优先备份目录/视频，回退到 externalFiles/视频）。
+     * 获取视频默认缓存根目录：固定使用应用专属安卓目录（Android/data/<package>/files/视频）。
      */
     fun videoRootDir(): File {
-        val base = resolveDirectBackupDir() ?: appCtx.externalFiles
-        return File(base, VIDEO_FOLDER).apply { mkdirs() }
+        return File(appCtx.externalFiles, VIDEO_FOLDER).apply { mkdirs() }
     }
 
     /**

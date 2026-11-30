@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,6 +41,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bumptech.glide.Glide
@@ -295,17 +297,47 @@ private fun MangaContinuousImages(ui: MangaReaderState, onPage: (BaseMangaPage) 
                 if (page is MangaPage) MangaImage(page, ui, viewportHeight,
                     if (ui.horizontal) modifier.height(viewportHeight / ui.scale.coerceAtMost(1f)) else modifier,
                     imageRatios = imageRatios)
-                else if (page is ReaderLoading) Box(modifier.height(if (page.isVolume) viewportHeight else 96.dp), Alignment.Center) {
-                    Text(page.mMessage.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                else if (page is ReaderLoading) {
+                    val isRedundantBookEnd = !ui.hasNextChapter && !ui.tailLoading && !ui.tailRetry &&
+                        !page.isVolume && page.index >= 0 && page === ui.pages.lastOrNull()
+                    if (isRedundantBookEnd) {
+                        Spacer(Modifier.size(0.dp))
+                    } else if (page.isVolume || ui.horizontal) {
+                        Box(modifier.height(viewportHeight), Alignment.Center) {
+                            MangaEdgeDividerText(
+                                text = page.mMessage.orEmpty(),
+                                prominent = page.isVolume,
+                                modifier = Modifier.padding(horizontal = 32.dp),
+                            )
+                        }
+                    } else {
+                        MangaEdgeDividerText(
+                            text = page.mMessage.orEmpty(),
+                            prominent = false,
+                            modifier = modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
             // Rebase a visible tail onto newly appended chapter content instead of anchoring past it.
             item(key = mangaTailKey(ui.pages), contentType = "tail") {
-                Box(if (ui.horizontal) Modifier.width(viewportWidth).height(viewportHeight)
-                    else Modifier.fillMaxWidth().height(48.dp), Alignment.Center) {
-                    Row(Modifier.clickable(enabled = ui.tailRetry, onClick = onRetryTail), verticalAlignment = Alignment.CenterVertically) {
-                        if (ui.tailLoading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        Text(ui.tailMessage, Modifier.padding(8.dp), color = Color.White, fontSize = 14.sp)
+                val tailVisible = ui.tailLoading || ui.tailRetry || ui.tailMessage.isNotEmpty()
+                if (ui.horizontal) {
+                    Box(Modifier.width(viewportWidth).height(viewportHeight), Alignment.Center) {
+                        MangaTailContent(ui, onRetryTail, Modifier.padding(horizontal = 32.dp))
+                    }
+                } else if (!tailVisible) {
+                    Spacer(Modifier.fillMaxWidth().height(0.dp))
+                } else {
+                    val bottomInset = if (ui.footer.hideFooter) 8.dp else 28.dp
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = bottomInset),
+                        Alignment.Center,
+                    ) {
+                        MangaTailContent(ui, onRetryTail, Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -329,6 +361,79 @@ internal fun Modifier.mangaTouchObserver(ui: MangaReaderState): Modifier = point
                 val event = awaitPointerEvent(PointerEventPass.Initial)
             } while (event.changes.any { it.pressed })
         } finally { ui.touching = false }
+    }
+}
+
+@Composable
+internal fun MangaEdgeDividerText(
+    text: String,
+    prominent: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    if (text.isBlank()) return
+    val lineColor = Color.White.copy(alpha = if (prominent) 0.24f else 0.14f)
+    val textColor = Color.White.copy(alpha = if (prominent) 0.90f else 0.52f)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 0.5.dp,
+            color = lineColor,
+        )
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 12.dp),
+            color = textColor,
+            fontWeight = if (prominent) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = if (prominent) 15.sp else 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 0.5.dp,
+            color = lineColor,
+        )
+    }
+}
+
+@Composable
+internal fun MangaTailContent(
+    ui: MangaReaderState,
+    onRetryTail: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!ui.tailLoading && !ui.tailRetry) {
+        MangaEdgeDividerText(
+            text = ui.tailMessage,
+            prominent = false,
+            modifier = modifier,
+        )
+    } else {
+        Row(
+            modifier = modifier.clickable(enabled = ui.tailRetry, onClick = onRetryTail),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (ui.tailLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = Color.White.copy(alpha = 0.72f),
+                    strokeWidth = 2.dp,
+                )
+            }
+            Text(
+                text = ui.tailMessage,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                color = Color.White.copy(alpha = if (ui.tailRetry) 0.85f else 0.65f),
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -396,10 +501,9 @@ internal fun MangaImage(page: MangaPage, ui: MangaReaderState, viewportHeight: a
     } else Modifier
     BoxWithConstraints(modifier.then(diagnosticModifier).background(background), contentAlignment = Alignment.Center) {
         val imageHeight = if (ratio > 0) maxWidth / ratio else viewportHeight
-        val verticalHeight = if (page.index == page.imageCount - 1) maxOf(imageHeight, viewportHeight * (2f / 3)) else imageHeight
         val fit = paged || ui.horizontal
         val imageModifier = if (fit) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(imageHeight)
-        Box(if (fit) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(verticalHeight), Alignment.TopCenter) {
+        Box(if (fit) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(imageHeight), Alignment.TopCenter) {
             key(page.mImageUrl, ui.sourceOrigin, retry, transform) {
                 GlideImage(page.mImageUrl, "${page.mChapterName} ${page.index + 1}", imageModifier,
                     contentScale = if (fit) ContentScale.Fit else ContentScale.FillBounds,

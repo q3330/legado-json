@@ -212,6 +212,7 @@ object AudioPlay : CoroutineScope by MainScope() {
             chapterSize
         }
         bookSource = book.getBookSource()
+        io.legado.app.help.book.BrowseHistoryStore.recordBook(book, bookSource, touchTimestamp = true)
         durChapterIndex = book.durChapterIndex
         durChapterPos = book.durChapterPos
         PlayMode.entries.getOrNull(book.getPlayMode())?.let{

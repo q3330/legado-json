@@ -42,7 +42,7 @@ class SearchModel(private val scope: CoroutineScope, private val callBack: CallB
     private var searchJob: Job? = null
     private var workingState = MutableStateFlow(true)
     private val interactionPolicy = SourceInteractionPolicy(
-        blockDialogs = appCtx.getPrefBoolean(PreferKey.searchBlockSourceDialogs)
+        blockDialogs = appCtx.getPrefBoolean(PreferKey.searchBlockSourceDialogs, true)
     )
 
 

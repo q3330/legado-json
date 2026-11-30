@@ -192,6 +192,8 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
             updateSourceUi()
             ui.bookStyle = book?.readConfig?.mangaReadingStyle != null
             ui.reading = readMangaStyle(book?.readConfig?.mangaReadingStyle)
+            ui.skipHead = (book?.readConfig?.mangaSkipHead ?: 0).coerceIn(0, 99)
+            ui.skipTail = (book?.readConfig?.mangaSkipTail ?: 0).coerceIn(0, 99)
             if (ui.autoMode != MangaAutoMode.OFF) ui.autoMode = if (ui.paged) MangaAutoMode.PAGE else MangaAutoMode.SCROLL
             ui.autoScrollLevel = getPrefInt(PreferKey.mangaAutoScrollLevel, 4).coerceIn(mangaScrollIntervals.indices)
             ui.chapterCount = ReadManga.simulatedChapterSize
@@ -209,10 +211,11 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
                 ui.error = null
             }
             if (data.curFinish) {
+                ui.hasNextChapter = ReadManga.hasNextChapter
                 ui.tailLoading = ReadManga.hasNextChapter && !data.nextFinish
                 ui.tailRetry = false
                 ui.tailMessage = when {
-                    !ReadManga.hasNextChapter -> "暂无章节了！"
+                    !ReadManga.hasNextChapter -> "已读完 · 暂无更多章节"
                     data.nextFinish -> ""
                     else -> "加载中"
                 }
@@ -404,6 +407,26 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
                 putPrefString(PreferKey.readCatalogStyle, ui.catalogStyle.value)
             }
             MangaSetting.HINTS -> { ui.chapterHints = enabled; AppConfig.hideMangaTitle = !enabled; showLoading(); ReadManga.loadContent() }
+            MangaSetting.SKIP_HEAD -> {
+                if (ReadManga.book?.bookUrl != ui.bookUrl) return
+                val clamped = value.coerceIn(0, 99)
+                if (ui.skipHead != clamped) {
+                    ui.skipHead = clamped
+                    saveBookMangaSkip(head = clamped, tail = ui.skipTail)
+                    showLoading()
+                    ReadManga.loadContent()
+                }
+            }
+            MangaSetting.SKIP_TAIL -> {
+                if (ReadManga.book?.bookUrl != ui.bookUrl) return
+                val clamped = value.coerceIn(0, 99)
+                if (ui.skipTail != clamped) {
+                    ui.skipTail = clamped
+                    saveBookMangaSkip(head = ui.skipHead, tail = clamped)
+                    showLoading()
+                    ReadManga.loadContent()
+                }
+            }
             MangaSetting.COLOR -> {
                 ui.colorMode = MangaColorMode.entries[value]
                 AppConfig.enableMangaGray = ui.colorMode == MangaColorMode.GRAY
@@ -472,6 +495,20 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
             }
         } }
     }
+    private fun saveBookMangaSkip(head: Int, tail: Int) {
+        val book = ReadManga.book ?: return
+        book.config.mangaSkipHead = head
+        book.config.mangaSkipTail = tail
+        lifecycleScope.launch(IO) { readingStyleMutex.withLock {
+            // Merge only these fields; concurrent book edits own the rest of ReadConfig.
+            appDb.runInTransaction {
+                val config = appDb.bookDao.getBook(book.bookUrl)?.config ?: Book.ReadConfig()
+                config.mangaSkipHead = book.config.mangaSkipHead
+                config.mangaSkipTail = book.config.mangaSkipTail
+                appDb.bookDao.updateReadStyleConfig(book.bookUrl, config)
+            }
+        } }
+    }
     fun updateWindowBrightness(brightness: Int) {
         val attributes = window.attributes
         attributes.screenBrightness = if (brightness == 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -511,16 +548,8 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
             themeSnapshot = NgThemeResolver.resolve(this))
     }
     override fun finish() {
-        val book = ReadManga.book ?: return super.finish()
-        if (ReadManga.inBookshelf) return super.finish()
-        if (!AppConfig.showAddToShelfAlert) viewModel.removeFromBookshelf { super.finish() }
-        else showConfirmation(getString(R.string.add_to_bookshelf), getString(R.string.check_add_bookshelf, book.name),
-            getString(R.string.yes), getString(R.string.no), {
-                ReadManga.book?.removeType(BookType.notShelf)
-                ReadManga.book?.save()
-                ReadManga.inBookshelf = true
-                setResult(RESULT_OK)
-            }, { viewModel.removeFromBookshelf { super.finish() } })
+        if (ReadManga.book == null || ReadManga.inBookshelf) return super.finish()
+        viewModel.removeFromBookshelf { super.finish() }
     }
     override fun onResume() {
         super.onResume()

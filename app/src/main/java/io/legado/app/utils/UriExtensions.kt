@@ -174,6 +174,37 @@ fun Uri.writeBytes(
 }
 
 @Throws(Exception::class)
+fun Uri.writeFromFile(
+    context: Context,
+    srcFile: File,
+): Boolean {
+    if (!srcFile.isFile) return false
+    if (this.isContentScheme()) {
+        val out = context.contentResolver.openOutputStream(this, "wt")
+            ?: context.contentResolver.openOutputStream(this)
+            ?: return false
+        out.use { output ->
+            FileInputStream(srcFile).buffered(64 * 1024).use { input ->
+                input.copyTo(output, 64 * 1024)
+            }
+            output.flush()
+        }
+        return true
+    } else {
+        val path = RealPathUtil.getPath(context, this)
+        if (!path.isNullOrEmpty()) {
+            val dest = File(path)
+            if (dest.canonicalPath != srcFile.canonicalPath) {
+                dest.parentFile?.mkdirs()
+                srcFile.copyTo(dest, overwrite = true, bufferSize = 64 * 1024)
+            }
+            return true
+        }
+    }
+    return false
+}
+
+@Throws(Exception::class)
 fun Uri.writeText(context: Context, text: String, charset: Charset = Charsets.UTF_8): Boolean {
     return writeBytes(context, text.toByteArray(charset))
 }

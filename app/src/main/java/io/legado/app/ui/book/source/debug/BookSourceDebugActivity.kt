@@ -2,36 +2,56 @@ package io.legado.app.ui.book.source.debug
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.google.gson.JsonObject
 import io.legado.app.R
 import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.BookSourceType
+import io.legado.app.help.ai.AiConfig
 import io.legado.app.help.ai.AiSkillRegistry
+import io.legado.app.help.pet.PetPluginStore
 import io.legado.app.help.source.clearExploreKindsCache
 import io.legado.app.help.source.exploreKinds
+import io.legado.app.lib.theme.accentColor
 import io.legado.app.ui.about.NetworkLogDialog
 import io.legado.app.ui.config.AiChatActivity
 import io.legado.app.ui.design.theme.NgAppTheme
+import io.legado.app.ui.main.AiChatButtonView
+import io.legado.app.ui.main.chatentry.AiChatPetView
+import io.legado.app.ui.main.chatentry.AiEntryRingStatus
+import io.legado.app.ui.main.chatentry.ChatPetViewModel
 import io.legado.app.ui.qrcode.QrCodeResult
 import io.legado.app.ui.widget.dialog.CodeDialog
-import io.legado.app.utils.GSON
+import io.legado.app.utils.dpToPx
 import io.legado.app.utils.launch
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.showHelp
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
+import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BookSourceDebugActivity :
     VMBaseActivity<ComposeActivityBinding, BookSourceDebugModel>() {
 
     override val binding by viewBinding(ComposeActivityBinding::inflate)
     override val viewModel by viewModels<BookSourceDebugModel>()
+    private val chatPetViewModel by viewModels<ChatPetViewModel>()
 
     private val timelineState = BookSourceDebugTimelineState()
     private var query by mutableStateOf("")
@@ -45,43 +65,76 @@ class BookSourceDebugActivity :
     private var sourceType by mutableStateOf(BookSourceType.default)
     private var sourceName = ""
 
+    private var petView: AiChatPetView? = null
+    private var orbView: AiChatButtonView? = null
+    private var petLoadJob: Job? = null
+
     private val qrCodeResult = registerForActivityResult(QrCodeResult()) {
         it?.let(::startSearch)
     }
 
+    private fun computeDebugRingStatus(
+        items: List<BookSourceDebugTimelineState.DebugItem>,
+    ): AiEntryRingStatus {
+        val phases = items.filterIsInstance<BookSourceDebugTimelineState.DebugItem.Phase>()
+        if (phases.isEmpty()) return AiEntryRingStatus.NONE
+        return when {
+            phases.any { it.status == BookSourceDebugTimelineState.StepStatus.Error } -> AiEntryRingStatus.ERROR
+            phases.any { it.status == BookSourceDebugTimelineState.StepStatus.Running } -> AiEntryRingStatus.RUNNING
+            phases.all { it.status == BookSourceDebugTimelineState.StepStatus.Success } -> AiEntryRingStatus.SUCCESS
+            else -> AiEntryRingStatus.RUNNING
+        }
+    }
+
     override fun onActivityCreated(savedInstanceState: Bundle?) {
+        chatPetViewModel.restorePlacements(savedInstanceState?.getBundle("chatPetPlacements"))
+        attachFloatingAiEntry()
         binding.composeView.setContent {
+            val ringStatus = computeDebugRingStatus(timelineItems)
+            LaunchedEffect(ringStatus) {
+                petView?.debugRingStatus = ringStatus
+                orbView?.debugRingStatus = ringStatus
+            }
             NgAppTheme {
-                BookSourceDebugScreen(
-                    query = query,
-                    helpVisible = helpVisible,
-                    sourceType = sourceType,
-                    searchExample = searchExample,
-                    exploreExample = exploreExample,
-                    exploreOptions = exploreOptions,
-                    timelineItems = timelineItems,
-                    onQueryChange = { query = it },
-                    onSearch = ::startSearch,
-                    onFocusChanged = { helpVisible = it },
-                    onBack = ::finish,
-                    onAction = ::onMenuAction,
-                    onExploreClick = {
-                        if (!exploreExample.startsWith("ERROR:")) {
+                androidx.compose.foundation.layout.Box(
+                    modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                ) {
+                    BookSourceDebugScreen(
+                        query = query,
+                        helpVisible = helpVisible,
+                        sourceType = sourceType,
+                        searchExample = searchExample,
+                        exploreExample = exploreExample,
+                        exploreOptions = exploreOptions,
+                        timelineItems = timelineItems,
+                        onQueryChange = { query = it },
+                        onSearch = ::startSearch,
+                        onFocusChanged = { helpVisible = it },
+                        onBack = ::finish,
+                        onAction = ::onMenuAction,
+                        onExploreClick = {
+                            if (!exploreExample.startsWith("ERROR:")) {
+                                startSearch(exploreExample)
+                            }
+                        },
+                        onExploreSelected = { title, url ->
+                            exploreExample = "$title::$url"
                             startSearch(exploreExample)
-                        }
-                    },
-                    onExploreSelected = { title, url ->
-                        exploreExample = "$title::$url"
-                        startSearch(exploreExample)
-                    },
-                    onInfoClick = {
-                        query.takeIf(String::isNotBlank)?.let(::startSearch)
-                    },
-                    onTocClick = { prefixAutoComplete("++") },
-                    onContentClick = { prefixAutoComplete("--") },
-                    onPhaseClick = ::openRawLog,
-                    onAiRepair = ::launchAiRepair,
-                )
+                        },
+                        onInfoClick = {
+                            query.takeIf(String::isNotBlank)?.let(::startSearch)
+                        },
+                        onTocClick = { prefixAutoComplete("++") },
+                        onContentClick = { prefixAutoComplete("--") },
+                        onPhaseClick = ::openRawLog,
+                    )
+                    io.legado.app.ui.config.AiFloatingStatusCapsule(
+                        modifier = androidx.compose.ui.Modifier
+                            .align(androidx.compose.ui.Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                    )
+                }
             }
         }
         viewModel.init(intent.getStringExtra("key")) {
@@ -101,6 +154,84 @@ class BookSourceDebugActivity :
                     timelineState.addLog(state, message)
                 }
             }
+        }
+    }
+
+    private fun attachFloatingAiEntry() {
+        val contentRoot = findViewById<FrameLayout>(android.R.id.content) ?: return
+        val orb = AiChatButtonView(this).apply {
+            updateAccentColor(accentColor)
+            setOnClickListener { launchAiRepair() }
+            visibility = View.GONE
+        }
+        val orbSize = 72.dpToPx()
+        contentRoot.addView(
+            orb,
+            FrameLayout.LayoutParams(orbSize, orbSize).apply {
+                gravity = Gravity.END or Gravity.BOTTOM
+                marginEnd = 14.dpToPx()
+                bottomMargin = 28.dpToPx()
+            }
+        )
+        val pet = AiChatPetView(this).apply {
+            setOnClickListener { launchAiRepair() }
+            onAssetLoadFailed = {
+                setHostActive(false)
+                visibility = View.GONE
+                orb.visibility = View.VISIBLE
+            }
+            visibility = View.GONE
+        }
+        contentRoot.addView(
+            pet,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        )
+        orbView = orb
+        petView = pet
+        refreshFloatingAiEntry()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshFloatingAiEntry()
+    }
+
+    override fun onPause() {
+        petView?.setHostActive(false)
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBundle("chatPetPlacements", chatPetViewModel.savePlacements())
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun refreshFloatingAiEntry() {
+        val pet = petView ?: return
+        val orb = orbView ?: return
+        val style = AiConfig.chatEntryStyle
+        orb.updateAccentColor(accentColor)
+        petLoadJob?.cancel()
+        if (!style.isPet) {
+            chatPetViewModel.bindingFor(null)
+            pet.bindPet(null)
+            pet.setHostActive(false)
+            pet.visibility = View.GONE
+            orb.visibility = View.VISIBLE
+            return
+        }
+        petLoadJob = lifecycleScope.launch {
+            val plugin = withContext(IO) { PetPluginStore.load(style.id) }
+            if (AiConfig.chatEntryStyle != style) return@launch
+            val binding = chatPetViewModel.bindingFor(plugin)
+            orb.visibility = if (binding == null) View.VISIBLE else View.GONE
+            pet.bindPet(binding)
+            val ready = binding != null && !binding.failed
+            pet.visibility = if (ready) View.VISIBLE else View.GONE
+            pet.setHostActive(ready)
         }
     }
 
@@ -186,64 +317,59 @@ class BookSourceDebugActivity :
             return
         }
         val snapshot = timelineState.diagnosticSnapshot()
+        val ringStatus = computeDebugRingStatus(timelineItems)
         val typeLabel = when (source.bookSourceType) {
-            BookSourceType.audio -> "音频类 (1)"
-            BookSourceType.image -> "图片/漫画类 (2)"
-            BookSourceType.file -> "文件类 (3)"
-            BookSourceType.video -> "视频类 (4)"
-            else -> "文本类 (0)"
+            BookSourceType.audio -> "音频(1)"
+            BookSourceType.image -> "图片(2)"
+            BookSourceType.file -> "文件(3)"
+            BookSourceType.video -> "视频(4)"
+            else -> "文本(0)"
         }
-        val sourceJson = runCatching { GSON.toJson(source) }.getOrDefault("")
-            .let { if (it.length > 6_000) it.take(6_000) + "\n...(已截断，请用 book_source_get 读取完整书源)" else it }
-        val prompt = buildString {
-            appendLine("请帮我解析并修复以下正在调试的 Legado 书源规则：")
-            appendLine()
-            appendLine("### 书源信息")
-            appendLine("- 名称：${source.bookSourceName}")
-            appendLine("- 地址 (tag)：${source.bookSourceUrl}")
+        val subtitle = when {
+            snapshot.hasError -> "报错位置：${snapshot.failedPhaseTitle.orEmpty()}"
+            ringStatus == AiEntryRingStatus.RUNNING -> "调试进行中"
+            ringStatus == AiEntryRingStatus.SUCCESS -> "调试已通过"
+            else -> "待调试"
+        }
+        val compactPrompt = buildString {
+            appendLine("当前正在调试 Legado 书源：")
+            appendLine("- 书源名称：${source.bookSourceName}")
+            appendLine("- 书源地址(tag)：${source.bookSourceUrl}")
             appendLine("- 类型：$typeLabel")
-            appendLine("- 分组：${source.bookSourceGroup.orEmpty().ifBlank { "无" }}")
             if (query.isNotBlank()) {
-                appendLine("- 本次调试输入：$query")
+                appendLine("- 调试输入：$query")
             }
-            if (snapshot.hasLogs) {
-                appendLine()
-                appendLine("### 调试阶段概览")
-                snapshot.phaseStatusLines.forEach { appendLine(it) }
-                if (snapshot.hasError) {
-                    appendLine()
-                    appendLine("### 报错步骤")
-                    appendLine("- 失败阶段：${snapshot.failedPhaseTitle.orEmpty()}")
-                    snapshot.failedPhaseSummary?.takeIf { it.isNotBlank() }?.let {
-                        appendLine("- 错误摘要：$it")
-                    }
-                    snapshot.failedPhaseDetail?.takeIf { it.isNotBlank() }?.let {
-                        appendLine("- 错误详情：\n$it")
-                    }
+            if (snapshot.hasError) {
+                appendLine("- 报错位置：${snapshot.failedPhaseTitle.orEmpty()}")
+                snapshot.failedPhaseSummary?.takeIf { it.isNotBlank() }?.let {
+                    appendLine("- 错误摘要：$it")
                 }
-                appendLine()
-                appendLine("### 调试日志")
-                appendLine("```text")
-                appendLine(snapshot.allLogsText)
-                appendLine("```")
+                snapshot.failedPhaseDetail?.takeIf { it.isNotBlank() && it != snapshot.failedPhaseSummary }?.let {
+                    appendLine("- 错误详情：${it.take(260)}")
+                }
+            } else if (snapshot.hasLogs) {
+                appendLine("- 调试状态：${snapshot.phaseStatusLines.joinToString(" | ") { it.removePrefix("- ") }}")
             } else {
-                appendLine()
-                appendLine("（当前尚未运行调试，请先根据书源配置进行抓取与调试分析。）")
+                appendLine("- 调试状态：尚未运行调试")
             }
-            appendLine()
-            appendLine("### 当前书源 JSON")
-            appendLine("```json")
-            appendLine(sourceJson)
-            appendLine("```")
-            appendLine()
-            appendLine("请使用已加载的书源制作与调试技能，通过 MCP 工具抓取真实网页、定位出错规则、用 `book_source_eval_rule` 和 `book_source_debug`（带 `source_override`）验证修复通过后，再调用 `book_source_save` 保存修复后的书源。")
+            append("说明：请按需通过 MCP 工具 `book_source_get` 读取完整书源并用 `book_source_debug` 真机验证后再保存。")
         }
+        val attachmentJson = JsonObject().apply {
+            addProperty("id", "book_source_debug")
+            addProperty("title", "书源：${source.bookSourceName}")
+            addProperty("subtitle", subtitle)
+            addProperty("prompt", compactPrompt)
+        }.toString()
+
         val intent = Intent(this, AiChatActivity::class.java).apply {
             putStringArrayListExtra(
                 AiChatActivity.EXTRA_LOADED_SKILL_IDS,
                 arrayListOf(AiSkillRegistry.SKILL_BOOK_SOURCE_CREATOR)
             )
-            putExtra(AiChatActivity.EXTRA_INITIAL_INPUT, prompt)
+            putStringArrayListExtra(
+                AiChatActivity.EXTRA_CONTEXT_ATTACHMENTS,
+                arrayListOf(attachmentJson)
+            )
         }
         startActivity(intent)
     }

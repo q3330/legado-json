@@ -480,16 +480,24 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
         updateFloatingBottomMenu()
         updateBottomNavigationStyle()
         fabAiChat.setOnClickListener {
-            if (isBookshelfPage) {
+            val prioritySessionId = io.legado.app.help.ai.AiChatSessionRunner.prioritySessionId()
+            if (!prioritySessionId.isNullOrBlank()) {
+                io.legado.app.ui.config.openAiChatForSession(this@MainActivity, prioritySessionId)
+            } else if (isBookshelfPage) {
                 startBookshelfGenericAiChat()
             } else {
                 startActivity<AiChatActivity>()
             }
         }
         aiChatPet.setOnClickListener {
-            aiChatPet.setHostActive(false)
-            aiChatPet.visibility = View.GONE
-            if (isBookshelfPage) startBookshelfGenericAiChat() else startActivity<AiChatActivity>()
+            val prioritySessionId = io.legado.app.help.ai.AiChatSessionRunner.prioritySessionId()
+            if (!prioritySessionId.isNullOrBlank()) {
+                io.legado.app.ui.config.openAiChatForSession(this@MainActivity, prioritySessionId)
+            } else if (isBookshelfPage) {
+                startBookshelfGenericAiChat()
+            } else {
+                startActivity<AiChatActivity>()
+            }
         }
         aiChatPet.onAssetLoadFailed = {
             aiChatPet.setHostActive(false)

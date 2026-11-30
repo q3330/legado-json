@@ -19,6 +19,8 @@ import io.legado.app.help.ai.AiProviderSetting
 import io.legado.app.help.ai.AiProviderStore
 import io.legado.app.help.ai.AiReasoningLevel
 import io.legado.app.help.ai.AiSkillRegistry
+import io.legado.app.help.translate.LocalHyMtModelManager
+import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.ui.design.theme.NgAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,12 +83,19 @@ class AiConfigMenuFragment : BaseFragment(R.layout.fragment_ai_config_menu) {
     }
 
     private fun refreshContent() {
-        val providers = AiProviderStore.providers()
+        val remoteProviders = AiProviderStore.providers()
+        val providers = AiProviderStore.providersWithLocal()
+        val installedLocalCount = LocalHyMtModelManager.installedModels().size
         screenState = AiConfigMenuScreenState(
             providerSummary = getString(
                 R.string.ai_provider_menu_summary,
-                providers.size.toString()
+                remoteProviders.size.toString()
             ),
+            localModelSummary = if (installedLocalCount > 0) {
+                "已就绪 $installedLocalCount 个端侧 GGUF 模型"
+            } else {
+                "导入或下载本地 GGUF 模型供离线使用"
+            },
             skillSummary = screenState.skillSummary,
             chatEntryStyle = AiConfig.chatEntryStyle,
             installedPets = PetPluginStore.installedChoices(),
@@ -104,9 +113,24 @@ class AiConfigMenuFragment : BaseFragment(R.layout.fragment_ai_config_menu) {
                 R.string.ai_model_function_summary,
                 readAloudModelSummary(providers),
                 readAloudReasoningSummary(providers)
-            )
+            ),
+            translateSummary = translateMenuSummary(providers),
         )
         refreshSkillSummary()
+    }
+
+    private fun translateMenuSummary(providers: List<AiProviderSetting>): String {
+        if (!TranslateConfig.enabled) return "已关闭"
+        val selected = selectedChatModel(
+            providers = providers,
+            providerId = AiConfig.translateProviderId,
+            modelId = AiConfig.translateModelId,
+            assistantOnly = false
+        )
+        val modelLabel = selected?.model?.displayName()
+            ?: if (TranslateConfig.googleFallbackEnabled) "Google 兜底" else "未选择模型"
+        val fallbackLabel = if (TranslateConfig.googleFallbackEnabled) " · Google 兜底" else ""
+        return "${TranslateConfig.targetLangSpec().label} · $modelLabel$fallbackLabel"
     }
 
     private fun refreshSkillSummary() {

@@ -52,8 +52,10 @@ import io.legado.app.ui.main.MainFragmentInterface
 import io.legado.app.ui.widget.dialog.TextDialog
 import io.legado.app.utils.flowWithLifecycleAndDatabaseChangeFirst
 import io.legado.app.utils.getPrefBoolean
+import io.legado.app.utils.getPrefInt
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.putPrefBoolean
+import io.legado.app.utils.putPrefInt
 import io.legado.app.utils.putPrefString
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
@@ -75,6 +77,9 @@ import kotlinx.coroutines.withTimeout
 private const val PREF_EXPLORE_MODERN_STYLE = "exploreModernStyle"
 private const val PREF_EXPLORE_MODERN_GRID = "exploreModernBookGrid"
 private const val PREF_EXPLORE_MODERN_SOURCE = "exploreModernSourceUrl"
+private const val PREF_EXPLORE_SELECTED_GROUP = "exploreSelectedGroup"
+private const val PREF_EXPLORE_SELECTED_TYPE = "exploreSelectedType"
+private const val EXPLORE_TYPE_NONE = Int.MIN_VALUE
 private val JS_SEARCH_FUNC_REGEX = Regex(
     """(?:function\s+search\b|(?<!\.)\bsearch\s*\([^)]*\)\s*\{|\bsearch\s*[:=]\s*(?:async\s+)?(?:function\b|\())"""
 )
@@ -144,12 +149,26 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
     private var appliedDedupeMode: Int = AppConfig.bookSourceDedupeMode
     private val kindJobs = mutableMapOf<String, Job>()
 
+    private fun persistExploreFilter(group: String?, type: Int?) {
+        context?.putPrefString(PREF_EXPLORE_SELECTED_GROUP, group.orEmpty())
+        context?.putPrefInt(PREF_EXPLORE_SELECTED_TYPE, type ?: EXPLORE_TYPE_NONE)
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
         modernStyle = requireContext().getPrefBoolean(PREF_EXPLORE_MODERN_STYLE, false)
+        val savedType = requireContext().getPrefInt(PREF_EXPLORE_SELECTED_TYPE, EXPLORE_TYPE_NONE)
+        val savedGroup = requireContext().getPrefString(PREF_EXPLORE_SELECTED_GROUP)?.takeIf { it.isNotBlank() }
+        if (savedType != EXPLORE_TYPE_NONE) {
+            selectedType = savedType
+            selectedGroup = null
+        } else if (savedGroup != null && (modernStyle || exploreLayoutMode != ExploreLayoutMode.GROUP_GRID)) {
+            selectedGroup = savedGroup
+            selectedType = null
+        }
         modernState = modernState.copy(
             layoutMode = io.legado.app.ui.book.explore.ExploreShowLayoutMode.from(AppConfig.exploreShowLayoutMode),
         )
@@ -206,6 +225,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                                 selectedGroup = group
                                 selectedType = null
                                 searchQuery = ""
+                                persistExploreFilter(group, null)
                                 upExploreData()
                             }
                         },
@@ -213,6 +233,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                             selectedType = type
                             selectedGroup = null
                             searchQuery = ""
+                            persistExploreFilter(null, type)
                             upExploreData()
                         },
                         onLayoutModeChange = { mode ->
@@ -229,6 +250,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                                 scrollToTopToken++
                                 if (resetGroup) {
                                     selectedGroup = null
+                                    persistExploreFilter(null, selectedType)
                                     upExploreData()
                                 }
                             }

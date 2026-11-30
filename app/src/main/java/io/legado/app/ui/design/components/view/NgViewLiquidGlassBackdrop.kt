@@ -154,15 +154,60 @@ internal class NgViewLiquidGlassRenderer(
         )
     }
 
+    private fun isBackdropUnchanged(source: View, padding: Int): Boolean {
+        val prev = recordedBackdrop ?: return false
+        if (source !is NgBackdropSourceLayout || source !== prev.source) return false
+        val root = owner.rootView
+        if (source.rootView !== root || root !== prev.root) return false
+        if (prev.width != owner.width || prev.height != owner.height || prev.padding != padding) return false
+        if (prev.sourceRevision != source.contentRevision) return false
+        if (prev.backgroundRevision != source.windowBackgroundRevision) return false
+        val pageSource = pageBackdropSource(source)
+        if (pageSource != null && pageSource !is NgBackdropSourceLayout) return false
+        val versionedPage = pageSource as? NgBackdropSourceLayout
+        if (versionedPage !== prev.pageSource || versionedPage?.contentRevision != prev.pageRevision) return false
+        owner.getLocationInWindow(ownerLocation)
+        fun matchesGeometry(view: View, g: SourceGeometry): Boolean {
+            if (view.width != g.width || view.height != g.height ||
+                view.scrollX != g.scrollX || view.scrollY != g.scrollY
+            ) return false
+            view.getLocationInWindow(sourceLocation)
+            return (sourceLocation[0] - ownerLocation[0]) == g.x &&
+                (sourceLocation[1] - ownerLocation[1]) == g.y
+        }
+        if (!matchesGeometry(source, prev.sourceGeometry)) return false
+        if (versionedPage != null) {
+            val pg = prev.pageGeometry ?: return false
+            if (!matchesGeometry(versionedPage, pg)) return false
+        }
+        return matchesGeometry(root, prev.rootGeometry)
+    }
+
+    private fun isEffectUnchanged(spec: NgLiquidGlassSpec): Boolean {
+        val prev = appliedEffect ?: return false
+        return prev.width == owner.width &&
+            prev.height == owner.height &&
+            prev.density == owner.resources.displayMetrics.density &&
+            prev.cornerRadius == cornerRadiusPx &&
+            prev.spec == spec
+    }
+
+    private fun isSurfaceUnchanged(): Boolean {
+        val prev = drawnSurface ?: return false
+        return prev.color == surfaceColor &&
+            prev.alpha == surfaceAlpha &&
+            prev.draws == drawsSurface
+    }
+
     private fun invalidateChangedBackdrop() {
         if (!isEnabled() || !owner.isShown || owner.width <= 0 || owner.height <= 0) return
         val spec = resolvedSpec()
         val padding = ceil(backdropPadding(spec, owner.resources.displayMetrics.density)).toInt()
-        val recording = backdropRecording(requireNotNull(sourceView), padding)
         // Arbitrary content Views (e.g. a scrolling page behind a Dock) keep live sampling.
         // A stable background must not invalidate its own root again on every preDraw.
-        if (recording == null || recording != recordedBackdrop ||
-            appliedEffect != effectParameters(spec) || drawnSurface != surfaceParameters()
+        if (!isBackdropUnchanged(requireNotNull(sourceView), padding) ||
+            !isEffectUnchanged(spec) ||
+            !isSurfaceUnchanged()
         ) {
             owner.invalidate()
         }

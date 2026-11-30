@@ -486,6 +486,10 @@ data class Book(
         var customBookType: Int? = null,
         @SerializedName("mangaReadingStyle")
         var mangaReadingStyle: String? = null,
+        @SerializedName("mangaSkipHead")
+        var mangaSkipHead: Int = 0, // 漫画/图片每话跳过开头广告图数量
+        @SerializedName("mangaSkipTail")
+        var mangaSkipTail: Int = 0, // 漫画/图片每话跳过末尾广告图数量
         @SerializedName("savedIndependentReadStyle")
         var savedIndependentReadStyle: String? = null,
     ) : Parcelable

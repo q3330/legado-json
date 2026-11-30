@@ -13,6 +13,7 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.model.ReadAloud
+import io.legado.app.service.BaseReadAloudService
 import io.legado.app.utils.FileDoc
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.createFileIfNotExist
@@ -52,8 +53,14 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
             AppLog.put("发生未捕获的异常\n${ex.localizedMessage}", ex)
             Looper.loop()
         } else {
-            ReadAloud.stop(context)
-            handleException(ex)
+            kotlin.runCatching {
+                if (BaseReadAloudService.isRun) {
+                    ReadAloud.stop(context)
+                }
+            }
+            kotlin.runCatching {
+                handleException(ex)
+            }
             mDefaultHandler?.uncaughtException(thread, ex)
         }
     }
@@ -75,14 +82,18 @@ class CrashHandler(val context: Context) : Thread.UncaughtExceptionHandler {
      */
     private fun handleException(ex: Throwable?) {
         if (ex == null) return
-        LocalConfig.appCrash = true
+        kotlin.runCatching { LocalConfig.appCrash = true }
         //保存日志文件
-        saveCrashInfo2File(ex)
-        if ((ex is OutOfMemoryError || ex.cause is OutOfMemoryError) && AppConfig.recordHeapDump) {
-            doHeapDump()
+        kotlin.runCatching { saveCrashInfo2File(ex) }
+        kotlin.runCatching {
+            if ((ex is OutOfMemoryError || ex.cause is OutOfMemoryError) && AppConfig.recordHeapDump) {
+                doHeapDump()
+            }
         }
-        context.longToastOnUiLegacy(ex.stackTraceStr)
-        Thread.sleep(3000)
+        kotlin.runCatching {
+            context.longToastOnUiLegacy(ex.stackTraceStr)
+            Thread.sleep(3000)
+        }
     }
 
     companion object {

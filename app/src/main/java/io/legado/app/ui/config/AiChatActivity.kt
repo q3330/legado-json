@@ -41,6 +41,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +85,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.History
@@ -91,6 +93,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
@@ -297,6 +300,7 @@ class AiChatActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_ENTRY = "entry"
+        const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_AVAILABLE_CONTEXTS = "available_contexts"
         const val EXTRA_LOADED_SKILL_IDS = "loaded_skill_ids"
         const val EXTRA_CONTEXT_ATTACHMENTS = "context_attachments"
@@ -309,15 +313,56 @@ class AiChatActivity : AppCompatActivity() {
         const val ENTRY_TEXT_SELECTION = "text_selection"
     }
 
+    private var requestedSessionId by mutableStateOf<String?>(null)
+    private var bgConfigRevision by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedSessionId = intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        applyPopupWindowBlur()
         setContent {
-            NgAppTheme {
+            NgAppTheme(updateSystemBars = false) {
                 AiChatRoute(
+                    requestedSessionId = requestedSessionId,
+                    bgConfigRevision = bgConfigRevision,
+                    onRequestedSessionConsumed = { requestedSessionId = null },
                     onBack = { finish() }
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyPopupWindowBlur()
+        bgConfigRevision++
+    }
+
+    private fun applyPopupWindowBlur() {
+        val blurPx = AiConfig.chatPopupBlurRadius
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            if (blurPx > 0) {
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply {
+                    blurBehindRadius = blurPx
+                }
+                window.setBackgroundBlurRadius(blurPx)
+            } else {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply {
+                    blurBehindRadius = 0
+                }
+                window.setBackgroundBlurRadius(0)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }?.let {
+            requestedSessionId = it
         }
     }
 }
@@ -488,7 +533,12 @@ private fun ChatBackgroundImage(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AiChatRoute(onBack: () -> Unit) {
+private fun AiChatRoute(
+    requestedSessionId: String? = null,
+    bgConfigRevision: Int = 0,
+    onRequestedSessionConsumed: () -> Unit = {},
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val modelSheetLaunchGate = remember { AiModelSheetLaunchGate() }
@@ -608,7 +658,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
         AiChatSessionRunner.saveDraft(activeSessionId, input)
     }
     var sending by remember { mutableStateOf(false) }
-    var sendingJob by remember { mutableStateOf<Job?>(null) }
+    var manualCompactingJob by remember { mutableStateOf<Job?>(null) }
     var activeLoadingMessageId by remember { mutableStateOf<String?>(null) }
     var activeLoadingStartedAt by remember { mutableStateOf<Long?>(null) }
     var activeStreamContentTarget by remember { mutableStateOf("") }
@@ -656,6 +706,27 @@ private fun AiChatRoute(onBack: () -> Unit) {
     var pendingDeleteHistoryIds by remember { mutableStateOf<List<String>>(emptyList()) }
     val selectedExportMessageIds = remember { mutableStateListOf<String>() }
     val selectedHistoryIds = remember { mutableStateListOf<String>() }
+    val selectedAssistantOption = remember(configVersion) {
+        AiAssistantConfigUi.selectedModel()
+    }
+    val isLocalGgufSelected = selectedAssistantOption?.provider?.type == io.legado.app.help.ai.AiProviderType.LOCAL_GGUF
+    val selectedLocalModelId = selectedAssistantOption?.model?.id.orEmpty()
+    val selectedLocalModelName = selectedAssistantOption?.model?.displayName().orEmpty()
+    val localRuntimeState by io.legado.app.help.translate.LocalHyMtTranslator.runtimeStateFlow.collectAsState()
+    val localModelPhase = when {
+        !isLocalGgufSelected -> io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED
+        localRuntimeState.phase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADING ->
+            io.legado.app.help.translate.LocalModelRuntimePhase.LOADING
+        localRuntimeState.phase == io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING ->
+            io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING
+        localRuntimeState.phase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADED &&
+            localRuntimeState.modelId == selectedLocalModelId ->
+            io.legado.app.help.translate.LocalModelRuntimePhase.LOADED
+        else -> io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED
+    }
+    val localModelReadyForSend = !isLocalGgufSelected ||
+        localModelPhase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADED
+
     val selectedModelLabel = remember(configVersion) {
         AiAssistantConfigUi.selectedModelLabel()
     }
@@ -666,10 +737,15 @@ private fun AiChatRoute(onBack: () -> Unit) {
         AiAssistantConfigUi.selectedReasoningEnabled()
     }
     val selectedModelSupportsToolCalls = remember(configVersion) {
-        AiAssistantConfigUi.selectedModel()?.model
-            ?.let(AiModelRegistry::enrich)
-            ?.abilities
-            ?.contains(AiModelAbility.TOOL) == true
+        val opt = AiAssistantConfigUi.selectedModel()
+        if (opt?.provider?.type == io.legado.app.help.ai.AiProviderType.LOCAL_GGUF) {
+            opt.model.abilities.contains(AiModelAbility.TOOL)
+        } else {
+            opt?.model
+                ?.let(AiModelRegistry::enrich)
+                ?.abilities
+                ?.contains(AiModelAbility.TOOL) == true
+        }
     }
     val internalMcpEnabled = remember(configVersion) {
         AiConfig.internalMcpEnabled
@@ -811,13 +887,17 @@ private fun AiChatRoute(onBack: () -> Unit) {
         sessions += history.sessions.filterNot { it.id in currentSessionIds }
         sessions.sortChatSessions()
         historyLoaded = true
-        val restoreId = if (entrySource.isNullOrBlank() && initialModeEntryContext == null && messages.isEmpty()) {
-            AiChatSessionRunner.latestRunningSessionId() ?: history.activeSessionId
-        } else {
-            null
+        val restoreId = when {
+            !requestedSessionId.isNullOrBlank() -> requestedSessionId
+            entrySource.isNullOrBlank() && initialModeEntryContext == null && messages.isEmpty() ->
+                AiChatSessionRunner.prioritySessionId() ?: history.activeSessionId
+            else -> null
         }
         if (restoreId != null && sessions.any { it.id == restoreId }) {
             pendingRestoreSessionId = restoreId
+            if (restoreId == requestedSessionId) {
+                onRequestedSessionConsumed()
+            }
         } else {
             refreshContextUsage()
         }
@@ -1033,6 +1113,9 @@ private fun AiChatRoute(onBack: () -> Unit) {
     }
 
     fun persistActiveSession() {
+        if (AiChatSessionRunner.isRunning(activeSessionId)) {
+            return
+        }
         val visibleMessages = messages.filterNot { it.loading }
         if (!shouldPersistActiveSession(visibleMessages.isNotEmpty(), modeEntryStarted)) {
             return
@@ -1115,6 +1198,13 @@ private fun AiChatRoute(onBack: () -> Unit) {
     fun startNewChat() {
         persistActiveSession()
         activeSessionId = UUID.randomUUID().toString()
+        sending = false
+        activeLoadingMessageId = null
+        activeLoadingStartedAt = null
+        activeStreamContentTarget = ""
+        activeStreamReasoningTarget = ""
+        activeStreamToolTraceTarget = emptyList()
+        activeStreamMemoryTraceTarget = emptyList()
         activeAgentMode = initialAgentMode
         activeModeEntryContext = initialModeEntryContext
         modeEntryStarted = false
@@ -1310,6 +1400,8 @@ private fun AiChatRoute(onBack: () -> Unit) {
                     resumeOnce(false)
                 }
                 continuation.invokeOnCancellation {
+                    resumed = true
+                    dialog.setOnCancelListener(null)
                     dialog.dismiss()
                 }
                 dialog.show()
@@ -1318,6 +1410,28 @@ private fun AiChatRoute(onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(requestedSessionId, historyLoaded) {
+        val targetId = requestedSessionId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (!historyLoaded) return@LaunchedEffect
+        if (sessions.any { it.id == targetId }) {
+            pendingRestoreSessionId = targetId
+            onRequestedSessionConsumed()
+        } else {
+            val loaded = withContext(Dispatchers.IO) {
+                AiChatHistoryStore.loadSession(targetId)
+            }
+            if (loaded != null) {
+                sessions.removeAll { it.id == loaded.id }
+                sessions.add(0, loaded)
+                sessions.sortChatSessions()
+                if (loaded.id !in loadedSessionDetailIds) {
+                    loadedSessionDetailIds += loaded.id
+                }
+                applyLoadedSession(loaded)
+            }
+            onRequestedSessionConsumed()
+        }
+    }
     LaunchedEffect(pendingRestoreSessionId, historyLoaded) {
         val targetId = pendingRestoreSessionId ?: return@LaunchedEffect
         val target = sessions.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
@@ -1326,6 +1440,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
     }
     LaunchedEffect(activeSessionId, liveRuns) {
         val sid = activeSessionId ?: return@LaunchedEffect
+        AiChatSessionRunner.markSessionSeen(sid)
         val run = liveRuns[sid]
         if (run != null) {
             sending = true
@@ -1347,6 +1462,14 @@ private fun AiChatRoute(onBack: () -> Unit) {
                     loading = true,
                 )
             }
+        } else {
+            sending = manualContextCompacting
+            activeLoadingMessageId = null
+            activeLoadingStartedAt = null
+            activeStreamContentTarget = ""
+            activeStreamReasoningTarget = ""
+            activeStreamToolTraceTarget = emptyList()
+            activeStreamMemoryTraceTarget = emptyList()
         }
     }
     LaunchedEffect(activeSessionId, liveRuns[activeSessionId]?.pendingConfirmation) {
@@ -1372,9 +1495,9 @@ private fun AiChatRoute(onBack: () -> Unit) {
             loadedSessionDetailIds += completedId
         }
         if (activeSessionId == completedId && !AiChatSessionRunner.isRunning(completedId)) {
+            AiChatSessionRunner.markSessionSeen(completedId)
             applyLoadedSession(loaded)
             sending = false
-            sendingJob = null
             activeLoadingMessageId = null
             activeLoadingStartedAt = null
             activeStreamContentTarget = ""
@@ -1441,14 +1564,20 @@ private fun AiChatRoute(onBack: () -> Unit) {
             enabledMcpCapabilityIds = mcpCapabilityIds,
             uploadMessages = uploadMessagesBeforeSend
         )
+        sessions.removeAll { it.id == conversationId }
+        sessions.add(0, durableBaseSession)
+        sessions.sortChatSessions()
+        if (conversationId !in loadedSessionDetailIds) {
+            loadedSessionDetailIds += conversationId
+        }
         scope.launch {
             listState.scrollToItem(messages.lastIndex)
         }
-        sendingJob?.cancel()
-        sendingJob = AiChatSessionRunner.launchRun(
+        AiChatSessionRunner.launchRun(
             conversationId = conversationId,
             loadingMessageId = loadingId,
             startedAt = startedAt,
+            title = durableBaseSession.title,
         ) {
             var latestDurableUpdate: AiChatDurableContextUpdate? = null
             var latestStreamContent = ""
@@ -1595,8 +1724,14 @@ private fun AiChatRoute(onBack: () -> Unit) {
 
     fun stopSending() {
         if (!sending) return
-        AiChatSessionRunner.cancelRun(activeSessionId)
-        sendingJob?.cancel()
+        if (isLocalGgufSelected) {
+            io.legado.app.help.translate.HyMtNative.requestAbort()
+        }
+        if (AiChatSessionRunner.isRunning(activeSessionId)) {
+            AiChatSessionRunner.cancelRun(activeSessionId)
+        } else {
+            manualCompactingJob?.cancel()
+        }
     }
 
     fun manuallyCompressContext() {
@@ -1613,7 +1748,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
         val activeSkill = inputAttachments.lastOrNull { attachment ->
             attachment.type == AiChatInputAttachmentType.SKILL
         }
-        sendingJob = scope.launch {
+        manualCompactingJob = scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
                     chatClient.compactContext(
@@ -1680,7 +1815,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
             }
             manualContextCompacting = false
             sending = false
-            sendingJob = null
+            manualCompactingJob = null
             refreshContextUsage()
             if (canceled) return@launch
             val queuedMessages = messages.filter {
@@ -1707,6 +1842,10 @@ private fun AiChatRoute(onBack: () -> Unit) {
         messageOverride: String? = null,
         uploadOverride: String? = null
     ) {
+        if (isLocalGgufSelected && !localModelReadyForSend) {
+            Toast.makeText(context, "请先点击上方悬浮按钮加载本地模型", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!ensureSkillToolSupport()) return
         val content = (messageOverride ?: input).trim()
         if (content.isBlank()) {
@@ -2304,111 +2443,53 @@ private fun AiChatRoute(onBack: () -> Unit) {
             }
         )
     }
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            RikkaChatDrawer(
-                selectedIndex = selectedDrawerIndex,
-                historyGroups = drawerHistoryGroups,
-                historyLoaded = historyLoaded,
-                activeSessionId = activeSessionId,
-                favoriteItems = drawerFavoriteItems,
-                historyManageMode = historyManageMode,
-                selectedHistoryIds = selectedHistoryIds.toSet(),
-                onSelect = { targetIndex ->
-                    historyManageMode = false
-                    selectedHistoryIds.clear()
-                    when (targetIndex) {
-                        1 -> ensureAllHistoryDetails {
-                            selectedDrawerIndex = targetIndex
-                            previewMode = false
-                            globalSearchMode = true
-                            globalSearchQuery = ""
-                            scope.launch { drawerState.close() }
-                        }
-
-                        3 -> ensureAllHistoryDetails {
-                            selectedDrawerIndex = targetIndex
-                        }
-
-                        else -> selectedDrawerIndex = targetIndex
-                    }
-                },
-                onSessionSelect = {
-                    persistActiveSession()
-                    openSession(it)
-                    scope.launch { drawerState.close() }
-                },
-                onPinSession = { session ->
-                    pinSession(session.id)
-                },
-                onDeleteSession = { session ->
-                    pendingDeleteHistoryIds = listOf(session.id)
-                },
-                onPinHistoryGroup = { group ->
-                    pinSessions(group.items.map { it.session.id })
-                },
-                onDeleteHistoryGroup = { group ->
-                    pendingDeleteHistoryIds = group.items.map { it.session.id }
-                },
-                onToggleHistoryManage = {
-                    historyManageMode = !historyManageMode
-                    selectedHistoryIds.clear()
-                },
-                onToggleHistorySelection = { session ->
-                    if (session.id in selectedHistoryIds) {
-                        selectedHistoryIds.remove(session.id)
-                    } else {
-                        selectedHistoryIds.add(session.id)
-                    }
-                },
-                onSelectAllHistory = {
-                    selectedHistoryIds.clear()
-                    selectedHistoryIds.addAll(drawerHistoryGroups.flatMap { group ->
-                        group.items.map { it.session.id }
-                    })
-                },
-                onDeleteSelectedHistory = {
-                    pendingDeleteHistoryIds = selectedHistoryIds.toList()
-                },
-                onPinFavorite = { item ->
-                    pinSession(item.session?.id)
-                },
-                onDeleteFavorite = ::deleteFavorite,
-                onOpenStats = {
-                    persistActiveSession()
-                    ensureAllHistoryDetails {
-                        statsMode = true
-                        globalSearchMode = false
-                        previewMode = false
-                        selectedDrawerIndex = 2
-                        scope.launch { drawerState.close() }
-                    }
-                },
-                onOpenSettings = {
-                    scope.launch { drawerState.close() }
-                    openAssistantSettings()
-                },
-                onNewChat = {
-                    startNewChat()
-                    scope.launch { drawerState.close() }
-                }
+    var isExpandedFullScreen by remember { mutableStateOf(false) }
+    var showMenuDialog by remember { mutableStateOf(false) }
+    val popupOpacity = remember(bgConfigRevision) {
+        (AiConfig.chatPopupOpacity / 100f).coerceIn(0.55f, 1f)
+    }
+    val sheetHeightFraction by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isExpandedFullScreen) 1f else 0.86f,
+        label = "ai_chat_sheet_height",
+    )
+    val sheetShape = if (isExpandedFullScreen) {
+        RectangleShape
+    } else {
+        RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = if (isExpandedFullScreen) 0f else 0.45f))
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                enabled = !isExpandedFullScreen,
+                onClick = onBack,
             )
-        }
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(sheetHeightFraction)
+                .clip(sheetShape)
+                .background(MaterialTheme.colorScheme.background.copy(alpha = popupOpacity))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
         ) {
-            NgThemeGradientBackground(modifier = Modifier.fillMaxSize())
+            NgThemeGradientBackground(modifier = Modifier.fillMaxSize().alpha(popupOpacity))
             if (chatBackgroundDrawable != null) {
                 ChatBackgroundImage(
                     drawable = chatBackgroundDrawable,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().alpha(popupOpacity)
                 )
             }
-            NgEffectThemeBackground(modifier = Modifier.fillMaxSize())
-            AiChatBackgroundMask()
+            NgEffectThemeBackground(modifier = Modifier.fillMaxSize().alpha(popupOpacity))
+            AiChatBackgroundMask(opacity = popupOpacity)
             if (globalSearchMode) {
                 GlobalMessageSearchPage(
                     query = globalSearchQuery,
@@ -2450,50 +2531,87 @@ private fun AiChatRoute(onBack: () -> Unit) {
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets(0),
                     topBar = {
-                        Surface(
-                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.86f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (isExpandedFullScreen) Modifier.statusBarsPadding() else Modifier)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            TopAppBar(
-                                modifier = Modifier.statusBarsPadding(),
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                                navigationIcon = {
-                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                        Icon(Icons.Rounded.Menu, contentDescription = "Menu")
-                                    }
-                                },
-                                title = {
-                                    Column {
+                            if (!isExpandedFullScreen) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp, bottom = 6.dp)
+                                        .width(36.dp)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(colorResource(R.color.ng_search_icon).copy(alpha = 0.28f))
+                                )
+                            }
+                            io.legado.app.ui.design.components.compose.NgGlassSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                role = io.legado.app.ui.design.components.compose.NgMaterialRole.CONTROL,
+                                shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
+                                style = io.legado.app.ui.design.components.compose.NgGlassDefaults.bookDetailStyle(
+                                    containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface),
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(start = 6.dp, end = 4.dp),
+                                    ) {
                                         Text(
                                             text = currentTitle,
-                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = colorResource(R.color.ng_search_content),
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "默认助手 / $selectedModelLabel",
-                                            color = LocalContentColor.current.copy(alpha = 0.62f),
+                                            text = "默认助手 · $selectedModelLabel",
+                                            color = colorResource(R.color.ng_search_icon).copy(alpha = 0.78f),
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                },
-                                actions = {
-                                    IconButton(onClick = { previewMode = !previewMode }) {
-                                        Icon(
-                                            imageVector = if (previewMode) Icons.Rounded.Close else Icons.Rounded.Search,
-                                            contentDescription = if (previewMode) "Close search" else "Search messages"
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            startNewChat()
-                                        }
-                                    ) {
-                                        Icon(Icons.Rounded.AddComment, contentDescription = "New chat")
-                                    }
+                                    AiChatBookshelfIconButton(
+                                        icon = if (previewMode) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = if (previewMode) "关闭搜索" else "搜索消息",
+                                        onClick = { previewMode = !previewMode },
+                                    )
+                                    AiChatBookshelfIconButton(
+                                        icon = Icons.Rounded.AddComment,
+                                        contentDescription = "新建会话",
+                                        onClick = { startNewChat() },
+                                    )
+                                    AiChatBookshelfIconButton(
+                                        icon = if (isExpandedFullScreen) {
+                                            Icons.Rounded.CloseFullscreen
+                                        } else {
+                                            Icons.Rounded.OpenInFull
+                                        },
+                                        contentDescription = if (isExpandedFullScreen) "恢复弹窗" else "展开全屏",
+                                        onClick = { isExpandedFullScreen = !isExpandedFullScreen },
+                                    )
+                                    AiChatBookshelfIconButton(
+                                        icon = Icons.Rounded.Menu,
+                                        contentDescription = "会话与菜单",
+                                        onClick = { showMenuDialog = true },
+                                    )
                                 }
-                            )
+                            }
                         }
                     },
                     bottomBar = {
@@ -2522,6 +2640,7 @@ private fun AiChatRoute(onBack: () -> Unit) {
                                 onValueChange = { input = it },
                                 messageInputEnabled = modeEntryConfirmation == null &&
                                     skillToolErrorText == null,
+                                sendAllowed = localModelReadyForSend,
                                 sending = sending,
                                 modelIconRes = selectedModelIconRes,
                                 reasoningEnabled = selectedReasoningEnabled,
@@ -2621,7 +2740,16 @@ private fun AiChatRoute(onBack: () -> Unit) {
                 ) { padding ->
                     Box(modifier = Modifier.fillMaxSize()) {
                         RikkaChatList(
-                            padding = padding,
+                            padding = if (isLocalGgufSelected) {
+                                PaddingValues(
+                                    start = padding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                                    top = padding.calculateTopPadding() + 46.dp,
+                                    end = padding.calculateRightPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                                    bottom = padding.calculateBottomPadding(),
+                                )
+                            } else {
+                                padding
+                            },
                             state = listState,
                             messages = messages,
                             entryInteraction = modeEntryConfirmation,
@@ -2663,6 +2791,50 @@ private fun AiChatRoute(onBack: () -> Unit) {
                                 }
                             }
                         )
+                        if (isLocalGgufSelected) {
+                            LocalModelFloatingStatusPill(
+                                modelName = selectedLocalModelName.ifBlank { selectedModelLabel },
+                                phase = localModelPhase,
+                                onClick = {
+                                    when (localModelPhase) {
+                                        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED -> {
+                                            if (selectedLocalModelId.isNotBlank()) {
+                                                scope.launch {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        io.legado.app.help.translate.LocalHyMtTranslator
+                                                            .preloadChatModel(selectedLocalModelId)
+                                                    }
+                                                    res.onFailure { err ->
+                                                        Toast.makeText(
+                                                            context,
+                                                            "模型加载失败：${err.localizedMessage ?: err.javaClass.simpleName}",
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        io.legado.app.help.translate.LocalModelRuntimePhase.LOADED -> {
+                                            // 卸载优先级高于会话：立即终止当前进行中的会话并抢占中断原生推理
+                                            stopSending()
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    io.legado.app.help.translate.LocalHyMtTranslator.unloadChatModel()
+                                                }
+                                            }
+                                        }
+                                        else -> Unit
+                                    }
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(
+                                        top = padding.calculateTopPadding() + 6.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                    ),
+                            )
+                        }
                         FloatingSkillSuggestionPanel(
                             suggestions = skillSuggestions,
                             expanded = suggestionsExpanded,
@@ -2680,6 +2852,101 @@ private fun AiChatRoute(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+    if (showMenuDialog) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showMenuDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            RikkaChatMenuDialogContent(
+                selectedIndex = selectedDrawerIndex,
+                historyGroups = drawerHistoryGroups,
+                historyLoaded = historyLoaded,
+                activeSessionId = activeSessionId,
+                favoriteItems = drawerFavoriteItems,
+                historyManageMode = historyManageMode,
+                selectedHistoryIds = selectedHistoryIds.toSet(),
+                onDismiss = { showMenuDialog = false },
+                onSelect = { targetIndex ->
+                    historyManageMode = false
+                    selectedHistoryIds.clear()
+                    when (targetIndex) {
+                        1 -> ensureAllHistoryDetails {
+                            selectedDrawerIndex = targetIndex
+                            previewMode = false
+                            globalSearchMode = true
+                            globalSearchQuery = ""
+                            showMenuDialog = false
+                        }
+
+                        3 -> ensureAllHistoryDetails {
+                            selectedDrawerIndex = targetIndex
+                        }
+
+                        else -> selectedDrawerIndex = targetIndex
+                    }
+                },
+                onSessionSelect = {
+                    persistActiveSession()
+                    openSession(it)
+                    showMenuDialog = false
+                },
+                onPinSession = { session ->
+                    pinSession(session.id)
+                },
+                onDeleteSession = { session ->
+                    pendingDeleteHistoryIds = listOf(session.id)
+                },
+                onPinHistoryGroup = { group ->
+                    pinSessions(group.items.map { it.session.id })
+                },
+                onDeleteHistoryGroup = { group ->
+                    pendingDeleteHistoryIds = group.items.map { it.session.id }
+                },
+                onToggleHistoryManage = {
+                    historyManageMode = !historyManageMode
+                    selectedHistoryIds.clear()
+                },
+                onToggleHistorySelection = { session ->
+                    if (session.id in selectedHistoryIds) {
+                        selectedHistoryIds.remove(session.id)
+                    } else {
+                        selectedHistoryIds.add(session.id)
+                    }
+                },
+                onSelectAllHistory = {
+                    selectedHistoryIds.clear()
+                    selectedHistoryIds.addAll(drawerHistoryGroups.flatMap { group ->
+                        group.items.map { it.session.id }
+                    })
+                },
+                onDeleteSelectedHistory = {
+                    pendingDeleteHistoryIds = selectedHistoryIds.toList()
+                },
+                onPinFavorite = { item ->
+                    pinSession(item.session?.id)
+                },
+                onDeleteFavorite = ::deleteFavorite,
+                onOpenStats = {
+                    persistActiveSession()
+                    ensureAllHistoryDetails {
+                        statsMode = true
+                        globalSearchMode = false
+                        previewMode = false
+                        selectedDrawerIndex = 2
+                        showMenuDialog = false
+                    }
+                },
+                onOpenSettings = {
+                    showMenuDialog = false
+                    openAssistantSettings()
+                },
+                onNewChat = {
+                    startNewChat()
+                    showMenuDialog = false
+                },
+            )
         }
     }
     if (exportFormatDialog) {
@@ -3106,16 +3373,19 @@ private fun AiStatCard(
 }
 
 @Composable
-private fun AiChatBackgroundMask() {
+private fun AiChatBackgroundMask(opacity: Float = 0.92f) {
+    val topAlpha = (opacity * 0.90f).coerceIn(0.45f, 0.98f)
+    val midAlpha = (opacity * 0.86f).coerceIn(0.42f, 0.96f)
+    val botAlpha = (opacity * 0.92f).coerceIn(0.48f, 0.98f)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.66f),
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.74f),
+                        MaterialTheme.colorScheme.background.copy(alpha = topAlpha),
+                        MaterialTheme.colorScheme.background.copy(alpha = midAlpha),
+                        MaterialTheme.colorScheme.background.copy(alpha = botAlpha),
                     )
                 )
             )
@@ -3295,6 +3565,215 @@ private fun GlobalSearchResultRow(
 }
 
 @Composable
+private fun AiChatBookshelfIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val iconTint = colorResource(R.color.ng_search_icon)
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(20.dp),
+            tint = iconTint,
+        )
+    }
+}
+
+@Composable
+private fun RikkaChatMenuDialogContent(
+    selectedIndex: Int,
+    historyGroups: List<DrawerHistoryGroup>,
+    historyLoaded: Boolean,
+    activeSessionId: String?,
+    favoriteItems: List<DrawerFavoriteItem>,
+    historyManageMode: Boolean,
+    selectedHistoryIds: Set<String>,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit,
+    onSessionSelect: (AiChatSessionSnapshot) -> Unit,
+    onPinSession: (AiChatSessionSnapshot) -> Unit,
+    onDeleteSession: (AiChatSessionSnapshot) -> Unit,
+    onPinHistoryGroup: (DrawerHistoryGroup) -> Unit,
+    onDeleteHistoryGroup: (DrawerHistoryGroup) -> Unit,
+    onToggleHistoryManage: () -> Unit,
+    onToggleHistorySelection: (AiChatSessionSnapshot) -> Unit,
+    onSelectAllHistory: () -> Unit,
+    onDeleteSelectedHistory: () -> Unit,
+    onPinFavorite: (DrawerFavoriteItem) -> Unit,
+    onDeleteFavorite: (DrawerFavoriteItem) -> Unit,
+    onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onNewChat: () -> Unit,
+) {
+    val dialogShape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth(0.90f)
+            .fillMaxHeight(0.76f)
+            .clip(dialogShape)
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+    ) {
+        io.legado.app.ui.design.components.compose.NgGlassSurface(
+            modifier = Modifier.fillMaxSize(),
+            role = io.legado.app.ui.design.components.compose.NgMaterialRole.CONTENT,
+            shape = dialogShape,
+            style = io.legado.app.ui.design.components.compose.NgGlassDefaults.bookDetailStyle(
+                containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface),
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "会话与菜单",
+                        color = colorResource(R.color.ng_search_content),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp),
+                    )
+                    AiChatBookshelfIconButton(
+                        icon = Icons.Rounded.AddComment,
+                        contentDescription = "新建会话",
+                        onClick = onNewChat,
+                    )
+                    AiChatBookshelfIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "关闭",
+                        onClick = onDismiss,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AiChatMenuTabChip(
+                        icon = Icons.Rounded.History,
+                        label = "聊天历史",
+                        selected = selectedIndex != 3,
+                        onClick = { onSelect(2) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    AiChatMenuTabChip(
+                        icon = Icons.Rounded.Favorite,
+                        label = "收藏内容",
+                        selected = selectedIndex == 3,
+                        onClick = { onSelect(3) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    AiChatMenuTabChip(
+                        icon = Icons.Rounded.Search,
+                        label = "搜索",
+                        selected = false,
+                        onClick = { onSelect(1) },
+                    )
+                }
+                HorizontalDivider(
+                    color = colorResource(R.color.ng_search_icon).copy(alpha = 0.16f),
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    when (selectedIndex) {
+                        3 -> DrawerFavoriteContent(
+                            favoriteItems = favoriteItems,
+                            onSessionSelect = onSessionSelect,
+                            onPinFavorite = onPinFavorite,
+                            onDeleteFavorite = onDeleteFavorite,
+                        )
+
+                        else -> DrawerHistoryContent(
+                            groups = historyGroups,
+                            historyLoaded = historyLoaded,
+                            activeSessionId = activeSessionId,
+                            manageMode = historyManageMode,
+                            selectedIds = selectedHistoryIds,
+                            onSessionSelect = onSessionSelect,
+                            onPinSession = onPinSession,
+                            onDeleteSession = onDeleteSession,
+                            onPinGroup = onPinHistoryGroup,
+                            onDeleteGroup = onDeleteHistoryGroup,
+                            onToggleManage = onToggleHistoryManage,
+                            onToggleSelection = onToggleHistorySelection,
+                            onSelectAll = onSelectAllHistory,
+                            onDeleteSelected = onDeleteSelectedHistory,
+                            onNewChat = onNewChat,
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    color = colorResource(R.color.ng_search_icon).copy(alpha = 0.16f),
+                )
+                DrawerBottomActions(
+                    onOpenStats = onOpenStats,
+                    onOpenSettings = onOpenSettings,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiChatMenuTabChip(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primary = Color(NgTheme.colors.primary)
+    val bgColor = if (selected) {
+        primary.copy(alpha = 0.15f)
+    } else {
+        colorResource(R.color.ng_search_icon).copy(alpha = 0.08f)
+    }
+    val contentColor = if (selected) primary else colorResource(R.color.ng_search_content)
+    Surface(
+        onClick = onClick,
+        color = bgColor,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.height(36.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = contentColor,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun RikkaChatDrawer(
     selectedIndex: Int,
     historyGroups: List<DrawerHistoryGroup>,
@@ -3303,6 +3782,7 @@ private fun RikkaChatDrawer(
     favoriteItems: List<DrawerFavoriteItem>,
     historyManageMode: Boolean,
     selectedHistoryIds: Set<String>,
+    isFullScreen: Boolean = false,
     onSelect: (Int) -> Unit,
     onSessionSelect: (AiChatSessionSnapshot) -> Unit,
     onPinSession: (AiChatSessionSnapshot) -> Unit,
@@ -3332,7 +3812,7 @@ private fun RikkaChatDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .then(if (isFullScreen) Modifier.statusBarsPadding() else Modifier)
                     .navigationBarsPadding()
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -3490,11 +3970,20 @@ private fun DrawerHistoryContent(
     onDeleteSelected: () -> Unit,
     onNewChat: () -> Unit
 ) {
-    val groupTitles = groups.map { it.title }
-    val collapsedGroups = remember(groupTitles) {
-        mutableStateListOf(*groupTitles.toTypedArray())
+    val liveRuns by AiChatSessionRunner.activeRuns.collectAsState()
+    val completedNotices by AiChatSessionRunner.completedNotices.collectAsState()
+    val completedNoticeIds = remember(completedNotices) {
+        completedNotices.mapTo(mutableSetOf()) { it.conversationId }
     }
-    val totalCount = groups.sumOf { it.items.size }
+    val flatItems = remember(groups) {
+        groups.flatMap { it.items }
+            .distinctBy { it.session.id }
+            .sortedWith(
+                compareByDescending<DrawerHistoryItem> { it.session.isPinned }
+                    .thenByDescending { it.session.updatedAt }
+            )
+    }
+    val totalCount = flatItems.size
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 10.dp),
@@ -3560,44 +4049,39 @@ private fun DrawerHistoryContent(
                 )
             }
         } else {
-            groups.forEach { group ->
-                item(key = "group_${group.title}") {
-                    val expanded = group.title !in collapsedGroups
-                    DrawerHistoryGroupHeader(
-                        group = group,
-                        expanded = expanded,
-                        onToggle = {
-                            if (expanded) {
-                                collapsedGroups.add(group.title)
-                            } else {
-                                collapsedGroups.remove(group.title)
-                            }
-                        },
-                        onPinGroup = { onPinGroup(group) },
-                        onDeleteGroup = { onDeleteGroup(group) }
-                    )
+            items(flatItems, key = { it.session.id }) { item ->
+                val session = item.session
+                val liveRun = liveRuns[session.id]
+                val statusBadge = when {
+                    liveRun?.pendingConfirmation != null -> "待确认"
+                    liveRun != null -> "运行中"
+                    session.id in completedNoticeIds -> "已完成"
+                    else -> null
                 }
-                if (group.title !in collapsedGroups) {
-                    items(group.items, key = { it.session.id }) { item ->
-                        val session = item.session
-                        DrawerConversationRow(
-                            label = item.title,
-                            subtitle = item.subtitle,
-                            selected = session.id == activeSessionId,
-                            checked = session.id in selectedIds,
-                            manageMode = manageMode,
-                            onClick = {
-                                if (manageMode) {
-                                    onToggleSelection(session)
-                                } else {
-                                    onSessionSelect(session)
-                                }
-                            },
-                            onPin = { onPinSession(session) },
-                            onDelete = { onDeleteSession(session) }
-                        )
-                    }
+                val statusBadgeColor = when {
+                    liveRun?.pendingConfirmation != null -> Color(0xFFF59E0B)
+                    liveRun != null -> Color(NgTheme.colors.primary)
+                    session.id in completedNoticeIds -> Color(0xFF22C55E)
+                    else -> Color.Unspecified
                 }
+                DrawerConversationRow(
+                    label = item.title,
+                    subtitle = item.subtitle,
+                    selected = session.id == activeSessionId,
+                    checked = session.id in selectedIds,
+                    manageMode = manageMode,
+                    statusBadge = statusBadge,
+                    statusBadgeColor = statusBadgeColor,
+                    onClick = {
+                        if (manageMode) {
+                            onToggleSelection(session)
+                        } else {
+                            onSessionSelect(session)
+                        }
+                    },
+                    onPin = { onPinSession(session) },
+                    onDelete = { onDeleteSession(session) }
+                )
             }
         }
     }
@@ -3801,6 +4285,8 @@ private fun DrawerConversationRow(
     onClick: () -> Unit,
     checked: Boolean = false,
     manageMode: Boolean = false,
+    statusBadge: String? = null,
+    statusBadgeColor: Color = Color.Unspecified,
     onPin: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
@@ -3833,13 +4319,40 @@ private fun DrawerConversationRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = primaryContentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = primaryContentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!statusBadge.isNullOrBlank()) {
+                        val badgeColor = if (statusBadgeColor != Color.Unspecified) {
+                            statusBadgeColor
+                        } else {
+                            Color(NgTheme.colors.primary)
+                        }
+                        Surface(
+                            color = badgeColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = statusBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = badgeColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
@@ -6424,7 +6937,16 @@ private fun AgentModeEntryContext?.payloadInt(key: String): Int? {
 @Composable
 private fun ToolTraceEntry(toolTrace: List<String>) {
     var expanded by remember { mutableStateOf(false) }
-    val title = "MCP 工具调用 ${toolTrace.size} 次"
+    val latestDisplayName = remember(toolTrace) {
+        val last = toolTrace.lastOrNull().orEmpty()
+        val rawName = last.substringBefore('(').trim()
+        McpInternalToolCatalog.displayNameOf(rawName)
+    }
+    val title = if (latestDisplayName.isNotBlank()) {
+        "MCP 工具调用 ${toolTrace.size} 次 · $latestDisplayName"
+    } else {
+        "MCP 工具调用 ${toolTrace.size} 次"
+    }
 
     InlineDetailEntry(
         label = title,
@@ -6447,7 +6969,10 @@ private fun ToolTraceEntry(toolTrace: List<String>) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     toolTrace.forEach {
-                        Text("• $it", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "• ${McpInternalToolCatalog.formatToolTraceDisplay(it)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
             }
@@ -7181,6 +7706,7 @@ private fun RikkaChatInput(
     value: String,
     onValueChange: (String) -> Unit,
     messageInputEnabled: Boolean,
+    sendAllowed: Boolean = true,
     sending: Boolean,
     @DrawableRes modelIconRes: Int,
     reasoningEnabled: Boolean,
@@ -7324,24 +7850,25 @@ private fun RikkaChatInput(
                             ChatInputActionButton(
                                 icon = Icons.Rounded.ArrowUpward,
                                 contentDescription = "Queue message",
-                                enabled = messageInputEnabled,
+                                enabled = messageInputEnabled && sendAllowed,
                                 color = MaterialTheme.colorScheme.primary,
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 onClick = onSend
                             )
                         }
+                        val canClickSend = sending || (messageInputEnabled && sendAllowed && value.isNotBlank())
                         ChatInputActionButton(
                             icon = if (sending) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
                             contentDescription = if (sending) "Stop" else "Send",
-                            enabled = sending || messageInputEnabled && value.isNotBlank(),
+                            enabled = canClickSend,
                             color = when {
                                 sending -> MaterialTheme.colorScheme.errorContainer
-                                !messageInputEnabled || value.isBlank() -> MaterialTheme.colorScheme.surfaceVariant
+                                !canClickSend -> MaterialTheme.colorScheme.surfaceVariant
                                 else -> MaterialTheme.colorScheme.primary
                             },
                             tint = when {
                                 sending -> MaterialTheme.colorScheme.onErrorContainer
-                                !messageInputEnabled || value.isBlank() ->
+                                !canClickSend ->
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                 else -> MaterialTheme.colorScheme.onPrimary
                             },
@@ -7350,6 +7877,72 @@ private fun RikkaChatInput(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LocalModelFloatingStatusPill(
+    modelName: String,
+    phase: io.legado.app.help.translate.LocalModelRuntimePhase,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accentColor = when (phase) {
+        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED -> Color(0xFF8E95A3)
+        io.legado.app.help.translate.LocalModelRuntimePhase.LOADING -> Color(0xFFF5B700)
+        io.legado.app.help.translate.LocalModelRuntimePhase.LOADED -> Color(0xFF22C55E)
+        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING -> Color(0xFFEF4444)
+    }
+    val statusText = when (phase) {
+        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED -> "未加载"
+        io.legado.app.help.translate.LocalModelRuntimePhase.LOADING -> "加载中"
+        io.legado.app.help.translate.LocalModelRuntimePhase.LOADED -> "已加载"
+        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING -> "卸载中"
+    }
+    val busy = phase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADING ||
+        phase == io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING
+    val pillShape = RoundedCornerShape(999.dp)
+
+    io.legado.app.ui.design.components.compose.NgGlassSurface(
+        modifier = modifier
+            .clip(pillShape)
+            .border(width = 1.25.dp, color = accentColor.copy(alpha = 0.85f), shape = pillShape)
+            .clickable(enabled = !busy, onClick = onClick),
+        role = io.legado.app.ui.design.components.compose.NgMaterialRole.CONTROL,
+        shape = pillShape,
+        style = io.legado.app.ui.design.components.compose.NgGlassDefaults.bookDetailStyle(
+            containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 2.dp,
+                    color = accentColor,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+            }
+            Text(
+                text = statusText,
+                color = colorResource(R.color.ng_search_content),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -8219,7 +8812,9 @@ private fun buildChatExportMarkdown(title: String, messages: List<ChatUiMessage>
             if (message.toolTrace.isNotEmpty()) {
                 append("**MCP 工具调用 ").append(message.toolTrace.size).append(" 次**\n\n")
                 message.toolTrace.forEach { trace ->
-                    append("- ").append(trace.replace('\n', ' ')).append('\n')
+                    append("- ")
+                        .append(McpInternalToolCatalog.formatToolTraceDisplay(trace).replace('\n', ' '))
+                        .append('\n')
                 }
                 append('\n')
             }

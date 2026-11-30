@@ -16,6 +16,7 @@ object NotificationId {
     const val VideoPlayService = 108
     const val McpService = 109
     const val CheckRssSource = 110
+    const val VideoDownload = 111
     const val Download = 10000
     const val ExportBook = 201
 

@@ -47,6 +47,7 @@ import io.legado.app.model.ReadManga
 import io.legado.app.model.SourceCallBack
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.remote.WebDavBookLocation
+import io.legado.app.model.webBook.WebBook
 import io.legado.app.ui.book.import.remote.RemoteBookActivity
 import io.legado.app.utils.longSnackbar
 import io.legado.app.data.entities.BookCharacterProfile
@@ -83,7 +84,11 @@ import io.legado.app.utils.startService
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.conflate
@@ -121,6 +126,8 @@ class BooksFragment() : BaseFragment(0),
     private var showReadingProgress by mutableStateOf(AppConfig.bookshelfShowReadingProgress)
     private var highlightUnread by mutableStateOf(AppConfig.bookshelfHighlightUnread)
     private var isRefreshing by mutableStateOf(false)
+    private var isCoverRefreshing by mutableStateOf(false)
+    private var coverRefreshJob: Job? = null
     private var showGridBackground by mutableStateOf(AppConfig.bookshelfGridBackground)
     private var bookItems by mutableStateOf<List<Book>>(
         emptyList(),
@@ -225,10 +232,11 @@ class BooksFragment() : BaseFragment(0),
                     isEInk = AppConfig.isEInkMode,
                     updatingBookUrls = updatingBookUrls,
                     refreshEnabled = refreshAllowed && bookItems.isNotEmpty(),
-                    isRefreshing = isRefreshing,
+                    isRefreshing = isRefreshing || isCoverRefreshing,
                     onRefresh = {
                         activityViewModel.upToc(bookItems, onlyUpdateRead)
                     },
+                    onManualRefresh = ::refreshBookshelfCoversAndContent,
                     onLayoutModeChange = ::updateLayoutMode,
                     onOpenBook = ::open,
                     onOpenBookInfo = ::openBookInfo,
@@ -279,6 +287,76 @@ class BooksFragment() : BaseFragment(0),
             layoutProfile = AppConfig.getBookshelfLayoutProfile(BookshelfLayoutMode.GRID)
         }
         postEvent(EventBus.BOOKSHELF_REFRESH, "")
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun refreshBookshelfCoversAndContent() {
+        val currentList = bookItems
+        if (currentList.isEmpty()) return
+        if (coverRefreshJob?.isActive == true) return
+        coverRevision++
+        if (refreshAllowed) {
+            activityViewModel.upToc(currentList, onlyUpdateRead)
+        }
+        val onlineBooks = currentList.filter { !it.isLocal }
+        if (onlineBooks.isEmpty()) {
+            toastOnUi("已刷新本地书架封面")
+            return
+        }
+        isCoverRefreshing = true
+        coverRefreshJob = viewLifecycleOwner.lifecycleScope.launch(IO) {
+            var updatedCount = 0
+            try {
+                val workerDispatcher = IO.limitedParallelism(4)
+                coroutineScope {
+                    onlineBooks.map { book ->
+                        async(workerDispatcher) {
+                            runCatching {
+                                val source = appDb.bookSourceDao.getBookSource(book.origin) ?: return@runCatching false
+                                val refreshed = book.copy()
+                                WebBook.getBookInfoAwait(source, refreshed)
+                                val latest = appDb.bookDao.getBook(book.bookUrl) ?: return@runCatching false
+                                var changed = false
+                                if (!refreshed.coverUrl.isNullOrBlank() && refreshed.coverUrl != latest.coverUrl) {
+                                    latest.coverUrl = refreshed.coverUrl
+                                    changed = true
+                                }
+                                if (!refreshed.intro.isNullOrBlank() && refreshed.intro != latest.intro) {
+                                    latest.intro = refreshed.intro
+                                    changed = true
+                                }
+                                if (!refreshed.kind.isNullOrBlank() && refreshed.kind != latest.kind) {
+                                    latest.kind = refreshed.kind
+                                    changed = true
+                                }
+                                if (!refreshed.latestChapterTitle.isNullOrBlank() &&
+                                    refreshed.latestChapterTitle != latest.latestChapterTitle
+                                ) {
+                                    latest.latestChapterTitle = refreshed.latestChapterTitle
+                                    changed = true
+                                }
+                                if (changed) {
+                                    appDb.bookDao.update(latest)
+                                }
+                                changed
+                            }.getOrDefault(false)
+                        }
+                    }.awaitAll().count { it }.also { updatedCount = it }
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    coverRevision++
+                    isCoverRefreshing = false
+                    toastOnUi(
+                        if (updatedCount > 0) {
+                            "已手动更新 $updatedCount 本书籍的封面与内容"
+                        } else {
+                            "书架封面与内容已刷新"
+                        }
+                    )
+                }
+            }
+        }
     }
 
     /**

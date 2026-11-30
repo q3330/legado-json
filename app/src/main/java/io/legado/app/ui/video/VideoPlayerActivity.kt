@@ -1,11 +1,13 @@
 package io.legado.app.ui.video
 
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
@@ -33,7 +35,6 @@ import io.legado.app.help.GlideImageGetter
 import io.legado.app.help.TextViewTagHandler
 import io.legado.app.help.source.webCacheObject
 import io.legado.app.help.http.BookSourceCookieStore
-import io.legado.app.help.book.removeType
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.webView.PooledWebView
 import io.legado.app.help.webView.WebJsExtensions
@@ -82,16 +83,6 @@ import androidx.compose.runtime.*
 import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.help.gsyVideo.VideoPlaybackBridge
 import io.legado.app.ui.design.theme.NgAppTheme
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
-import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import io.legado.app.ui.design.components.NgDialogVariant
-import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 
@@ -101,8 +92,8 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
     override val viewModel by viewModels<VideoPlayerViewModel>()
     private val introContainer by lazy { FrameLayout(this) }
     private var presentation by mutableStateOf(VideoPresentation.WINDOW)
+    private var inPipMode by mutableStateOf(false)
     private var revision by mutableIntStateOf(0)
-    private var showShelfConfirm by mutableStateOf(false)
     private var pendingFloat = false
     private var handedOff = false
     private var initialPresentation = false
@@ -184,31 +175,17 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
                 VideoPlayerScreen(
                     owner = this,
                     mode = presentation,
+                    inPipMode = inPipMode,
                     revision = revision,
                     intro = introContainer,
                     onMode = ::changePresentation,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onAction = ::handleAction,
                     onEpisode = ::selectEpisode,
+                    onLockChanged = ::applyScreenOrientationLock,
+                    onEnterPip = ::enterPipMode,
                     onAddedToShelf = { setResult(RESULT_OK) },
                 )
-                if (showShelfConfirm) Dialog({ showShelfConfirm = false }) {
-                    NgDialog(getString(R.string.add_to_bookshelf), variant = NgDialogVariant.CLASSIC_CONFIRMATION,
-                        titleFontSize = 18.sp, titleFontWeight = FontWeight.Medium, actions = {
-                        NgDialogTextActionButton(getString(R.string.video_shelf_decline), {
-                            showShelfConfirm = false; callBackBookEnd()
-                            viewModel.removeFromBookshelf { super.finish() }
-                        }, secondary = true)
-                        NgDialogTextActionButton(getString(R.string.add), {
-                            VideoPlay.book?.removeType(BookType.notShelf)
-                            VideoPlay.book?.save(); VideoPlay.inBookshelf = true
-                            setResult(RESULT_OK); showShelfConfirm = false
-                        })
-                    }) {
-                        Text(VideoPlay.book?.name.orEmpty(), color = Color(NgTheme.colors.onSurface),
-                            fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
             }
         }
         onBackPressedDispatcher.addCallback(this) {
@@ -269,6 +246,19 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
             VideoPresentation.IMMERSIVE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             VideoPresentation.FULLSCREEN -> if (VideoPlay.isPortraitVideo) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
+    private fun applyScreenOrientationLock(locked: Boolean) {
+        requestedOrientation = if (locked) {
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        } else {
+            when (presentation) {
+                VideoPresentation.WINDOW -> orientation
+                VideoPresentation.IMMERSIVE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                VideoPresentation.FULLSCREEN -> if (VideoPlay.isPortraitVideo) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
         }
     }
     override fun setupSystemBar() {
@@ -365,15 +355,27 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
                 }
             }
             R.id.menu_open_other_video_player -> {
-                val url = VideoPlay.videoUrl
-                if (url.isNullOrBlank()){
+                val url = VideoPlaybackBridge.currentPlayUrl ?: VideoPlay.videoUrl
+                if (url.isNullOrBlank()) {
                     this.toastOnUi("暂无播放地址")
                     return
                 }
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(url.toUri(), "video/*")
+                val title = VideoPlay.chapter?.title?.takeIf { it.isNotBlank() }
+                    ?: VideoPlay.videoTitle
+                    ?: VideoPlay.book?.name
+                val intent = io.legado.app.help.video.ExternalVideoPlayerHelper.buildOpenIntent(
+                    context = this,
+                    url = url,
+                    title = title,
+                    headers = VideoPlaybackBridge.currentHeaders,
+                    positionMs = VideoPlaybackBridge.state.value.position,
+                )
+                runCatching {
+                    VideoPlaybackBridge.onVideoPause()
+                    startActivity(intent)
+                }.onFailure {
+                    this.toastOnUi("未找到可用的外部视频播放器")
                 }
-                startActivity(intent)
             }
             R.id.menu_edit_source -> VideoPlay.source?.let {s  ->
                 when (s) {
@@ -389,6 +391,33 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
             R.id.menu_log -> showDialogFragment<AppLogDialog>()
             R.id.menu_network_log -> showDialogFragment<NetworkLogDialog>()
         }
+    }
+
+    private fun enterPipMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            startFloatingWindow()
+            return
+        }
+        val state = VideoPlaybackBridge.state.value
+        val aspect = state.aspect.coerceIn(0.45f, 2.35f)
+        val width = 1000
+        val height = (width / aspect).toInt().coerceAtLeast(1)
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(width, height))
+            .build()
+        runCatching {
+            enterPictureInPictureMode(params)
+        }.onFailure {
+            startFloatingWindow()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode = isInPictureInPictureMode
     }
 
     private fun startFloatingWindow() {
@@ -422,9 +451,8 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
         if (pendingFloat) return
         if (handedOff || VideoPlay.book == null) return super.finish()
         if (VideoPlay.inBookshelf) { callBackBookEnd(); return super.finish() }
-        if (!AppConfig.showAddToShelfAlert) {
-            callBackBookEnd(); viewModel.removeFromBookshelf { super.finish() }
-        } else showShelfConfirm = true
+        callBackBookEnd()
+        viewModel.removeFromBookshelf { super.finish() }
     }
     private fun callBackBookEnd() {
         SourceCallBack.callBackBook(SourceCallBack.END_READ, VideoPlay.source as? BookSource, VideoPlay.book, VideoPlay.chapter)

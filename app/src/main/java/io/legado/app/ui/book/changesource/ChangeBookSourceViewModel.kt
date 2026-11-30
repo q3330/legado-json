@@ -109,7 +109,7 @@ open class ChangeBookSourceViewModel(application: Application) : BaseViewModel(a
     }
     private var task: Job? = null
     private val interactionPolicy = SourceInteractionPolicy(
-        blockDialogs = context.getPrefBoolean(PreferKey.searchBlockSourceDialogs)
+        blockDialogs = context.getPrefBoolean(PreferKey.searchBlockSourceDialogs, true)
     )
     val bookMap = ConcurrentHashMap<String, Book>()
     val searchDataFlow = callbackFlow {

@@ -140,7 +140,7 @@ open class ChangeBookSourceDialog() : BaseComposeDialogFragment() {
 
     override fun onFragmentCreated(view: View, savedInstanceState: Bundle?) {
         viewModel.initData(arguments, callBack?.oldBook, activity is ReadBookActivity)
-        blockSourceDialogs = requireContext().getPrefBoolean(PreferKey.searchBlockSourceDialogs)
+        blockSourceDialogs = requireContext().getPrefBoolean(PreferKey.searchBlockSourceDialogs, true)
         viewModel.setBlockSourceDialogs(blockSourceDialogs)
         progress = ChangeBookSourceProgressUi(
             text = callBack?.oldBook?.originName.orEmpty(),

@@ -4,7 +4,11 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -27,6 +31,7 @@ import io.legado.app.model.CheckSourceTaskStore
 import io.legado.app.ui.association.ImportBookSourceDialog
 import io.legado.app.ui.book.manage.BookSourceExportSheet
 import io.legado.app.ui.book.manage.BookSourceUploadDialog
+import io.legado.app.ui.book.manage.SourceExportProgressDialog
 import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.book.source.debug.BookSourceDebugActivity
 import io.legado.app.ui.book.source.edit.BookSourceEditActivity
@@ -166,8 +171,26 @@ class BookSourceActivity :
             showDialogFragment(ImportBookSourceDialog(uri.toString()))
         }
     }
-    private val exportResult = registerForActivityResult(CreateFileContract()) {
-        it.save(this, this) { toastOnUi(R.string.export_success) }
+    private var pendingLocalExportSelection: List<BookSourcePart>? = null
+
+    private val exportResult = registerForActivityResult(CreateFileContract()) { result ->
+        val pending = pendingLocalExportSelection
+        pendingLocalExportSelection = null
+        val targetUri = result.uri ?: return@registerForActivityResult
+        if (!pending.isNullOrEmpty()) {
+            viewModel.exportSelectionToUri(targetUri, pending) {
+                toastOnUi(R.string.export_success)
+            }
+        } else {
+            result.save(
+                owner = this,
+                context = this,
+                onStart = { viewModel.setWritingExternalFile(true) },
+                onFinally = { viewModel.setWritingExternalFile(false) },
+            ) {
+                toastOnUi(R.string.export_success)
+            }
+        }
     }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
@@ -175,22 +198,33 @@ class BookSourceActivity :
         binding.composeView.setContent {
             NgAppTheme {
                 val checkTaskState by CheckSourceTaskStore.state.collectAsState()
-                BookSourceManageScreen(
-                    sources = sources,
-                    groups = groups,
-                    query = query,
-                    selectedUrls = selectedUrls,
-                    viewMode = viewMode,
-                    sort = sort,
-                    sortAscending = sortAscending,
-                    expandedSections = expandedSections,
-                    dedupeMode = dedupeMode,
-                    ruleScores = ruleScores,
-                    preferredPrimaries = preferredPrimaries,
-                    expandedDedupeKeys = expandedDedupeKeys,
-                    checkTaskState = checkTaskState,
-                    onAction = ::handleAction,
-                )
+                val exportProgressState by viewModel.exportProgressState.collectAsState()
+                androidx.compose.foundation.layout.Box(
+                    modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                ) {
+                    BookSourceManageScreen(
+                        sources = sources,
+                        groups = groups,
+                        query = query,
+                        selectedUrls = selectedUrls,
+                        viewMode = viewMode,
+                        sort = sort,
+                        sortAscending = sortAscending,
+                        expandedSections = expandedSections,
+                        dedupeMode = dedupeMode,
+                        ruleScores = ruleScores,
+                        preferredPrimaries = preferredPrimaries,
+                        expandedDedupeKeys = expandedDedupeKeys,
+                        checkTaskState = checkTaskState,
+                        onAction = ::handleAction,
+                    )
+                    io.legado.app.ui.config.AiFloatingStatusCapsule(
+                        modifier = androidx.compose.ui.Modifier
+                            .align(androidx.compose.ui.Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 78.dp)
+                    )
+                }
                 inputRequest?.let { request ->
                     RssSourceTextDialog(
                         title = getString(R.string.import_on_line),
@@ -365,6 +399,12 @@ class BookSourceActivity :
                         },
                     )
                 }
+                exportProgressState?.let { progress ->
+                    SourceExportProgressDialog(
+                        state = progress,
+                        onCancel = if (progress.indeterminate) null else viewModel::cancelExport,
+                    )
+                }
             }
         }
         lifecycleScope.launch {
@@ -377,14 +417,12 @@ class BookSourceActivity :
     override fun onResume() {
         super.onResume()
         if (hasCompletedInitialCreate) {
-            lifecycleScope.launch(IO) {
-                val latestGroups = appDb.bookSourceDao.allGroups()
-                withContext(Main) {
-                    groups = latestGroups
-                }
+            if (sourceFlowJob?.isActive != true) {
+                updateSourceFlow(query)
             }
-            refreshRuleScores()
-            updateSourceFlow(query)
+            if (dedupeMode != BookSourceDedupeMode.NONE && ruleScores.isEmpty() && ruleScoresJob?.isActive != true) {
+                refreshRuleScores()
+            }
         } else {
             hasCompletedInitialCreate = true
         }
@@ -898,6 +936,10 @@ class BookSourceActivity :
 
     private fun showExportSheet(selection: List<BookSourcePart>) {
         if (selection.isEmpty()) return
+        if (viewModel.isExporting) {
+            toastOnUi("正在导出书源，请稍候…")
+            return
+        }
         BookSourceExportSheet(
             context = this,
             onShare = { shareSelection(selection) },
@@ -916,19 +958,13 @@ class BookSourceActivity :
 
     private fun saveSelectionLocally(selection: List<BookSourcePart>) {
         if (selection.isEmpty()) return
-        viewModel.saveToFile(selection) { file, name ->
-            exportResult.launch(
-                CreateFileContract.FileData(
-                    name,
-                    file,
-                    if (name.lowercase(Locale.ROOT).endsWith(".js")) {
-                        "application/javascript"
-                    } else {
-                        "application/json"
-                    },
-                )
-            )
+        if (viewModel.isExporting) {
+            toastOnUi("正在导出书源，请稍候…")
+            return
         }
+        val (name, mimeType) = viewModel.buildDefaultExportNameAndMime(selection)
+        pendingLocalExportSelection = selection.toList()
+        exportResult.launch(CreateFileContract.FileData(name, Unit, mimeType))
     }
 
     private fun startCheckSource(

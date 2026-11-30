@@ -84,6 +84,7 @@ object ReadManga : CoroutineScope by MainScope() {
         durChapterPos = book.durChapterPos
         clearMangaChapter()
         upWebBook(book)
+        io.legado.app.help.book.BrowseHistoryStore.recordBook(book, bookSource, touchTimestamp = true)
         synchronized(this) {
             loadingChapters.clear()
             downloadedChapters.clear()
@@ -106,6 +107,7 @@ object ReadManga : CoroutineScope by MainScope() {
             clearMangaChapter()
         }
         upWebBook(book)
+        io.legado.app.help.book.BrowseHistoryStore.recordBook(book, bookSource, touchTimestamp = true)
         synchronized(this) {
             loadingChapters.clear()
             downloadedChapters.clear()
@@ -652,8 +654,13 @@ object ReadManga : CoroutineScope by MainScope() {
     }
 
     private suspend fun getManageChapter(chapter: BookChapter, content: String): MangaChapter {
-        val list = BookHelp.flowImages(chapter, content)
-            .distinctUntilChanged().mapIndexed { index, src ->
+        val rawUrls = BookHelp.flowImages(chapter, content)
+            .distinctUntilChanged().toList()
+        val skipHead = (book?.readConfig?.mangaSkipHead ?: 0).coerceAtLeast(0)
+        val skipTail = (book?.readConfig?.mangaSkipTail ?: 0).coerceAtLeast(0)
+        val start = skipHead.coerceAtMost(rawUrls.size)
+        val end = (rawUrls.size - skipTail).coerceAtLeast(start)
+        val list = rawUrls.subList(start, end).mapIndexed { index, src ->
                 MangaPage(
                     chapterIndex = chapter.index,
                     chapterSize = chapterSize,
@@ -661,7 +668,7 @@ object ReadManga : CoroutineScope by MainScope() {
                     index = index,
                     mChapterName = chapter.title
                 )
-            }.toList()
+            }
 
         val imageCount = list.size
 

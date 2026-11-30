@@ -61,6 +61,17 @@ class ReadRssViewModel(application: Application) : BaseViewModel(application) {
                 rssSource?.getHeaderMap() ?: emptyMap()
             }
             if (link != null) {
+                runCatching {
+                    val rec = io.legado.app.data.entities.RssReadRecord(
+                        record = link,
+                        title = title,
+                        readTime = System.currentTimeMillis(),
+                        origin = origin,
+                        sort = intent.getStringExtra("sort").orEmpty(),
+                    )
+                    appDb.rssReadRecordDao.insertRecord(rec)
+                    appDb.rssReadRecordDao.update(rec)
+                }
                 rssStar = appDb.rssStarDao.get(origin, link)
                 val sort = intent.getStringExtra("sort")
                 rssArticle = rssStar?.toRssArticle()
@@ -87,6 +98,18 @@ class ReadRssViewModel(application: Application) : BaseViewModel(application) {
                 val ruleContent = rssSource?.ruleContent
                 val startHtml = intent.getStringExtra("startHtml")
                 val openUrl = intent.getStringExtra("openUrl")
+                if (!openUrl.isNullOrBlank()) {
+                    runCatching {
+                        val rec = io.legado.app.data.entities.RssReadRecord(
+                            record = openUrl,
+                            title = title,
+                            readTime = System.currentTimeMillis(),
+                            origin = origin,
+                        )
+                        appDb.rssReadRecordDao.insertRecord(rec)
+                        appDb.rssReadRecordDao.update(rec)
+                    }
+                }
                 if (startHtml != null) {
                     loadStartHtml(startHtml)
                 } else if (ruleContent.isNullOrBlank() || rssSource!!.singleUrl) {

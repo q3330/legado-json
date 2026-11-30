@@ -86,6 +86,7 @@ import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSearchBar
+import io.legado.app.ui.design.components.compose.NgSearchBarActionButton
 import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.NgVisualSurface
 import io.legado.app.ui.design.components.compose.ngSlideSelect
@@ -645,132 +646,95 @@ private fun BookSourceManageTopBar(
         activeQuery == noGroupFilter ||
         activeQuery.startsWith(GROUP_QUERY_PREFIX) ||
         activeQuery.startsWith(TYPE_QUERY_PREFIX)
-    val actionColor = colorResource(R.color.ng_search_icon)
     val activeActionColor = Color(NgTheme.colors.primary)
-    NgGlassSurface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 4.dp),
-        role = NgMaterialRole.CONTROL,
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface)
-        ),
+            .height(54.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(start = 0.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NgFloatingToolbarBackButton(
-                onClick = onBack,
-                width = 32.dp,
-            )
-            Spacer(Modifier.width(12.dp))
-            NgSearchBar(
-                query = query,
-                onQueryChange = onQueryChange,
-                hint = stringResource(R.string.search_book_source),
-                modifier = Modifier.weight(1f),
-                variant = NgSearchBarVariant.TOOLBAR,
-                containerColor = Color.Transparent,
-                hideHintOnFocus = true,
-            )
-            Spacer(Modifier.width(8.dp))
-            BookSourceTopBarPopupButton(
-                iconRes = R.drawable.ic_screen,
-                iconSize = 14.dp,
-                contentDescription = stringResource(R.string.screen),
-                tint = if (filterActive) activeActionColor else actionColor,
-                state = filterMenuState,
-                items = filterItems,
-                defaultExpandedItemIds = filterDefaultExpandedItemIds,
-                onItemClick = { item ->
-                    when (item.itemId) {
-                        FILTER_ALL_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged(""))
-                        FILTER_TYPE_TEXT_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.default}"))
-                        FILTER_TYPE_IMAGE_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.image}"))
-                        FILTER_TYPE_VIDEO_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.video}"))
-                        FILTER_TYPE_AUDIO_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.audio}"))
-                        FILTER_TYPE_FILE_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.file}"))
-                        R.id.menu_enabled_group -> onAction(BookSourceManageAction.QueryChanged(enabledFilter))
-                        R.id.menu_disabled_group -> onAction(BookSourceManageAction.QueryChanged(disabledFilter))
-                        R.id.menu_group_login -> onAction(BookSourceManageAction.QueryChanged(loginFilter))
-                        R.id.menu_group_null -> onAction(BookSourceManageAction.QueryChanged(noGroupFilter))
-                        R.id.menu_enabled_explore_group -> onAction(BookSourceManageAction.QueryChanged(enabledExploreFilter))
-                        R.id.menu_disabled_explore_group -> onAction(BookSourceManageAction.QueryChanged(disabledExploreFilter))
-                        else -> groups.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let {
-                            onAction(BookSourceManageAction.QueryChanged("$GROUP_QUERY_PREFIX$it"))
-                        }
+        NgSearchBarActionButton(
+            onClick = onBack,
+            contentDescription = stringResource(R.string.back),
+            icon = painterResource(R.drawable.ic_arrow_back),
+        )
+        Spacer(Modifier.width(6.dp))
+        NgSearchBar(
+            query = query,
+            onQueryChange = onQueryChange,
+            hint = stringResource(R.string.search_book_source),
+            modifier = Modifier.weight(1f),
+            variant = NgSearchBarVariant.TOOLBAR,
+            hideHintOnFocus = true,
+        )
+        Spacer(Modifier.width(6.dp))
+        BookSourceTopBarPopupButton(
+            iconRes = R.drawable.ic_screen,
+            iconSize = 15.dp,
+            contentDescription = stringResource(R.string.screen),
+            tint = if (filterActive || filterMenuState.expanded) activeActionColor else null,
+            state = filterMenuState,
+            items = filterItems,
+            defaultExpandedItemIds = filterDefaultExpandedItemIds,
+            onItemClick = { item ->
+                when (item.itemId) {
+                    FILTER_ALL_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged(""))
+                    FILTER_TYPE_TEXT_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.default}"))
+                    FILTER_TYPE_IMAGE_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.image}"))
+                    FILTER_TYPE_VIDEO_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.video}"))
+                    FILTER_TYPE_AUDIO_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.audio}"))
+                    FILTER_TYPE_FILE_ITEM_ID -> onAction(BookSourceManageAction.QueryChanged("$TYPE_QUERY_PREFIX${BookSourceType.file}"))
+                    R.id.menu_enabled_group -> onAction(BookSourceManageAction.QueryChanged(enabledFilter))
+                    R.id.menu_disabled_group -> onAction(BookSourceManageAction.QueryChanged(disabledFilter))
+                    R.id.menu_group_login -> onAction(BookSourceManageAction.QueryChanged(loginFilter))
+                    R.id.menu_group_null -> onAction(BookSourceManageAction.QueryChanged(noGroupFilter))
+                    R.id.menu_enabled_explore_group -> onAction(BookSourceManageAction.QueryChanged(enabledExploreFilter))
+                    R.id.menu_disabled_explore_group -> onAction(BookSourceManageAction.QueryChanged(disabledExploreFilter))
+                    else -> groups.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let {
+                        onAction(BookSourceManageAction.QueryChanged("$GROUP_QUERY_PREFIX$it"))
                     }
-                },
-            )
-            Spacer(Modifier.width(2.dp))
-            BookSourceViewModeButton(
-                viewMode = viewMode,
-                tint = actionColor,
-                onAction = onAction,
-            )
-            Spacer(Modifier.width(2.dp))
-            BookSourceTopBarPopupButton(
-                iconRes = R.drawable.ic_grid_menu,
-                contentDescription = stringResource(R.string.menu),
-                tint = if (dedupeMode != BookSourceDedupeMode.NONE) activeActionColor else actionColor,
-                state = mainMenuState,
-                items = mainMenuItems,
-                defaultExpandedItemIds = if (dedupeMode != BookSourceDedupeMode.NONE) {
-                    setOf(DEDUPE_PARENT_ITEM_ID)
-                } else {
-                    emptySet()
-                },
-                onItemClick = { item ->
-                    when (item.itemId) {
-                        R.id.menu_add_book_source -> onAction(BookSourceManageAction.AddDeclarative)
-                        ADD_JS_ITEM_ID -> onAction(BookSourceManageAction.AddJavaScript)
-                        R.id.menu_import_local -> onAction(BookSourceManageAction.ImportLocal)
-                        R.id.menu_import_onLine -> onAction(BookSourceManageAction.ImportOnline)
-                        R.id.menu_import_qr -> onAction(BookSourceManageAction.ImportQr)
-                        SORT_DIRECTION_ITEM_ID -> onAction(BookSourceManageAction.ToggleSortDirection)
-                        R.id.menu_sort_manual -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Default))
-                        R.id.menu_sort_auto -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Weight))
-                        R.id.menu_sort_name -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Name))
-                        R.id.menu_sort_url -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Url))
-                        R.id.menu_sort_time -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Update))
-                        R.id.menu_sort_respondTime -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Respond))
-                        R.id.menu_sort_enable -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Enable))
-                        R.id.menu_group_manage -> onAction(BookSourceManageAction.ManageGroups)
-                        DEDUPE_NONE_ITEM_ID -> onAction(BookSourceManageAction.DedupeModeChanged(BookSourceDedupeMode.NONE))
-                        DEDUPE_URL_ITEM_ID -> onAction(BookSourceManageAction.DedupeModeChanged(BookSourceDedupeMode.BY_URL))
-                        DEDUPE_NAME_ITEM_ID -> onAction(BookSourceManageAction.DedupeModeChanged(BookSourceDedupeMode.BY_NAME))
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun BookSourceTopBarActionButton(
-    iconRes: Int,
-    iconSize: Dp = 20.dp,
-    contentDescription: String,
-    tint: Color,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize),
+                }
+            },
+        )
+        Spacer(Modifier.width(6.dp))
+        BookSourceViewModeButton(
+            viewMode = viewMode,
+            onAction = onAction,
+        )
+        Spacer(Modifier.width(6.dp))
+        BookSourceTopBarPopupButton(
+            iconRes = R.drawable.ic_bookshelf_dock_more,
+            contentDescription = stringResource(R.string.menu),
+            tint = if (dedupeMode != BookSourceDedupeMode.NONE || mainMenuState.expanded) activeActionColor else null,
+            state = mainMenuState,
+            items = mainMenuItems,
+            defaultExpandedItemIds = if (dedupeMode != BookSourceDedupeMode.NONE) {
+                setOf(DEDUPE_PARENT_ITEM_ID)
+            } else {
+                emptySet()
+            },
+            onItemClick = { item ->
+                when (item.itemId) {
+                    R.id.menu_add_book_source -> onAction(BookSourceManageAction.AddDeclarative)
+                    ADD_JS_ITEM_ID -> onAction(BookSourceManageAction.AddJavaScript)
+                    R.id.menu_import_local -> onAction(BookSourceManageAction.ImportLocal)
+                    R.id.menu_import_onLine -> onAction(BookSourceManageAction.ImportOnline)
+                    R.id.menu_import_qr -> onAction(BookSourceManageAction.ImportQr)
+                    SORT_DIRECTION_ITEM_ID -> onAction(BookSourceManageAction.ToggleSortDirection)
+                    R.id.menu_sort_manual -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Default))
+                    R.id.menu_sort_auto -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Weight))
+                    R.id.menu_sort_name -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Name))
+                    R.id.menu_sort_url -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Url))
+                    R.id.menu_sort_time -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Update))
+                    R.id.menu_sort_respondTime -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Respond))
+                    R.id.menu_sort_enable -> onAction(BookSourceManageAction.SortChanged(BookSourceSort.Enable))
+                    R.id.menu_group_manage -> onAction(BookSourceManageAction.ManageGroups)
+                    DEDUPE_NONE_ITEM_ID -> onAction(BookSourceManageAction.DedupeModeChanged(BookSourceDedupeMode.NONE))
+                    DEDUPE_URL_ITEM_ID -> onAction(BookSourceManageAction.DedupeModeChanged(BookSourceDedupeMode.BY_URL))
+                    DEDUPE_NAME_ITEM_ID -> onAction(BookSourceManageAction.DedupeModeChanged(BookSourceDedupeMode.BY_NAME))
+                }
+            },
         )
     }
 }
@@ -780,19 +744,19 @@ private fun BookSourceTopBarPopupButton(
     iconRes: Int,
     iconSize: Dp = 20.dp,
     contentDescription: String,
-    tint: Color,
+    tint: Color?,
     state: NgPopupToggleState,
     items: List<NgExpandableActionMenuItem>,
     defaultExpandedItemIds: Set<Int> = emptySet(),
     onItemClick: (NgExpandableActionMenuItem) -> Unit,
 ) {
     Box {
-        BookSourceTopBarActionButton(
-            iconRes = iconRes,
-            iconSize = iconSize,
-            contentDescription = contentDescription,
-            tint = tint,
+        NgSearchBarActionButton(
             onClick = state::onAnchorClick,
+            contentDescription = contentDescription,
+            icon = painterResource(iconRes),
+            iconSize = iconSize,
+            tint = tint,
         )
         NgExpandableActionMenu(
             expanded = state.expanded,
@@ -800,6 +764,8 @@ private fun BookSourceTopBarPopupButton(
             items = items,
             defaultExpandedItemIds = defaultExpandedItemIds,
             variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
+            sideSlideEndMargin = 10.dp,
+            sideSlideAnchorGap = 8.dp,
             menuContainerColor = colorResource(R.color.ng_surface_card),
             properties = PopupProperties(focusable = true, clippingEnabled = false),
             onItemClick = { item ->
@@ -813,43 +779,27 @@ private fun BookSourceTopBarPopupButton(
 @Composable
 private fun BookSourceViewModeButton(
     viewMode: BookSourceViewMode,
-    tint: Color,
     onAction: (BookSourceManageAction) -> Unit,
 ) {
     val nextMode = when (viewMode) {
         BookSourceViewMode.LIST -> BookSourceViewMode.GROUP
         BookSourceViewMode.GROUP -> BookSourceViewMode.LIST
     }
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clickable {
-                onAction(BookSourceManageAction.ViewModeChanged(nextMode))
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(
-                when (viewMode) {
-                    BookSourceViewMode.LIST -> R.drawable.ic_chapter_list
-                    BookSourceViewMode.GROUP -> R.drawable.ic_groups
-                }
-            ),
-            contentDescription = stringResource(
-                when (nextMode) {
-                    BookSourceViewMode.LIST -> R.string.book_source_view_list_title
-                    BookSourceViewMode.GROUP -> R.string.book_source_view_group_title
-                }
-            ),
-            tint = tint,
-            modifier = Modifier.size(
-                when (viewMode) {
-                    BookSourceViewMode.LIST -> 20.dp
-                    BookSourceViewMode.GROUP -> 17.dp
-                }
-            ),
-        )
-    }
+    NgSearchBarActionButton(
+        onClick = { onAction(BookSourceManageAction.ViewModeChanged(nextMode)) },
+        contentDescription = stringResource(
+            when (nextMode) {
+                BookSourceViewMode.LIST -> R.string.book_source_view_list_title
+                BookSourceViewMode.GROUP -> R.string.book_source_view_group_title
+            }
+        ),
+        icon = painterResource(
+            when (viewMode) {
+                BookSourceViewMode.LIST -> R.drawable.ic_chapter_list
+                BookSourceViewMode.GROUP -> R.drawable.ic_groups
+            }
+        ),
+    )
 }
 
 @Composable
@@ -943,8 +893,7 @@ private fun BookSourceFlatList(
     canReorder: Boolean,
     onAction: (BookSourceManageAction) -> Unit,
 ) {
-    val sourceVersions = sources.map { System.identityHashCode(it) }
-    var orderedSources by remember(sourceVersions) { mutableStateOf(sources) }
+    var orderedSources by remember(sources) { mutableStateOf(sources) }
     val listState = rememberLazyListState()
     var isReordering by remember { mutableStateOf(false) }
     // Drag handles retain callbacks; source refreshes can replace the local list state.
@@ -1212,10 +1161,7 @@ private fun BookSourceGroupedList(
     onAction: (BookSourceManageAction) -> Unit,
 ) {
     val noGroup = stringResource(R.string.no_group)
-    val sectionVersion = sources.map {
-        Triple(it.bookSourceUrl, it.bookSourceName, it.bookSourceGroup)
-    }
-    val sections = remember(sectionVersion, noGroup) {
+    val sections = remember(sources, noGroup) {
         sources
             .flatMap { source ->
                 val sourceGroups = source.bookSourceGroup

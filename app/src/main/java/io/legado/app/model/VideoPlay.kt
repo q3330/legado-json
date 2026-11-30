@@ -1,17 +1,9 @@
 package io.legado.app.model
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
 import android.net.Uri
-import android.view.View
-import android.view.ViewGroup
-import android.view.Window
 import androidx.core.content.edit
-import com.shuyu.gsyvideoplayer.listener.GSYMediaPlayerListener
-import com.shuyu.gsyvideoplayer.utils.CommonUtil
-import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer
 import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
@@ -29,12 +21,9 @@ import io.legado.app.help.CacheManager
 import io.legado.app.help.book.getDanmaku
 import io.legado.app.help.book.update
 import io.legado.app.help.coroutine.Coroutine
-import io.legado.app.help.gsyVideo.ExoVideoManager
-import io.legado.app.help.gsyVideo.ExoVideoManager.Companion.FULLSCREEN_ID
-import io.legado.app.help.gsyVideo.FloatingPlayer
 import io.legado.app.help.gsyVideo.VideoDownloadCache
+import io.legado.app.help.gsyVideo.VideoPlaybackBridge
 import io.legado.app.help.gsyVideo.VideoPlaybackTarget
-import io.legado.app.help.gsyVideo.VideoPlayer
 import io.legado.app.help.source.SourceInteractionPolicy
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.rss.Rss
@@ -95,6 +84,82 @@ object VideoPlay : CoroutineScope by MainScope(){
         set(value) {
             videoPrefs.edit { putString("aspectMode", value) }
         }
+    /**  首选播放内核（EXO / IJK）  **/
+    var preferredEngine: String
+        get() = videoPrefs.getString("preferredEngine", "EXO") ?: "EXO"
+        set(value) {
+            videoPrefs.edit { putString("preferredEngine", value) }
+        }
+    /**  Media3 解析/解码失败时自动降级到 IJKPlayer 重试  **/
+    var autoFallbackIjk: Boolean
+        get() = videoPrefs.getBoolean("autoFallbackIjk", true)
+        set(value) {
+            videoPrefs.edit { putBoolean("autoFallbackIjk", value) }
+        }
+    private fun skipScopeSuffix(): String {
+        val key = source?.getKey()?.trim().orEmpty()
+        return if (key.isEmpty()) "global" else MD5Utils.md5Encode(key)
+    }
+    private fun skipWorkSuffix(): String? {
+        val workKey = book?.bookUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: rssStar?.link?.trim()?.takeIf { it.isNotEmpty() }
+            ?: rssRecord?.record?.trim()?.takeIf { it.isNotEmpty() }
+            ?: videoUrl?.trim()?.takeIf { singleUrl && it.isNotEmpty() }
+        return workKey?.let { MD5Utils.md5Encode(it) }
+    }
+    /** 当前片头/片尾作用域描述（优先作品维度，回退源维度） */
+    fun skipScopeDisplayName(): String {
+        val workName = book?.name?.takeIf { it.isNotBlank() }
+            ?: rssStar?.title?.takeIf { it.isNotBlank() }
+            ?: rssRecord?.title?.takeIf { it.isNotBlank() }
+            ?: videoTitle?.takeIf { singleUrl && it.isNotBlank() }
+        if (workName != null) return "当前作品：$workName"
+        return "当前源：${source?.getTag()?.takeIf { it.isNotBlank() } ?: "全局默认"}"
+    }
+    /**  跳过片头秒数（优先按当前作品独立记忆，未设时回退到源默认）  **/
+    var skipIntroSec: Int
+        get() {
+            val workSuffix = skipWorkSuffix()
+            if (workSuffix != null && videoPrefs.contains("skipIntroWork_$workSuffix")) {
+                return videoPrefs.getInt("skipIntroWork_$workSuffix", 0).coerceIn(0, 1800)
+            }
+            return videoPrefs.getInt("skipIntroSec_${skipScopeSuffix()}", 0).coerceIn(0, 1800)
+        }
+        set(value) {
+            val safe = value.coerceIn(0, 1800)
+            val workSuffix = skipWorkSuffix()
+            videoPrefs.edit {
+                if (workSuffix != null) {
+                    putInt("skipIntroWork_$workSuffix", safe)
+                } else {
+                    putInt("skipIntroSec_${skipScopeSuffix()}", safe)
+                }
+            }
+        }
+    /**  跳过片尾秒数（优先按当前作品独立记忆，未设时回退到源默认）  **/
+    var skipOutroSec: Int
+        get() {
+            val workSuffix = skipWorkSuffix()
+            if (workSuffix != null && videoPrefs.contains("skipOutroWork_$workSuffix")) {
+                return videoPrefs.getInt("skipOutroWork_$workSuffix", 0).coerceIn(0, 1800)
+            }
+            return videoPrefs.getInt("skipOutroSec_${skipScopeSuffix()}", 0).coerceIn(0, 1800)
+        }
+        set(value) {
+            val safe = value.coerceIn(0, 1800)
+            val workSuffix = skipWorkSuffix()
+            videoPrefs.edit {
+                if (workSuffix != null) {
+                    putInt("skipOutroWork_$workSuffix", safe)
+                } else {
+                    putInt("skipOutroSec_${skipScopeSuffix()}", safe)
+                }
+            }
+        }
+    fun resolveInitialSeekMs(savedPosMs: Long): Long {
+        val introMs = skipIntroSec * 1000L
+        return maxOf(savedPosMs.coerceAtLeast(0L), introMs)
+    }
     /**  弹幕滚动速度  **/
     var danmakuSpeed = 1.2f
     /**  锁屏  **/
@@ -104,7 +169,6 @@ object VideoPlay : CoroutineScope by MainScope(){
     /**  当前是否正在播放本地已缓存的离线视频  **/
     var isPlayingCachedVideo = false
 
-    val videoManager by lazy { ExoVideoManager() }
     private var isLoading = false
     private val loadScope = CoroutineScope(SupervisorJob() + IO)
     var videoUrl: String? = null //播放链接
@@ -137,22 +201,6 @@ object VideoPlay : CoroutineScope by MainScope(){
     /**
      * 开始播放
      */
-    // Retained only for the unreachable pre-migration controls until visual acceptance.
-    private fun legacyTarget(view: StandardGSYVideoPlayer) = object : VideoPlaybackTarget {
-        private val player = view.getCurrentPlayer()
-        override var seekOnStart: Long
-            get() = player.seekOnStart
-            set(value) { player.seekOnStart = value }
-        override var mapHeadData: Map<String, String>?
-            get() = player.mapHeadData
-            set(value) { player.mapHeadData = value }
-        override fun setUp(url: String?, cache: Boolean, cachePath: File?, title: String?) =
-            player.setUp(url, cache, cachePath, title)
-        override fun startPlayLogic() = player.startPlayLogic()
-    }
-
-    fun startPlay(player: StandardGSYVideoPlayer) = startPlay(legacyTarget(player))
-
     fun startPlay(player: VideoPlaybackTarget) {
         if (source == null && !VideoDownloadCache.isCached(book, chapter, videoUrl)) return
         danmakuStr = null
@@ -160,6 +208,20 @@ object VideoPlay : CoroutineScope by MainScope(){
         stopLoading()
         player.seekOnStart = 0
         player.loading()
+        val currentBook = book
+        if (currentBook != null) {
+            io.legado.app.help.book.BrowseHistoryStore.recordBook(
+                currentBook,
+                source as? BookSource,
+                touchTimestamp = true,
+            )
+        } else if (singleUrl && !videoUrl.isNullOrBlank()) {
+            io.legado.app.help.book.BrowseHistoryStore.recordDirectVideo(
+                videoUrl!!,
+                videoTitle.orEmpty(),
+                source,
+            )
+        }
         if (singleUrl) {
             val mUrl = videoUrl ?: return
             val cachedSingle = VideoDownloadCache.getCachedVideoFile(book, null, mUrl)
@@ -167,9 +229,8 @@ object VideoPlay : CoroutineScope by MainScope(){
                 isPlayingCachedVideo = true
                 val localUrl = Uri.fromFile(cachedSingle).toString()
                 videoUrl = localUrl
-                CacheManager.getLong(VIDEO_POS_NAME + mUrl)?.let {
-                    player.seekOnStart = it
-                }
+                val savedSinglePos = CacheManager.getLong(VIDEO_POS_NAME + mUrl) ?: 0L
+                player.seekOnStart = resolveInitialSeekMs(savedSinglePos)
                 player.mapHeadData = emptyMap()
                 player.setUp(localUrl, false, null, videoTitle)
                 player.startPlayLogic()
@@ -178,9 +239,8 @@ object VideoPlay : CoroutineScope by MainScope(){
             }
             isPlayingCachedVideo = false
             Coroutine.async(loadScope, IO) {
-                CacheManager.getLong(VIDEO_POS_NAME + mUrl)?.let {
-                    player.seekOnStart = it
-                }
+                val savedSinglePos = CacheManager.getLong(VIDEO_POS_NAME + mUrl) ?: 0L
+                player.seekOnStart = resolveInitialSeekMs(savedSinglePos)
                 inBookshelf = true
                 val analyzeUrl = AnalyzeUrl(
                     mUrl,
@@ -203,7 +263,7 @@ object VideoPlay : CoroutineScope by MainScope(){
             }
             return
         }
-        durChapterPos.takeIf { it > 0 }?.toLong()?.let { player.seekOnStart = it }
+        player.seekOnStart = resolveInitialSeekMs(durChapterPos.coerceAtLeast(0).toLong())
         (source as? RssSource)?.let { s ->
             val rssArticle = rssStar?.toRssArticle() ?: rssRecord?.toRssArticle()
             if (rssArticle == null) {
@@ -412,32 +472,9 @@ object VideoPlay : CoroutineScope by MainScope(){
     }
 
     /**
-     * 退出全屏，主要用于返回键
-     *
-     * @return 返回是否全屏
-     */
-    fun backFromWindowFull(context: Context?): Boolean {
-        var backFrom = false
-        val vp =
-            (CommonUtil.scanForActivity(context)).findViewById<View?>(Window.ID_ANDROID_CONTENT) as ViewGroup
-        val oldF = vp.findViewById<View?>(FULLSCREEN_ID)
-        if (oldF != null) {
-            backFrom = true
-            CommonUtil.hideNavKey(context)
-            if (videoManager.lastListener() != null) {
-                videoManager.lastListener().onBackFullscreen()
-            }
-        }
-        return backFrom
-    }
-    /**
-     * 页面销毁了记得调用是否所有的video
+     * 页面销毁时重置播放状态并清理临时文件
      */
     fun releaseAllVideos() {
-        if (videoManager.listener() != null) {
-            videoManager.listener().onCompletion()
-        }
-        videoManager.releaseMediaPlayer()
         if (!isLoading) {
             //还原所有状态
             videoUrl = null
@@ -461,64 +498,33 @@ object VideoPlay : CoroutineScope by MainScope(){
             lockCurScreen = false
             isPortraitVideo = false
             isPlayingCachedVideo = false
-            release()
             if (needClearTemp) {
                 needClearTemp = false
                 FileUtils.delete(videoTempFile)
             }
         }
     }
+
     /**
      * 暂停播放
      */
     fun onPause() {
-        if (videoManager.listener() != null) {
-            videoManager.listener().onVideoPause()
-        }
+        VideoPlaybackBridge.onVideoPause()
     }
 
     /**
      * 恢复播放
      */
     fun onResume() {
-        if (videoManager.listener() != null) {
-            videoManager.listener().onVideoResume()
-        }
+        VideoPlaybackBridge.onVideoResume()
     }
-
 
     /**
      * 恢复暂停状态
      * @param seek 是否产生seek动作,直播设置为false
      */
     fun onResume(seek: Boolean) {
-        if (videoManager.listener() != null) {
-            videoManager.listener().onVideoResume(seek)
-        }
-    }
-
-    //播放器移植 - 辅助函数
-    @SuppressLint("StaticFieldLeak")
-    private var sSwitchVideo: StandardGSYVideoPlayer? = null
-    private var sMediaPlayerListener: GSYMediaPlayerListener? = null
-    fun savePlayState(switchVideo: StandardGSYVideoPlayer) {
-        when (switchVideo) {
-            is VideoPlayer -> sSwitchVideo = switchVideo.saveState()
-            is FloatingPlayer -> sSwitchVideo = switchVideo.saveState()
-        }
-        sMediaPlayerListener = switchVideo
-    }
-    fun clonePlayState(switchVideo: StandardGSYVideoPlayer) {
-        when (switchVideo) {
-            is VideoPlayer -> sSwitchVideo?.let { switchVideo.cloneState(it) }
-            is FloatingPlayer -> sSwitchVideo?.let { switchVideo.cloneState(it) }
-        }
-    }
-
-    fun release() {
-        sMediaPlayerListener?.onAutoCompletion()
-        sMediaPlayerListener = null
-        sSwitchVideo = null
+        VideoPlaybackBridge.onVideoResume(seek)
     }
 
     fun stopLoading() {
@@ -600,8 +606,6 @@ object VideoPlay : CoroutineScope by MainScope(){
         episodes = toc.subList(startInt + 1, endInt)
     }
 
-    fun upDurIndex(offset: Int, player: StandardGSYVideoPlayer): Boolean = upDurIndex(offset, legacyTarget(player))
-
     fun upDurIndex(offset: Int, player: VideoPlaybackTarget): Boolean {
         val episodes = episodes ?: return false
         val index = chapterInVolumeIndex + offset
@@ -624,7 +628,7 @@ object VideoPlay : CoroutineScope by MainScope(){
         val book = book
         val rssStar = rssStar
         val rssRecord = rssRecord
-        val durPos = durPos ?: videoManager.currentPosition.toInt()
+        val durPos = durPos ?: io.legado.app.help.gsyVideo.VideoPlaybackBridge.currentPositionMs.toInt()
         durChapterPos = durPos
         if (book == null && rssStar == null && rssRecord == null) {
             videoUrl?.let { videoUrl ->

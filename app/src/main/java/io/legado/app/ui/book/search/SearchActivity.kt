@@ -51,13 +51,13 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     override val bindNgToolbarMenu: Boolean = false
 
     private var precisionSearch by mutableStateOf(false)
-    private var blockSourceDialogs by mutableStateOf(false)
+    private var blockSourceDialogs by mutableStateOf(true)
     private var focusRequestToken by mutableLongStateOf(0L)
     private var systemBackCallback: Any? = null
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         precisionSearch = getPrefBoolean(PreferKey.precisionSearch)
-        blockSourceDialogs = getPrefBoolean(PreferKey.searchBlockSourceDialogs)
+        blockSourceDialogs = getPrefBoolean(PreferKey.searchBlockSourceDialogs, true)
         viewModel.setBlockSourceDialogs(blockSourceDialogs)
         binding.root.setOnPreImeBackListener { finish() }
         receiptIntent(intent)

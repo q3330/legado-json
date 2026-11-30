@@ -9,14 +9,11 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -24,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -38,9 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.ui.book.manga.config.MangaReadingStyle
 import io.legado.app.ui.book.manga.entities.BaseMangaPage
@@ -348,10 +342,14 @@ private fun MangaPagedSurface(ui: MangaReaderState, index: Int, height: androidx
     val page = ui.pages.getOrNull(index)
     if (page is MangaPage) MangaImage(page, ui, height, modifier, paged = true)
     else Box(modifier.background(colorResource(R.color.book_ant_10)), Alignment.Center) {
-        if (page is ReaderLoading) Text(page.mMessage.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        else Row(Modifier.clickable(enabled = ui.tailRetry, onClick = onRetryTail), verticalAlignment = Alignment.CenterVertically) {
-            if (ui.tailLoading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            Text(ui.tailMessage, Modifier.padding(8.dp), color = Color.White, fontSize = 14.sp)
+        if (page is ReaderLoading) {
+            MangaEdgeDividerText(
+                text = page.mMessage.orEmpty(),
+                prominent = page.isVolume,
+                modifier = Modifier.padding(horizontal = 32.dp),
+            )
+        } else {
+            MangaTailContent(ui, onRetryTail, Modifier.padding(horizontal = 32.dp))
         }
     }
 }

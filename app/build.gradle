@@ -265,18 +265,20 @@ dependencies {
     implementation(libs.media.media)
     // For media playback using ExoPlayer
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.exoplayer.dash)
+    implementation(libs.media3.exoplayer.rtsp)
     implementation(libs.soundtouch.jni.android)
     implementation(libs.soundtouch.jni.core)
-    //implementation(libs.media3.exoplayer.hls)
     //implementation(libs.media3.ui)
     // For loading data using the OkHttp network stack
     implementation(libs.media3.datasource.okhttp)
     // For exposing and controlling media sessions
     //implementation "androidx.media3:media3-session:$media3_version"
 
-    //videoPlayer
+    //videoPlayer (IJKPlayer arm64 兜底内核)
     implementation(libs.gsyVideoPlayer.java)
-    implementation(libs.gsyVideoPlayer.exo2)
+    implementation(libs.gsyVideoPlayer.arm64)
     //弹幕
     implementation (libs.danmakuFlameMaster)
 

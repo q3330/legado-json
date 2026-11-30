@@ -184,6 +184,12 @@ object CacheBook {
             return "正在下载:${onDownloadCount}|等待中:${waitCount}|失败:${errorDownloadMap.count()}|成功:${successDownloadSet.size}"
         }
 
+    val finishedDownloadCount: Int
+        get() = successDownloadSet.size + errorDownloadMap.size
+
+    val totalDownloadCount: Int
+        get() = onDownloadCount + waitCount + finishedDownloadCount
+
     val isRun: Boolean
         get() {
             cacheBookMap.forEach {

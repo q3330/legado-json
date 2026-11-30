@@ -93,6 +93,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
         savedInstanceState: Bundle?
     ): View {
         modernStyle = requireContext().getPrefBoolean(PREF_RSS_MODERN_STYLE, false)
+        selectedGroup = requireContext().getPrefString("rssSelectedGroup")?.takeIf { it.isNotBlank() }
         composeView = ComposeView(requireContext()).apply {
             setViewCompositionStrategy(
                 ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
@@ -169,8 +170,9 @@ class RssFragment() : Fragment(), MainFragmentInterface {
             ).conflate().collect { newGroups ->
                 groups = newGroups
                 val group = selectedGroup
-                if (group != null && group !in newGroups) {
+                if (group != null && newGroups.isNotEmpty() && group !in newGroups) {
                     selectedGroup = null
+                    context?.putPrefString("rssSelectedGroup", "")
                     upRssFlowJob()
                 }
             }
@@ -187,6 +189,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
     private fun selectGroup(group: String?) {
         if (selectedGroup == group && searchQuery.isEmpty()) return
         selectedGroup = group
+        context?.putPrefString("rssSelectedGroup", group.orEmpty())
         searchQuery = ""
         upRssFlowJob()
     }
@@ -567,13 +570,8 @@ class RssFragment() : Fragment(), MainFragmentInterface {
     }
 
     private fun openModernArticle(article: RssArticle) {
-        ReadRssActivity.start(
-            requireContext(),
-            article.origin,
-            article.title,
-            article.link,
-            article.sort,
-        )
+        val currentSource = sources.firstOrNull { it.sourceUrl == article.origin }
+        io.legado.app.ui.rss.read.ReadRss.readRss(this, article, currentSource)
     }
 
     private fun openRss(rssSource: RssSource) {

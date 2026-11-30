@@ -1,6 +1,8 @@
 package io.legado.app.service
 
 import android.content.Intent
+import android.net.TrafficStats
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
@@ -16,6 +18,7 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.model.CacheBook
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.ui.main.MainActivity
+import io.legado.app.utils.ConvertUtils
 import io.legado.app.utils.activityPendingIntent
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.servicePendingIntent
@@ -46,6 +49,9 @@ class CacheBookService : BaseService() {
         Executors.newFixedThreadPool(min(threadCount, AppConst.MAX_THREAD)).asCoroutineDispatcher()
     private var downloadJob: Job? = null
     private var notificationContent = appCtx.getString(R.string.service_starting)
+    private var lastRxBytes = currentAppRxBytes()
+    private var lastSpeedTimeMs = System.currentTimeMillis()
+    private var currentSpeedBytesPerSec = 0L
     private var mutex = Mutex()
     private val notificationBuilder by lazy {
         val builder = NotificationCompat.Builder(this, AppConst.channelIdDownload)
@@ -70,6 +76,7 @@ class CacheBookService : BaseService() {
         lifecycleScope.launch {
             while (isActive) {
                 delay(1000)
+                sampleDownloadSpeed()
                 notificationContent = CacheBook.downloadSummary
                 upCacheBookNotification()
                 postEvent(EventBus.UP_DOWNLOAD, "")
@@ -177,8 +184,35 @@ class CacheBookService : BaseService() {
         }
     }
 
+    private fun currentAppRxBytes(): Long {
+        val uidBytes = TrafficStats.getUidRxBytes(Process.myUid())
+        return if (uidBytes >= 0L) uidBytes else TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+    }
+
+    private fun sampleDownloadSpeed() {
+        val now = System.currentTimeMillis()
+        val curBytes = currentAppRxBytes()
+        val elapsedMs = (now - lastSpeedTimeMs).coerceAtLeast(1L)
+        val deltaBytes = (curBytes - lastRxBytes).coerceAtLeast(0L)
+        currentSpeedBytesPerSec = deltaBytes * 1000L / elapsedMs
+        lastRxBytes = curBytes
+        lastSpeedTimeMs = now
+    }
+
     private fun upCacheBookNotification() {
-        notificationBuilder.setContentText(notificationContent)
+        val total = CacheBook.totalDownloadCount
+        val finished = CacheBook.finishedDownloadCount.coerceIn(0, total.coerceAtLeast(0))
+        val speedStr = "${ConvertUtils.formatFileSize(currentSpeedBytesPerSec)}/s"
+        val title = if (total > 0) {
+            val pct = (finished * 100 / total).coerceIn(0, 100)
+            "${getString(R.string.offline_cache)} · $pct% ($speedStr)"
+        } else {
+            "${getString(R.string.offline_cache)} ($speedStr)"
+        }
+        notificationBuilder
+            .setContentTitle(title)
+            .setContentText(notificationContent)
+            .setProgress(total.coerceAtLeast(1), finished, total <= 0)
         val notification = notificationBuilder.build()
         notificationManager.notify(NotificationId.CacheBookService, notification)
     }
@@ -187,7 +221,10 @@ class CacheBookService : BaseService() {
      * 更新通知
      */
     override fun startForegroundNotification() {
-        notificationBuilder.setContentText(notificationContent)
+        notificationBuilder
+            .setContentTitle(getString(R.string.offline_cache))
+            .setContentText(notificationContent)
+            .setProgress(100, 0, true)
         val notification = notificationBuilder.build()
         startForeground(NotificationId.CacheBookService, notification)
     }

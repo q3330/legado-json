@@ -33,6 +33,12 @@ object AiConfig {
     const val MAX_READ_ALOUD_STORYBOARD_PRELOAD_COUNT = 5
     const val DEFAULT_ASSISTANT_CONTEXT_WINDOW_TOKENS = 1_000_000
     const val DEFAULT_CONTEXT_COMPACTION_THRESHOLD_PERCENT = 90
+    const val DEFAULT_CHAT_POPUP_OPACITY = 92
+    const val MIN_CHAT_POPUP_OPACITY = 55
+    const val MAX_CHAT_POPUP_OPACITY = 100
+    const val DEFAULT_CHAT_POPUP_BLUR_RADIUS = 28
+    const val MIN_CHAT_POPUP_BLUR_RADIUS = 0
+    const val MAX_CHAT_POPUP_BLUR_RADIUS = 64
     val ASSISTANT_CONTEXT_WINDOW_OPTIONS = listOf(
         32_000,
         64_000,
@@ -76,6 +82,30 @@ object AiConfig {
         get() = appCtx.getPrefBoolean(PreferKey.aiChatFab, false)
         set(value) {
             appCtx.putPrefBoolean(PreferKey.aiChatFab, value)
+        }
+
+    var chatPopupOpacity: Int
+        get() = appCtx.getPrefInt(
+            PreferKey.aiChatPopupOpacity,
+            DEFAULT_CHAT_POPUP_OPACITY
+        ).coerceIn(MIN_CHAT_POPUP_OPACITY, MAX_CHAT_POPUP_OPACITY)
+        set(value) {
+            appCtx.putPrefInt(
+                PreferKey.aiChatPopupOpacity,
+                value.coerceIn(MIN_CHAT_POPUP_OPACITY, MAX_CHAT_POPUP_OPACITY)
+            )
+        }
+
+    var chatPopupBlurRadius: Int
+        get() = appCtx.getPrefInt(
+            PreferKey.aiChatPopupBlurRadius,
+            DEFAULT_CHAT_POPUP_BLUR_RADIUS
+        ).coerceIn(MIN_CHAT_POPUP_BLUR_RADIUS, MAX_CHAT_POPUP_BLUR_RADIUS)
+        set(value) {
+            appCtx.putPrefInt(
+                PreferKey.aiChatPopupBlurRadius,
+                value.coerceIn(MIN_CHAT_POPUP_BLUR_RADIUS, MAX_CHAT_POPUP_BLUR_RADIUS)
+            )
         }
 
     var chatEntryStyle: AiChatEntryStyle
@@ -149,6 +179,18 @@ object AiConfig {
                     MAX_READ_ALOUD_STORYBOARD_PRELOAD_COUNT
                 )
             )
+        }
+
+    var translateProviderId: String
+        get() = appCtx.getPrefString(PreferKey.aiTranslateProviderId).orEmpty()
+        set(value) {
+            appCtx.putPrefString(PreferKey.aiTranslateProviderId, value.trim())
+        }
+
+    var translateModelId: String
+        get() = appCtx.getPrefString(PreferKey.aiTranslateModelId).orEmpty()
+        set(value) {
+            appCtx.putPrefString(PreferKey.aiTranslateModelId, value.trim())
         }
 
     var assistantProviderId: String

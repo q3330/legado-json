@@ -16,9 +16,10 @@
 ```
 说明：`chapterUrl` 留空时，Legado 自动使用 `tocUrl`（即视频页面本身）作为正文/播放抓取 URL；同时可在 `ruleSearch.name` 中用 `@put:{t:@@标题选择器@text}` 把片名传给目录名。
 
-### 类型 B：多集剧集 / 番剧站（详情页 -> 分集列表 -> 播放页）
+### 类型 B：多集剧集 / 番剧站（详情页 -> 分集列表 -> 播放页 / 直链）
 - `ruleBookInfo.tocUrl`：若分集列表就在详情页，可留空或写 `{{baseUrl}}`；
 - `ruleToc.chapterList`：指向每个选集节点，`chapterName` 取分集名（如第01集），`chapterUrl` 取对应播放页链接（如需嗅探，在 `chapterUrl` 规则后用 `<js>result + ',{"webView":true}'</js>`）。
+- **重要避坑**：若 `chapterUrl` 取到的**已经是真实 `.m3u8` / `.mp4` 直链**（如 `a.ep-btn@data-url`），**`ruleContent.content` 必须留空 `""`**（切勿写 `"@js:baseUrl"`！否则 `WebBook.getContentAwait` 会先把 `.m3u8` 当网页文本预请求一遍，遇到 HTTP 206 流响应会导致失败；留空 `""` 时会直接把 `chapterUrl` 原样交给原生播放器播放）。
 
 ## 2. 视频直链提取的三级优先级
 

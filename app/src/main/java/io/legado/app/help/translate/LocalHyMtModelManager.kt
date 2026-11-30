@@ -2,8 +2,12 @@ package io.legado.app.help.translate
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.core.content.edit
+import com.google.gson.reflect.TypeToken
 import io.legado.app.constant.AppLog
 import io.legado.app.help.http.okHttpClient
+import io.legado.app.utils.GSON
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
@@ -38,7 +42,34 @@ data class LocalHyMtModelSpec(
     val downloadable: Boolean = true,
     val promptFormat: LocalLlmPromptFormat = LocalLlmPromptFormat.HY_MT,
     val badgeLabel: String = "本地 GGUF",
-)
+    val supportsReasoning: Boolean? = null,
+    val supportsTools: Boolean? = null,
+) {
+    fun effectiveSupportsTools(): Boolean {
+        supportsTools?.let { return it }
+        if (promptFormat == LocalLlmPromptFormat.HY_MT || promptFormat == LocalLlmPromptFormat.PLAMO3_PFML3) {
+            return false
+        }
+        val lower = "$id $name $repoId $fileName".lowercase()
+        if ("hy-mt" in lower || "hymt" in lower || "plamo-3-translate" in lower || "nllb" in lower || "opus-mt" in lower) {
+            return false
+        }
+        return true
+    }
+
+    fun effectiveSupportsReasoning(): Boolean {
+        supportsReasoning?.let { return it }
+        if (promptFormat == LocalLlmPromptFormat.HY_MT || promptFormat == LocalLlmPromptFormat.PLAMO3_PFML3) {
+            return false
+        }
+        val lower = "$id $name $repoId $fileName".lowercase()
+        if ("2507" in lower || "non-thinking" in lower) return false
+        return listOf(
+            "qwen3", "qwen3.5", "gemma-4", "gemma4", "deepseek-r1", "r1-",
+            "qwq", "think", "reason", "glm-z1", "smollm3"
+        ).any { it in lower }
+    }
+}
 
 data class LocalHyMtDownloadState(
     val modelId: String,
@@ -65,81 +96,95 @@ object LocalHyMtModelManager {
 
     val catalog: List<LocalHyMtModelSpec> = listOf(
         LocalHyMtModelSpec(
-            id = "hymt2-1.8b-1.25bit",
-            name = "Hy-MT2-1.8B · 1.25Bit",
-            summary = "腾讯混元 2.0 极速 1.25-bit 量化，33 语种直译，体积最小、速度最快（运行内存约 1GB）",
-            repoId = "tencent/Hy-MT2-1.8B-1.25Bit-GGUF",
-            fileName = "Hy-MT2-1.8B-1.25Bit.gguf",
-            approxSizeMb = 441,
-            downloadable = true,
-            promptFormat = LocalLlmPromptFormat.HY_MT,
-            badgeLabel = "混元 1.25bit",
-        ),
-        LocalHyMtModelSpec(
             id = "hymt2-1.8b-q4km",
             name = "Hy-MT2-1.8B · Q4_K_M",
-            summary = "腾讯混元 2.0 官方 4-bit 量化，译文精度高于 1.25Bit，适合质量对比（约 1.1GB）",
+            summary = "腾讯混元 2.0 官方 33 语种直译专用模型，极速低耗，专为书名/目录/正文离线翻译打造（约 1.08GB）",
             repoId = "tencent/Hy-MT2-1.8B-GGUF",
             fileName = "Hy-MT2-1.8B-Q4_K_M.gguf",
-            approxSizeMb = 1133,
+            approxSizeMb = 1081,
             downloadable = true,
             promptFormat = LocalLlmPromptFormat.HY_MT,
-            badgeLabel = "混元 Q4",
+            badgeLabel = "翻译专精",
+            supportsReasoning = false,
+            supportsTools = false,
         ),
         LocalHyMtModelSpec(
-            id = "plamo3-translate-0.8b-q4km",
-            name = "PLaMo-3-0.8B · Q4_K_M",
-            summary = "PFN × NICT 53 语种专用翻译模型，手机端轻量快速，日/英/中互译表现优秀（约 0.57GB）",
-            repoId = "pfnet/plamo-3-translate-0.8b-GGUF",
-            fileName = "plamo-3-translate-0.8b-Q4_K_M.gguf",
-            approxSizeMb = 584,
+            id = "qwen35-4b-q4km",
+            name = "Qwen3.5-4B · Q4_K_M",
+            summary = "12G 内存黄金甜点首选：支持思考与工具调用，AI 助理、净化、听书与翻译最均衡（约 2.55GB）",
+            repoId = "unsloth/Qwen3.5-4B-GGUF",
+            fileName = "Qwen3.5-4B-Q4_K_M.gguf",
+            approxSizeMb = 2614,
             downloadable = true,
-            promptFormat = LocalLlmPromptFormat.PLAMO3_PFML3,
-            badgeLabel = "PLaMo3 0.8B",
-        ),
-        LocalHyMtModelSpec(
-            id = "plamo3-translate-2b-q40",
-            name = "PLaMo-3-2B · Q4_0",
-            summary = "官方手机 Arm CPU 优化量化版，骁龙等移动设备推理更快，53 语种高精度互译（约 1.70GB）",
-            repoId = "pfnet/plamo-3-translate-2b-GGUF",
-            fileName = "plamo-3-translate-2b-Q4_0.gguf",
-            approxSizeMb = 1741,
-            downloadable = true,
-            promptFormat = LocalLlmPromptFormat.PLAMO3_PFML3,
-            badgeLabel = "PLaMo3 2B",
-        ),
-        LocalHyMtModelSpec(
-            id = "plamo3-translate-2b-q4km",
-            name = "PLaMo-3-2B · Q4_K_M",
-            summary = "PFN 官方默认推荐量化版，质量最接近原始 BF16，适合中日英多语种高质量对比（约 1.81GB）",
-            repoId = "pfnet/plamo-3-translate-2b-GGUF",
-            fileName = "plamo-3-translate-2b-Q4_K_M.gguf",
-            approxSizeMb = 1853,
-            downloadable = true,
-            promptFormat = LocalLlmPromptFormat.PLAMO3_PFML3,
-            badgeLabel = "PLaMo3 2B",
-        ),
-        LocalHyMtModelSpec(
-            id = "plamo3-translate-2b-q3km",
-            name = "PLaMo-3-2B · Q3_K_M",
-            summary = "较小体积的 2B 量化版，精度明显优于 Q2_K，兼顾存储空间与翻译质量（约 1.50GB）",
-            repoId = "pfnet/plamo-3-translate-2b-GGUF",
-            fileName = "plamo-3-translate-2b-Q3_K_M.gguf",
-            approxSizeMb = 1536,
-            downloadable = true,
-            promptFormat = LocalLlmPromptFormat.PLAMO3_PFML3,
-            badgeLabel = "PLaMo3 2B",
-        ),
-        LocalHyMtModelSpec(
-            id = "hymt-custom-gguf",
-            name = "自定义本地 GGUF 模型",
-            summary = "支持手动导入任意 llama.cpp 兼容 GGUF（自动识别 PLaMo-3 / Hy-MT / Qwen / Gemma 等模板）",
-            repoId = "",
-            fileName = "custom_hymt.gguf",
-            approxSizeMb = 0,
-            downloadable = false,
             promptFormat = LocalLlmPromptFormat.AUTO,
-            badgeLabel = "自定义 GGUF",
+            badgeLabel = "思考+工具 · 首选",
+            supportsReasoning = true,
+            supportsTools = true,
+        ),
+        LocalHyMtModelSpec(
+            id = "qwen3-4b-instruct-2507-q4km",
+            name = "Qwen3-4B-Instruct-2507 · Q4_K_M",
+            summary = "千问官方非思考指令增强版：支持工具调用，无思维链等待延迟，适合正文净化与高频翻译（约 2.33GB）",
+            repoId = "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+            fileName = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            approxSizeMb = 2382,
+            downloadable = true,
+            promptFormat = LocalLlmPromptFormat.AUTO,
+            badgeLabel = "工具 · 非思考直出",
+            supportsReasoning = false,
+            supportsTools = true,
+        ),
+        LocalHyMtModelSpec(
+            id = "gemma4-e2b-it-q4km",
+            name = "Gemma-4-E2B-it · Q4_K_M",
+            summary = "Google Gemma 4 端侧轻量版：原生支持思考与工具调用，多语种理解与文风润色细腻（约 2.89GB）",
+            repoId = "unsloth/gemma-4-E2B-it-GGUF",
+            fileName = "gemma-4-E2B-it-Q4_K_M.gguf",
+            approxSizeMb = 2963,
+            downloadable = true,
+            promptFormat = LocalLlmPromptFormat.AUTO,
+            badgeLabel = "Gemma 4 · 思考+工具",
+            supportsReasoning = true,
+            supportsTools = true,
+        ),
+        LocalHyMtModelSpec(
+            id = "gemma4-e4b-it-q4km",
+            name = "Gemma-4-E4B-it · Q4_K_M",
+            summary = "Google Gemma 4 高阶端侧版：原生支持思考与工具调用，充分发挥 8 Elite Gen5 算力（约 4.64GB）",
+            repoId = "unsloth/gemma-4-E4B-it-GGUF",
+            fileName = "gemma-4-E4B-it-Q4_K_M.gguf",
+            approxSizeMb = 4747,
+            downloadable = true,
+            promptFormat = LocalLlmPromptFormat.AUTO,
+            badgeLabel = "Gemma 4 旗舰",
+            supportsReasoning = true,
+            supportsTools = true,
+        ),
+        LocalHyMtModelSpec(
+            id = "qwen35-9b-q4km",
+            name = "Qwen3.5-9B · Q4_K_M",
+            summary = "12GB 内存满血上限：支持深度思考与高准确率工具调用，书源排错与复杂问答最强（约 5.29GB）",
+            repoId = "unsloth/Qwen3.5-9B-GGUF",
+            fileName = "Qwen3.5-9B-Q4_K_M.gguf",
+            approxSizeMb = 5417,
+            downloadable = true,
+            promptFormat = LocalLlmPromptFormat.AUTO,
+            badgeLabel = "12G 满血上限",
+            supportsReasoning = true,
+            supportsTools = true,
+        ),
+        LocalHyMtModelSpec(
+            id = "deepseek-r1-0528-qwen3-8b-q4km",
+            name = "DeepSeek-R1-0528-Qwen3-8B · Q4_K_M",
+            summary = "DeepSeek R1 0528 蒸馏 8B 强推理模型：支持深度思考与工具调用，擅长逻辑分析（约 4.68GB）",
+            repoId = "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF",
+            fileName = "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
+            approxSizeMb = 4795,
+            downloadable = true,
+            promptFormat = LocalLlmPromptFormat.AUTO,
+            badgeLabel = "强思考+工具",
+            supportsReasoning = true,
+            supportsTools = true,
         ),
     )
 
@@ -148,13 +193,45 @@ object LocalHyMtModelManager {
         File(base, "translate_hymt_models").apply { mkdirs() }
     }
 
+    private val prefs by lazy {
+        appCtx.getSharedPreferences("local_gguf_models", Context.MODE_PRIVATE)
+    }
+
+    private val customListType by lazy {
+        object : TypeToken<List<LocalHyMtModelSpec>>() {}.type
+    }
+
+    fun customModels(): List<LocalHyMtModelSpec> {
+        val raw = prefs.getString("custom_models_json", null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            GSON.fromJson<List<LocalHyMtModelSpec>>(raw, customListType).orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCustomModels(list: List<LocalHyMtModelSpec>) {
+        prefs.edit { putString("custom_models_json", GSON.toJson(list)) }
+    }
+
+    fun allCatalogModels(): List<LocalHyMtModelSpec> {
+        val base = catalog.filter { it.downloadable || isInstalled(it.id) }
+        val custom = customModels()
+        return (custom + base).distinctBy { it.id }
+    }
+
+    fun installedModels(): List<LocalHyMtModelSpec> {
+        return allCatalogModels().filter { isInstalled(it.id) }
+    }
+
     fun findSpec(modelId: String): LocalHyMtModelSpec? =
-        catalog.firstOrNull { it.id == modelId }
+        customModels().firstOrNull { it.id == modelId }
+            ?: catalog.firstOrNull { it.id == modelId }
 
     fun modelFile(modelId: String): File {
         val spec = findSpec(modelId)
-        val name = spec?.fileName ?: "$modelId.gguf"
-        return File(modelsRoot, name)
+        val rawName = spec?.fileName ?: "$modelId.gguf"
+        val safeLocalName = rawName.substringAfterLast('/')
+        return File(modelsRoot, safeLocalName)
     }
 
     fun isInstalled(modelId: String): Boolean {
@@ -312,6 +389,174 @@ object LocalHyMtModelManager {
         }
     }
 
+    fun importAnyGgufFile(context: Context, uri: Uri): Result<LocalHyMtModelSpec> = runCatching {
+        val displayName = resolveDisplayName(context, uri)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "local_model_${System.currentTimeMillis()}.gguf"
+        val cleanBase = displayName
+            .removeSuffix(".gguf")
+            .removeSuffix(".GGUF")
+            .trim()
+            .ifBlank { "自定义 GGUF 模型" }
+        val id = "custom_${java.util.UUID.randomUUID().toString().take(8)}"
+        val fileName = "${id}.gguf"
+        val spec = LocalHyMtModelSpec(
+            id = id,
+            name = cleanBase,
+            summary = "本地导入 GGUF 文件（$displayName）",
+            repoId = "",
+            fileName = fileName,
+            approxSizeMb = 0,
+            downloadable = false,
+            promptFormat = LocalLlmPromptFormat.AUTO,
+            badgeLabel = "本地导入",
+        )
+        importGgufFile(context, uri, spec).getOrThrow()
+        val sizeMb = ((modelFile(spec.id).length() + 1024L * 1024L - 1) / (1024L * 1024L)).toInt()
+        val saved = spec.copy(approxSizeMb = sizeMb)
+        saveCustomModels(listOf(saved) + customModels().filterNot { it.id == saved.id })
+        _installedRevision.value += 1
+        saved
+    }
+
+    data class HfGgufRepoItem(
+        val repoId: String,
+        val downloads: Long,
+        val likes: Int,
+        val lastModified: String,
+    )
+
+    data class HfGgufFileItem(
+        val rfilename: String,
+        val sizeBytes: Long,
+    ) {
+        val sizeMb: Int get() = ((sizeBytes + 1024L * 1024L - 1) / (1024L * 1024L)).toInt()
+    }
+
+    fun searchHuggingFaceGgufRepos(
+        query: String,
+        sort: String = "trendingScore",
+        mirrorBaseUrl: String = TranslateConfig.hyMtMirrorBaseUrl,
+    ): Result<List<HfGgufRepoItem>> = runCatching {
+        val mirror = mirrorBaseUrl.trimEnd('/')
+        val encodedQuery = Uri.encode(query.trim())
+        val searchPart = if (encodedQuery.isNotEmpty()) "&search=$encodedQuery" else ""
+        val url = "$mirror/api/models?filter=gguf&sort=$sort&direction=-1&limit=15$searchPart"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0")
+            .build()
+        okHttpClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) error("HuggingFace 请求失败 (HTTP ${resp.code})")
+            val raw = resp.body.string()
+            val arr = com.google.gson.JsonParser.parseString(raw).asJsonArray
+            buildList {
+                for (el in arr) {
+                    val obj = el.asJsonObject
+                    val id = obj.get("id")?.asString?.trim().orEmpty()
+                    if (id.isEmpty()) continue
+                    val dl = obj.get("downloads")?.asLong ?: 0L
+                    val likes = obj.get("likes")?.asInt ?: 0
+                    val updated = obj.get("lastModified")?.asString.orEmpty().take(10)
+                    add(HfGgufRepoItem(id, dl, likes, updated))
+                }
+            }
+        }
+    }
+
+    fun fetchHuggingFaceRepoGgufFiles(
+        repoId: String,
+        mirrorBaseUrl: String = TranslateConfig.hyMtMirrorBaseUrl,
+    ): Result<List<HfGgufFileItem>> = runCatching {
+        val mirror = mirrorBaseUrl.trimEnd('/')
+        val url = "$mirror/api/models/${repoId.trim()}?blobs=true"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0")
+            .build()
+        val shardPartRegex = Regex("-0000[2-9]-of-\\d+\\.gguf$", RegexOption.IGNORE_CASE)
+        okHttpClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) error("获取仓库文件失败 (HTTP ${resp.code})")
+            val raw = resp.body.string()
+            val obj = com.google.gson.JsonParser.parseString(raw).asJsonObject
+            val siblings = obj.getAsJsonArray("siblings") ?: return@use emptyList()
+            buildList {
+                for (el in siblings) {
+                    val s = el.asJsonObject
+                    val fname = s.get("rfilename")?.asString?.trim().orEmpty()
+                    if (!fname.endsWith(".gguf", ignoreCase = true)) continue
+                    if (fname.contains("mmproj", ignoreCase = true)) continue
+                    if (shardPartRegex.containsMatchIn(fname)) continue
+                    val size = s.get("size")?.asLong
+                        ?: s.getAsJsonObject("lfs")?.get("size")?.asLong
+                        ?: 0L
+                    add(HfGgufFileItem(fname, size))
+                }
+            }.sortedBy { item ->
+                val lower = item.rfilename.lowercase()
+                when {
+                    "q4_k_m" in lower -> 0
+                    "q4_0" in lower -> 1
+                    "q5_k_m" in lower -> 2
+                    "q3_k_m" in lower -> 3
+                    else -> 4
+                }
+            }
+        }
+    }
+
+    fun addAndDownloadRemoteGguf(
+        repoId: String,
+        rfilename: String,
+        sizeBytes: Long,
+    ): LocalHyMtModelSpec {
+        val cleanRepo = repoId.trim()
+        val cleanFile = rfilename.trim()
+        val existing = allCatalogModels().firstOrNull {
+            it.repoId.equals(cleanRepo, ignoreCase = true) &&
+                it.fileName.equals(cleanFile, ignoreCase = true)
+        }
+        val spec = existing ?: run {
+            val idSeed = "${cleanRepo}_${cleanFile}".lowercase()
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .take(48)
+            val id = "hf_$idSeed"
+            val displayTitle = cleanFile.substringAfterLast('/')
+                .removeSuffix(".gguf")
+                .removeSuffix(".GGUF")
+            val mb = if (sizeBytes > 0L) {
+                ((sizeBytes + 1024L * 1024L - 1) / (1024L * 1024L)).toInt()
+            } else 0
+            val created = LocalHyMtModelSpec(
+                id = id,
+                name = displayTitle,
+                summary = "来自 HuggingFace：$cleanRepo",
+                repoId = cleanRepo,
+                fileName = cleanFile,
+                approxSizeMb = mb,
+                downloadable = true,
+                promptFormat = LocalLlmPromptFormat.AUTO,
+                badgeLabel = "HF 在线",
+            )
+            saveCustomModels(listOf(created) + customModels().filterNot { it.id == created.id })
+            _installedRevision.value += 1
+            created
+        }
+        startDownload(spec)
+        return spec
+    }
+
+    private fun resolveDisplayName(context: Context, uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+    }
+
     fun deleteModel(modelId: String) {
         cancelDownload(modelId)
         if (LocalHyMtTranslator.loadedModelId() == modelId) {
@@ -319,6 +564,10 @@ object LocalHyMtModelManager {
         }
         val file = modelFile(modelId)
         if (file.exists()) file.delete()
+        val existingCustom = customModels()
+        if (existingCustom.any { it.id == modelId }) {
+            saveCustomModels(existingCustom.filterNot { it.id == modelId })
+        }
         _installedRevision.value += 1
     }
 

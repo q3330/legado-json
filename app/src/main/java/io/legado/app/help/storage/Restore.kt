@@ -409,6 +409,12 @@ object Restore {
                 io.legado.app.help.translate.TranslateHistoryStore.reloadFromDisk()
             }
         }
+        File(path, "browse_history.json").takeIf { it.isFile && it.length() > 0L }?.let { src ->
+            runCatching {
+                File(appCtx.filesDir, "browse_history.json").writeText(src.readText())
+                io.legado.app.help.book.BrowseHistoryStore.reloadFromDisk()
+            }
+        }
         if ((modules == null || BackupModule.READER.id in modules) && !BackupConfig.ignoreReadConfig) ReadBookConfig.apply {
             comicStyleSelect = appCtx.getPrefInt(PreferKey.comicStyleSelect)
             readStyleSelect = appCtx.getPrefInt(PreferKey.readStyleSelect)

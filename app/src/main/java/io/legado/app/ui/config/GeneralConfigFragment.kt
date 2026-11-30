@@ -48,9 +48,6 @@ class GeneralConfigFragment : BaseFragment(R.layout.fragment_general_config) {
                         onReplaceEnableDefaultChanged = {
                             setBooleanPreference(PreferKey.replaceEnableDefault, it)
                         },
-                        onShowAddToShelfAlertChanged = {
-                            setBooleanPreference(PreferKey.showAddToShelfAlert, it)
-                        },
                         onUpdateToVariantClick = ::showUpdateToVariantDialog,
                         onAutoUpdateVariantChanged = {
                             setBooleanPreference("autoUpdateVariant", it)
@@ -121,7 +118,6 @@ class GeneralConfigFragment : BaseFragment(R.layout.fragment_general_config) {
         screenState = GeneralConfigScreenState(
             language = getPrefString(PreferKey.language, "auto") ?: "auto",
             replaceEnableDefault = getPrefBoolean(PreferKey.replaceEnableDefault, true),
-            showAddToShelfAlert = getPrefBoolean(PreferKey.showAddToShelfAlert, true),
             updateToVariant = getPrefString(
                 PreferKey.updateToVariant,
                 "default_version",
@@ -162,9 +158,6 @@ class GeneralConfigFragment : BaseFragment(R.layout.fragment_general_config) {
         screenState = when (key) {
             PreferKey.replaceEnableDefault -> screenState.copy(
                 replaceEnableDefault = enabled,
-            )
-            PreferKey.showAddToShelfAlert -> screenState.copy(
-                showAddToShelfAlert = enabled,
             )
             "autoUpdateVariant" -> screenState.copy(autoUpdateVariant = enabled)
             PreferKey.showMangaUi -> screenState.copy(showMangaUi = enabled)

@@ -662,11 +662,78 @@ object BookTitleTranslator {
             return translateWithTemplateUrl(normalized, texts, effectiveLang, onItemTranslated)
         }
         return when (normalized.type) {
+            TranslateProvider.AI_LLM -> translateWithAiLlm(normalized, texts, effectiveLang, onItemTranslated)
             TranslateProvider.HY_MT_OFFLINE -> LocalHyMtTranslator.translate(normalized, texts, effectiveLang, onItemTranslated)
-            TranslateProvider.LOCAL_NMT -> LocalNmtTranslator.translate(normalized, texts, effectiveLang, onItemTranslated)
-            TranslateProvider.MLKIT_OFFLINE -> MlKitTranslator.translate(normalized, texts, effectiveLang, onItemTranslated)
+            TranslateProvider.LOCAL_NMT,
+            TranslateProvider.MLKIT_OFFLINE -> emptyMap()
             TranslateProvider.GOOGLE -> translateWithGoogle(normalized, texts, effectiveLang, onItemTranslated)
         }
+    }
+
+    private suspend fun translateWithAiLlm(
+        engine: TranslateEngineItem,
+        texts: List<String>,
+        lang: TranslateTargetLang,
+        onItemTranslated: ((String, String) -> Unit)? = null,
+    ): Map<String, String> {
+        val providerId = io.legado.app.help.ai.AiConfig.translateProviderId
+        val modelId = engine.localModelId.ifBlank { io.legado.app.help.ai.AiConfig.translateModelId }
+        if (providerId.isBlank() || modelId.isBlank()) {
+            error("未配置 AI 翻译模型")
+        }
+        val numbered = texts.mapIndexed { idx, s -> "[${idx + 1}] ${s.replace('\r', ' ').replace('\n', ' ').trim()}" }
+            .joinToString("\n")
+        val prompt = if (texts.size == 1) {
+            "请将下面文本翻译为${lang.label}，仅输出译文，不要任何解释：\n\n${texts.first()}"
+        } else {
+            "请将以下多行编号文本逐行翻译为${lang.label}，严格保留每行开头的 [序号] 并按原顺序逐行输出，不要合并也不要解释：\n\n$numbered"
+        }
+        val res = io.legado.app.help.ai.AiManager.generateText(
+            messages = listOf(
+                io.legado.app.help.ai.AiMessage(
+                    io.legado.app.help.ai.AiMessage.Role.SYSTEM,
+                    "你是专业翻译助手，只输出准确译文，不输出额外说明。"
+                ),
+                io.legado.app.help.ai.AiMessage(
+                    io.legado.app.help.ai.AiMessage.Role.USER,
+                    prompt
+                ),
+            ),
+            params = io.legado.app.help.ai.AiTextParams(
+                temperature = 0.1f,
+                disableThinking = true,
+            ),
+            providerId = providerId,
+            modelId = modelId,
+        )
+        val raw = res.content.trim()
+        if (raw.isBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        if (texts.size == 1) {
+            out[texts.first()] = raw
+            onItemTranslated?.invoke(texts.first(), raw)
+            return out
+        }
+        val lineRegex = Regex("""^\s*(?:\[(\d+)]|【(\d+)】|(\d+)\s*[.、:：)])\s*(.+)$""")
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        for (line in lines) {
+            val m = lineRegex.matchEntire(line) ?: continue
+            val idxStr = m.groupValues[1].ifEmpty { m.groupValues[2] }.ifEmpty { m.groupValues[3] }
+            val idx = idxStr.toIntOrNull() ?: continue
+            val dst = m.groupValues[4].trim()
+            if (idx in 1..texts.size && dst.isNotEmpty()) {
+                val origin = texts[idx - 1]
+                out[origin] = dst
+                onItemTranslated?.invoke(origin, dst)
+            }
+        }
+        if (out.isEmpty() && lines.size == texts.size) {
+            for (i in texts.indices) {
+                out[texts[i]] = lines[i]
+                onItemTranslated?.invoke(texts[i], lines[i])
+            }
+        }
+        return out
     }
 
     private suspend fun translateWithTemplateUrl(

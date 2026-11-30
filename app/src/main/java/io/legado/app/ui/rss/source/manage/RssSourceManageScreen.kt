@@ -90,6 +90,7 @@ import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSearchBar
+import io.legado.app.ui.design.components.compose.NgSearchBarActionButton
 import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.NgSwitchControl
 import io.legado.app.ui.design.components.compose.NgSwitchControlVariant
@@ -612,32 +613,20 @@ private fun RssSourceManageTopBar(
                 R.drawable.ic_add,
             ),
             NgExpandableActionMenuItem(
-                IMPORT_PARENT_ITEM_ID,
-                R.string.import_rss_source,
-                R.drawable.ic_import,
+                R.id.menu_import_local,
+                R.string.import_local,
+                R.drawable.ic_folder_open,
                 dividerBefore = true,
-                children = listOf(
-                    NgExpandableActionMenuItem(
-                        R.id.menu_import_local,
-                        R.string.import_local,
-                        R.drawable.ic_folder_open,
-                    ),
-                    NgExpandableActionMenuItem(
-                        R.id.menu_import_onLine,
-                        R.string.import_on_line,
-                        R.drawable.ic_outline_cloud_24,
-                    ),
-                    NgExpandableActionMenuItem(
-                        R.id.menu_import_qr,
-                        R.string.import_by_qr_code,
-                        R.drawable.ic_scan,
-                    ),
-                    NgExpandableActionMenuItem(
-                        R.id.menu_import_default,
-                        R.string.import_default_rule,
-                        R.drawable.ic_restore,
-                    ),
-                ),
+            ),
+            NgExpandableActionMenuItem(
+                R.id.menu_import_onLine,
+                R.string.import_on_line,
+                R.drawable.ic_outline_cloud_24,
+            ),
+            NgExpandableActionMenuItem(
+                R.id.menu_import_qr,
+                R.string.import_by_qr_code,
+                R.drawable.ic_scan,
             ),
             NgExpandableActionMenuItem(
                 R.id.menu_group_manage,
@@ -683,129 +672,92 @@ private fun RssSourceManageTopBar(
         activeQuery == RSS_SINGLE_URL_QUERY ||
         activeQuery.startsWith(RSS_GROUP_QUERY_PREFIX) ||
         activeQuery.startsWith(RSS_TYPE_QUERY_PREFIX)
-    val actionColor = colorResource(R.color.ng_search_icon)
     val activeActionColor = Color(NgTheme.colors.primary)
 
-    NgGlassSurface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 4.dp),
-        role = NgMaterialRole.CONTROL,
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface)
-        ),
+            .height(54.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(start = 0.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NgFloatingToolbarBackButton(
-                onClick = onBack,
-                width = 32.dp,
-            )
-            Spacer(Modifier.width(12.dp))
-            NgSearchBar(
-                query = query,
-                onQueryChange = onQueryChange,
-                hint = stringResource(R.string.search_rss_source),
-                modifier = Modifier.weight(1f),
-                variant = NgSearchBarVariant.TOOLBAR,
-                containerColor = Color.Transparent,
-                hideHintOnFocus = true,
-            )
-            Spacer(Modifier.width(8.dp))
-            RssTopBarPopupButton(
-                iconRes = R.drawable.ic_screen,
-                iconSize = 14.dp,
-                contentDescription = stringResource(R.string.screen),
-                tint = if (filterActive) activeActionColor else actionColor,
-                state = filterMenuState,
-                items = filterItems,
-                defaultExpandedItemIds = filterDefaultExpandedItemIds,
-                onItemClick = { item ->
-                    when (item.itemId) {
-                        FILTER_ALL_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(""))
-                        FILTER_TYPE_WEB_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}0"))
-                        FILTER_TYPE_IMAGE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}1"))
-                        FILTER_TYPE_VIDEO_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}2"))
-                        FILTER_TYPE_SINGLE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(RSS_SINGLE_URL_QUERY))
-                        FILTER_ENABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(enabledFilter))
-                        FILTER_DISABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(disabledFilter))
-                        FILTER_LOGIN_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(loginFilter))
-                        FILTER_NO_GROUP_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(noGroupFilter))
-                        else -> groups.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let {
-                            onAction(RssSourceManageAction.QueryChanged("$RSS_GROUP_QUERY_PREFIX$it"))
-                        }
+        NgSearchBarActionButton(
+            onClick = onBack,
+            contentDescription = stringResource(R.string.back),
+            icon = painterResource(R.drawable.ic_arrow_back),
+        )
+        Spacer(Modifier.width(6.dp))
+        NgSearchBar(
+            query = query,
+            onQueryChange = onQueryChange,
+            hint = stringResource(R.string.search_rss_source),
+            modifier = Modifier.weight(1f),
+            variant = NgSearchBarVariant.TOOLBAR,
+            hideHintOnFocus = true,
+        )
+        Spacer(Modifier.width(6.dp))
+        RssTopBarPopupButton(
+            iconRes = R.drawable.ic_screen,
+            iconSize = 15.dp,
+            contentDescription = stringResource(R.string.screen),
+            tint = if (filterActive || filterMenuState.expanded) activeActionColor else null,
+            state = filterMenuState,
+            items = filterItems,
+            defaultExpandedItemIds = filterDefaultExpandedItemIds,
+            onItemClick = { item ->
+                when (item.itemId) {
+                    FILTER_ALL_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(""))
+                    FILTER_TYPE_WEB_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}0"))
+                    FILTER_TYPE_IMAGE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}1"))
+                    FILTER_TYPE_VIDEO_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}2"))
+                    FILTER_TYPE_SINGLE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(RSS_SINGLE_URL_QUERY))
+                    FILTER_ENABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(enabledFilter))
+                    FILTER_DISABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(disabledFilter))
+                    FILTER_LOGIN_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(loginFilter))
+                    FILTER_NO_GROUP_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(noGroupFilter))
+                    else -> groups.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let {
+                        onAction(RssSourceManageAction.QueryChanged("$RSS_GROUP_QUERY_PREFIX$it"))
                     }
-                },
-            )
-            Spacer(Modifier.width(2.dp))
-            RssViewModeButton(
-                viewMode = viewMode,
-                tint = actionColor,
-                onAction = onAction,
-            )
-            Spacer(Modifier.width(2.dp))
-            RssTopBarPopupButton(
-                iconRes = R.drawable.ic_grid_menu,
-                contentDescription = stringResource(R.string.menu),
-                tint = if (dedupeMode != RssSourceDedupeMode.NONE) activeActionColor else actionColor,
-                state = mainMenuState,
-                items = mainMenuItems,
-                defaultExpandedItemIds = if (dedupeMode != RssSourceDedupeMode.NONE) {
-                    setOf(DEDUPE_PARENT_ITEM_ID)
-                } else {
-                    emptySet()
-                },
-                onItemClick = { item ->
-                    when (item.itemId) {
-                        R.id.menu_add -> onAction(RssSourceManageAction.Add)
-                        R.id.menu_import_local -> onAction(RssSourceManageAction.ImportLocal)
-                        R.id.menu_import_onLine -> onAction(RssSourceManageAction.ImportOnline)
-                        R.id.menu_import_qr -> onAction(RssSourceManageAction.ImportQr)
-                        R.id.menu_import_default -> onAction(RssSourceManageAction.ImportDefault)
-                        R.id.menu_group_manage -> onAction(RssSourceManageAction.ManageGroups)
-                        R.id.menu_help -> onAction(RssSourceManageAction.Help)
-                        SORT_DIRECTION_ITEM_ID -> onAction(RssSourceManageAction.ToggleSortDirection)
-                        R.id.menu_sort_manual -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Default))
-                        R.id.menu_sort_name -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Name))
-                        R.id.menu_sort_url -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Url))
-                        R.id.menu_sort_time -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Update))
-                        R.id.menu_sort_enable -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Enable))
-                        DEDUPE_NONE_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.NONE))
-                        DEDUPE_URL_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_URL))
-                        DEDUPE_NAME_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_NAME))
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun RssTopBarActionButton(
-    iconRes: Int,
-    iconSize: Dp = 20.dp,
-    contentDescription: String,
-    tint: Color,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize),
+                }
+            },
+        )
+        Spacer(Modifier.width(6.dp))
+        RssViewModeButton(
+            viewMode = viewMode,
+            onAction = onAction,
+        )
+        Spacer(Modifier.width(6.dp))
+        RssTopBarPopupButton(
+            iconRes = R.drawable.ic_bookshelf_dock_more,
+            contentDescription = stringResource(R.string.menu),
+            tint = if (dedupeMode != RssSourceDedupeMode.NONE || mainMenuState.expanded) activeActionColor else null,
+            state = mainMenuState,
+            items = mainMenuItems,
+            defaultExpandedItemIds = if (dedupeMode != RssSourceDedupeMode.NONE) {
+                setOf(DEDUPE_PARENT_ITEM_ID)
+            } else {
+                emptySet()
+            },
+            onItemClick = { item ->
+                when (item.itemId) {
+                    R.id.menu_add -> onAction(RssSourceManageAction.Add)
+                    R.id.menu_import_local -> onAction(RssSourceManageAction.ImportLocal)
+                    R.id.menu_import_onLine -> onAction(RssSourceManageAction.ImportOnline)
+                    R.id.menu_import_qr -> onAction(RssSourceManageAction.ImportQr)
+                    R.id.menu_import_default -> onAction(RssSourceManageAction.ImportDefault)
+                    R.id.menu_group_manage -> onAction(RssSourceManageAction.ManageGroups)
+                    R.id.menu_help -> onAction(RssSourceManageAction.Help)
+                    SORT_DIRECTION_ITEM_ID -> onAction(RssSourceManageAction.ToggleSortDirection)
+                    R.id.menu_sort_manual -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Default))
+                    R.id.menu_sort_name -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Name))
+                    R.id.menu_sort_url -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Url))
+                    R.id.menu_sort_time -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Update))
+                    R.id.menu_sort_enable -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Enable))
+                    DEDUPE_NONE_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.NONE))
+                    DEDUPE_URL_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_URL))
+                    DEDUPE_NAME_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_NAME))
+                }
+            },
         )
     }
 }
@@ -815,19 +767,19 @@ private fun RssTopBarPopupButton(
     iconRes: Int,
     iconSize: Dp = 20.dp,
     contentDescription: String,
-    tint: Color,
+    tint: Color?,
     state: NgPopupToggleState,
     items: List<NgExpandableActionMenuItem>,
     defaultExpandedItemIds: Set<Int> = emptySet(),
     onItemClick: (NgExpandableActionMenuItem) -> Unit,
 ) {
     Box {
-        RssTopBarActionButton(
-            iconRes = iconRes,
-            iconSize = iconSize,
-            contentDescription = contentDescription,
-            tint = tint,
+        NgSearchBarActionButton(
             onClick = state::onAnchorClick,
+            contentDescription = contentDescription,
+            icon = painterResource(iconRes),
+            iconSize = iconSize,
+            tint = tint,
         )
         NgExpandableActionMenu(
             expanded = state.expanded,
@@ -835,6 +787,8 @@ private fun RssTopBarPopupButton(
             items = items,
             defaultExpandedItemIds = defaultExpandedItemIds,
             variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
+            sideSlideEndMargin = 10.dp,
+            sideSlideAnchorGap = 8.dp,
             menuContainerColor = colorResource(R.color.ng_surface_card),
             properties = PopupProperties(focusable = true, clippingEnabled = false),
             onItemClick = { item ->
@@ -848,42 +802,27 @@ private fun RssTopBarPopupButton(
 @Composable
 private fun RssViewModeButton(
     viewMode: RssSourceViewMode,
-    tint: Color,
     onAction: (RssSourceManageAction) -> Unit,
 ) {
     val nextMode = when (viewMode) {
         RssSourceViewMode.LIST -> RssSourceViewMode.GROUP
         RssSourceViewMode.GROUP -> RssSourceViewMode.LIST
     }
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onAction(RssSourceManageAction.ViewModeChanged(nextMode)) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(
-                when (viewMode) {
-                    RssSourceViewMode.LIST -> R.drawable.ic_chapter_list
-                    RssSourceViewMode.GROUP -> R.drawable.ic_groups
-                }
-            ),
-            contentDescription = stringResource(
-                when (nextMode) {
-                    RssSourceViewMode.LIST -> R.string.book_source_view_list_title
-                    RssSourceViewMode.GROUP -> R.string.book_source_view_group_title
-                }
-            ),
-            tint = tint,
-            modifier = Modifier.size(
-                when (viewMode) {
-                    RssSourceViewMode.LIST -> 20.dp
-                    RssSourceViewMode.GROUP -> 17.dp
-                }
-            ),
-        )
-    }
+    NgSearchBarActionButton(
+        onClick = { onAction(RssSourceManageAction.ViewModeChanged(nextMode)) },
+        contentDescription = stringResource(
+            when (nextMode) {
+                RssSourceViewMode.LIST -> R.string.book_source_view_list_title
+                RssSourceViewMode.GROUP -> R.string.book_source_view_group_title
+            }
+        ),
+        icon = painterResource(
+            when (viewMode) {
+                RssSourceViewMode.LIST -> R.drawable.ic_chapter_list
+                RssSourceViewMode.GROUP -> R.drawable.ic_groups
+            }
+        ),
+    )
 }
 
 @Composable

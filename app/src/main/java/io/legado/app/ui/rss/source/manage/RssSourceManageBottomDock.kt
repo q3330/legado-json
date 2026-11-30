@@ -140,6 +140,23 @@ internal fun RssSourceManageBottomDock(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (selectedCount > 0) {
+                Box(modifier = Modifier.width(84.dp)) {
+                    NgFlatActionRail(
+                        items = listOf(
+                            NgFlatActionRailItem(
+                                iconRes = R.drawable.ic_book_info_delete,
+                                label = stringResource(R.string.delete),
+                                enabled = true,
+                                dangerIcon = true,
+                                dangerLabel = true,
+                            ),
+                        ),
+                        onItemClick = { onAction(RssSourceManageAction.DeleteSelection) },
+                        variant = NgFlatActionRailVariant.INLINE_DIVIDED,
+                    )
+                }
+            }
             Box(modifier = Modifier.width(84.dp)) {
                 NgFlatActionRail(
                     items = listOf(
@@ -240,13 +257,6 @@ private fun rssSourceDockMoreItems(selectedAllEnabled: Boolean): List<NgExpandab
         R.id.menu_export_selection,
         R.string.book_source_export_share,
         R.drawable.ic_export,
-    ),
-    NgExpandableActionMenuItem(
-        R.id.menu_del_selection,
-        R.string.delete,
-        R.drawable.ic_book_info_delete,
-        dividerBefore = true,
-        danger = true,
     ),
 )
 

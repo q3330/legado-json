@@ -1,15 +1,10 @@
 package io.legado.app.ui.video
 
-import android.app.Activity
-import android.content.Context
-import android.media.AudioManager
 import android.net.TrafficStats
 import android.os.Process
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -26,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -60,7 +54,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 enum class VideoPresentation { WINDOW, IMMERSIVE, FULLSCREEN }
 
@@ -81,16 +74,25 @@ enum class VideoAspectMode(val label: String) {
 fun VideoPlayerScreen(
     owner: Any,
     mode: VideoPresentation,
+    inPipMode: Boolean = false,
     revision: Int,
     intro: View,
     onMode: (VideoPresentation) -> Unit,
     onBack: () -> Unit,
     onAction: (Int) -> Unit,
     onEpisode: (Int, Int) -> Unit,
+    onLockChanged: (Boolean) -> Unit = {},
+    onEnterPip: () -> Unit = {},
     onAddedToShelf: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val state by VideoPlaybackBridge.state.collectAsState()
+    if (inPipMode) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            VideoRenderHost(owner, state, danmakuVisible = false, modifier = Modifier.fillMaxSize(), allowDanmaku = false)
+        }
+        return
+    }
     val downloadStates by VideoDownloadCache.downloadStates.collectAsState()
     val windowed = mode == VideoPresentation.WINDOW
     var controls by rememberSaveable { mutableStateOf(true) }
@@ -102,8 +104,11 @@ fun VideoPlayerScreen(
     var locked by remember { mutableStateOf(VideoPlay.lockCurScreen) }
     var danmaku by remember { mutableStateOf(VideoPlay.danmakuShow) }
     var aspectMode by remember { mutableStateOf(VideoAspectMode.fromName(VideoPlay.aspectMode)) }
+    var skipIntroSec by remember(revision, state.mediaRevision) { mutableIntStateOf(VideoPlay.skipIntroSec) }
+    var skipOutroSec by remember(revision, state.mediaRevision) { mutableIntStateOf(VideoPlay.skipOutroSec) }
     var expandedIntro by rememberSaveable { mutableStateOf(false) }
-    var hint by remember { mutableStateOf<String?>(null) }
+    var hud by remember { mutableStateOf<VideoHudState?>(null) }
+    var flashHudJob by remember { mutableStateOf<Job?>(null) }
 
     val bookUrl = remember(revision) { VideoPlay.book?.bookUrl }
     val cacheRevision by BookTitleTranslator.cacheRevision.collectAsState()
@@ -153,7 +158,7 @@ fun VideoPlayerScreen(
         { origin: String ->
             if (origin.isBlank()) {
                 origin
-            } else if (rawTitle != null && origin == rawTitle) {
+            } else if (origin == rawTitle) {
                 translatedMap[origin] ?: BookTitleTranslator.resolveBookDisplayName(bookUrl, origin)
             } else {
                 translatedMap[origin] ?: BookTitleTranslator.getCached(origin) ?: origin
@@ -162,7 +167,7 @@ fun VideoPlayerScreen(
     }
 
     val displayTitle = remember(rawTitle, cacheRevision, historyBooks, translatedMap[rawTitle]) {
-        rawTitle?.let(translateText).orEmpty()
+        translateText(rawTitle)
     }
     val displayEpisodeTitle = remember(rawEpisodeTitle, cacheRevision, historyBooks, translatedMap[rawEpisodeTitle]) {
         translateText(rawEpisodeTitle)
@@ -176,7 +181,7 @@ fun VideoPlayerScreen(
             return
         }
         val candidates = buildList {
-            if (!rawTitle.isNullOrBlank()) add(rawTitle)
+            if (rawTitle.isNotBlank()) add(rawTitle)
             if (rawEpisodeTitle.isNotBlank()) add(rawEpisodeTitle)
             volumes.forEach { if (it.title.isNotBlank()) add(it.title) }
             episodes.forEach { if (it.title.isNotBlank()) add(it.title) }
@@ -186,7 +191,7 @@ fun VideoPlayerScreen(
             }
         }.distinct()
         candidates.forEach { text ->
-            val cached = if (rawTitle != null && text == rawTitle) {
+            val cached = if (text == rawTitle) {
                 BookTitleTranslator.resolveBookDisplayName(bookUrl, text).takeIf { it != text }
             } else {
                 BookTitleTranslator.getCached(text)
@@ -288,9 +293,18 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(stablePlayback) { if (!stablePlayback) controls = true }
-    LaunchedEffect(controls, stablePlayback, interaction, panel, more, hint, scrubbing) {
-        if (controls && stablePlayback && panel.isEmpty() && !more && hint == null && !scrubbing) {
+    LaunchedEffect(controls, stablePlayback, interaction, panel, more, hud, scrubbing) {
+        if (controls && stablePlayback && panel.isEmpty() && !more && hud == null && !scrubbing) {
             delay(2500); controls = false
+        }
+    }
+
+    fun flashHud(newHud: VideoHudState, durationMs: Long = 1000L) {
+        flashHudJob?.cancel()
+        hud = newHud
+        flashHudJob = scope.launch {
+            delay(durationMs)
+            if (hud == newHud) hud = null
         }
     }
 
@@ -440,13 +454,17 @@ fun VideoPlayerScreen(
                             else Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
                         )
                 ) {
-                    VideoGestureLayer(
+                    VideoGestureOverlay(
                         state = state,
                         mode = mode,
                         locked = locked,
                         enabled = panel.isEmpty() && !more,
                         onTap = { controls = !controls; interaction++ },
-                        onHint = { hint = it },
+                        onHudChange = {
+                            flashHudJob?.cancel()
+                            hud = it
+                        },
+                        onFlashHud = { flashHud(it) },
                     )
                     if (controls) {
                         if (!windowed) {
@@ -482,6 +500,14 @@ fun VideoPlayerScreen(
                                     Spacer(Modifier.weight(1f))
                                 }
                                 if (!locked) {
+                                    VideoTextAction(state.engineType.label) {
+                                        val nextEngine = state.engineType.other()
+                                        VideoPlaybackBridge.switchEngine(nextEngine, persist = true)
+                                        flashHud(VideoHudState.Toast("已切换至 ${nextEngine.label} 内核"))
+                                    }
+                                    if (state.audioTracks.size > 1 || state.subtitleTracks.isNotEmpty()) {
+                                        VideoTextAction("音轨") { panel = "tracks" }
+                                    }
                                     NgToolbarTranslateButton(
                                         isTranslating = isTranslating,
                                         onClick = ::translateVideoOnce,
@@ -517,16 +543,16 @@ fun VideoPlayerScreen(
                         }
 
                         if (!windowed || locked) {
-                            TextButton(
-                                onClick = {
+                            VideoLockButton(
+                                locked = locked,
+                                onToggle = {
                                     locked = !locked
                                     VideoPlay.lockCurScreen = locked
+                                    onLockChanged(locked)
                                     interaction++
+                                    flashHud(VideoHudState.Toast(if (locked) "已锁定屏幕与方向" else "已解锁"))
                                 },
-                                modifier = Modifier.align(Alignment.CenterStart),
-                            ) {
-                                Text(if (locked) "解锁" else "锁定", color = Color.White, fontSize = 12.sp)
-                            }
+                            )
                         }
 
                         if (!locked) {
@@ -577,7 +603,14 @@ fun VideoPlayerScreen(
                                         modifier = Modifier.size(40.dp),
                                     )
                                     Box(Modifier.weight(1f)) {
-                                        VideoProgress(state, { interaction++ }, { scrubbing = it })
+                                        VideoSeekBar(
+                                            state = state,
+                                            accentColor = primary,
+                                            skipIntroSec = skipIntroSec,
+                                            skipOutroSec = skipOutroSec,
+                                            onTouch = { interaction++ },
+                                            onScrubbing = { scrubbing = it },
+                                        )
                                     }
                                     if (windowed) {
                                         VideoIcon(
@@ -588,17 +621,17 @@ fun VideoPlayerScreen(
                                         )
                                     }
                                 }
-                                // 统一将倍速、竖屏（视频）、小窗等控制按钮放进视频播放控件底部操作栏中
+                                // 分层底部操作栏：窗口模式精简清爽（选集就在视频下方），全屏/沉浸模式展开完整追剧控制
                                 val hasDanmaku = VideoPlay.danmakuFile != null || !VideoPlay.danmakuStr.isNullOrBlank()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = if (windowed) Arrangement.SpaceEvenly else Arrangement.SpaceBetween,
                                 ) {
-                                    if (hasCatalog) {
+                                    if (!windowed && hasCatalog) {
                                         VideoTextAction("选集") { openEpisodes() }
                                     }
-                                    if (episodes.size > 1) {
+                                    if (!windowed && episodes.size > 1) {
                                         VideoTextAction("下一集") { VideoPlaybackBridge.next(1) }
                                     }
                                     VideoTextAction(
@@ -608,6 +641,14 @@ fun VideoPlayerScreen(
                                     VideoTextAction(
                                         text = if (aspectMode == VideoAspectMode.FIT) "比例" else aspectMode.label,
                                     ) { panel = "aspect" }
+                                    VideoTextAction(
+                                        text = when {
+                                            skipIntroSec > 0 && skipOutroSec > 0 -> "跳${skipIntroSec}/${skipOutroSec}s"
+                                            skipIntroSec > 0 -> "跳头${skipIntroSec}s"
+                                            skipOutroSec > 0 -> "跳尾${skipOutroSec}s"
+                                            else -> "片头尾"
+                                        },
+                                    ) { panel = "skip" }
                                     VideoTextAction(
                                         text = if (mode == VideoPresentation.IMMERSIVE) "窗口" else "竖屏",
                                     ) {
@@ -622,6 +663,7 @@ fun VideoPlayerScreen(
                                             VideoPlay.danmakuShow = danmaku
                                         }
                                     }
+                                    VideoTextAction("画中画") { onEnterPip() }
                                     VideoTextAction("小窗") { onAction(R.id.menu_float_window) }
                                     if (!windowed) {
                                         VideoIcon(
@@ -688,46 +730,28 @@ fun VideoPlayerScreen(
                     }
 
                     state.error?.let { error ->
-                        Column(
-                            Modifier
-                                .align(Alignment.Center)
-                                .widthIn(max = 360.dp)
-                                .padding(horizontal = 20.dp)
-                                .background(Color.Black.copy(alpha = .8f), RoundedCornerShape(12.dp))
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                "暂时无法播放",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                error,
-                                Modifier.padding(top = 6.dp),
-                                color = Color.White.copy(alpha = .8f),
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            VideoTextAction("重试") { VideoPlaybackBridge.retry() }
-                        }
-                    }
-                    hint?.let {
-                        Text(
-                            it,
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 64.dp)
-                                .background(Color.Black.copy(alpha = .6f), RoundedCornerShape(8.dp))
-                                .padding(12.dp, 6.dp),
-                            color = Color.White,
-                            fontSize = 14.sp,
+                        val nextEngine = state.engineType.other()
+                        VideoErrorOverlay(
+                            error = error,
+                            accentColor = primary,
+                            otherEngineLabel = nextEngine.label,
+                            onRetry = { VideoPlaybackBridge.retry() },
+                            onSwitchEngine = {
+                                VideoPlaybackBridge.switchEngine(nextEngine, persist = false)
+                                flashHud(VideoHudState.Toast("已切换至 ${nextEngine.label} 内核重试"))
+                            },
+                            onOpenExternal = { onAction(R.id.menu_open_other_video_player) },
                         )
                     }
+                    VideoOutroSkipBanner(
+                        countdownSec = state.outroCountdownSec,
+                        accentColor = primary,
+                        onCancel = {
+                            VideoPlaybackBridge.cancelOutroSkipForCurrentEpisode()
+                            flashHud(VideoHudState.Toast("已取消本集跳过片尾"))
+                        },
+                    )
+                    VideoHudOverlay(hud = hud, accentColor = primary)
                 }
             }
 
@@ -776,11 +800,7 @@ fun VideoPlayerScreen(
                                 },
                             )
                         } else {
-                            val displayIntroText = if (!translatedIntro.isNullOrBlank()) {
-                                translatedIntro!!
-                            } else {
-                                rawIntroText
-                            }
+                            val displayIntroText = translatedIntro?.takeIf { it.isNotBlank() } ?: rawIntroText
                             Text(
                                 text = displayIntroText.ifBlank { "暂无简介" },
                                 maxLines = if (expandedIntro) Int.MAX_VALUE else 3,
@@ -882,7 +902,25 @@ fun VideoPlayerScreen(
             episodeCacheKey = { VideoDownloadCache.cacheKey(VideoPlay.book, it, null) },
             onDownloadEpisode = ::triggerEpisodeDownload,
         )
-        "settings" -> VideoSettings { panel = "" }
+        "settings" -> VideoSettings {
+            skipIntroSec = VideoPlay.skipIntroSec
+            skipOutroSec = VideoPlay.skipOutroSec
+            panel = ""
+        }
+        "skip" -> VideoSkipSheet(
+            onSaved = { i, o ->
+                skipIntroSec = i
+                skipOutroSec = o
+            },
+            onDismiss = { panel = "" },
+        )
+        "tracks" -> VideoTrackSheet(
+            audioTracks = state.audioTracks,
+            subtitleTracks = state.subtitleTracks,
+            onSelectAudio = { VideoPlaybackBridge.selectAudioTrack(it) },
+            onSelectSubtitle = { VideoPlaybackBridge.selectSubtitleTrack(it) },
+            onDismiss = { panel = "" },
+        )
     }
 }
 
@@ -959,7 +997,7 @@ private fun rememberVideoLoadingNetSpeed(active: Boolean): State<String> {
             val elapsedMs = (now - lastTime).coerceAtLeast(1L)
             val deltaBytes = (curBytes - lastBytes).coerceAtLeast(0L)
             val speedBytesPerSec = (deltaBytes * 1000L / elapsedMs)
-                .coerceAtLeast(runCatching { VideoPlay.videoManager.netSpeed }.getOrDefault(0L))
+                .coerceAtLeast(runCatching { VideoPlaybackBridge.netSpeedBytesPerSec }.getOrDefault(0L))
             lastBytes = curBytes
             lastTime = now
             value = "${ConvertUtils.formatFileSize(speedBytesPerSec)}/s"
@@ -988,29 +1026,6 @@ private fun VideoTextAction(text: String, color: Color = Color.White, enabled: B
             fontSize = 13.sp,
             lineHeight = 16.sp,
         )
-    }
-}
-
-@Composable
-private fun VideoProgress(state: VideoPlaybackState, onTouch: () -> Unit, onScrubbing: (Boolean) -> Unit) {
-    DisposableEffect(Unit) { onDispose { onScrubbing(false) } }
-    var seeking by remember { mutableStateOf<Float?>(null) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(videoTime((seeking?.toLong() ?: state.position)), color = Color.White, fontSize = 11.sp)
-        NgSlider(
-            seeking ?: state.position.toFloat(),
-            { seeking = it; onScrubbing(true); onTouch() },
-            0f..state.duration.coerceAtLeast(1).toFloat(),
-            Modifier.weight(1f).padding(horizontal = 10.dp),
-            variant = NgSliderVariant.COMPACT,
-            enabled = state.duration > 0,
-            onValueChangeFinished = {
-                seeking?.let { VideoPlaybackBridge.seekTo(it.toLong()) }
-                seeking = null
-                onScrubbing(false)
-            },
-        )
-        Text(videoTime(state.duration), color = Color.White, fontSize = 11.sp)
     }
 }
 
@@ -1108,89 +1123,4 @@ private fun videoMoreItems() = buildList {
     item(R.id.menu_edit_source, R.string.edit_book_source, R.drawable.ic_edit)
     item(R.id.menu_log, R.string.log, R.drawable.ic_bug_report)
     item(R.id.menu_network_log, R.string.network_request_log, R.drawable.ic_network_check)
-}
-
-@Composable
-private fun VideoGestureLayer(
-    state: VideoPlaybackState,
-    mode: VideoPresentation,
-    locked: Boolean,
-    enabled: Boolean,
-    onTap: () -> Unit,
-    onHint: (String?) -> Unit,
-) {
-    val current by rememberUpdatedState(state)
-    val context = LocalContext.current
-    val canSwitchEpisode = VideoPlay.episodes.orEmpty().size > 1
-    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(locked, enabled) {
-                if (enabled) detectTapGestures(
-                    onTap = { onTap() },
-                    onDoubleTap = { if (!locked) VideoPlaybackBridge.toggle() },
-                    onLongPress = {
-                        if (!locked && current.playing) {
-                            VideoPlaybackBridge.speed(VideoPlay.longPressSpeed / 10f, temporary = true)
-                            onHint("${VideoPlay.longPressSpeed / 10f}×")
-                        }
-                    },
-                    onPress = {
-                        try {
-                            awaitRelease()
-                        } finally {
-                            VideoPlaybackBridge.restoreSpeed()
-                            onHint(null)
-                        }
-                    },
-                )
-            }
-            .pointerInput(mode, locked, enabled, canSwitchEpisode) {
-                if (locked || !enabled) return@pointerInput
-                var startX = 0f; var dx = 0f; var dy = 0f; var position = 0L; var axis = 0
-                var volume = 0; var brightness = .5f
-                val activity = context as? Activity
-                val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                detectDragGestures(
-                    onDragStart = {
-                        startX = it.x; dx = 0f; dy = 0f; axis = 0; position = current.position
-                        volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        brightness = activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0 } ?: .5f
-                    },
-                    onDrag = { change, amount ->
-                        change.consume(); dx += amount.x; dy += amount.y
-                        if (axis == 0) axis = if (abs(dx) > abs(dy)) 1 else 2
-                        if (axis == 1) {
-                            onHint(
-                                videoTime(
-                                    (position + dx / size.width * current.duration)
-                                        .toLong()
-                                        .coerceIn(0, current.duration.coerceAtLeast(0))
-                                )
-                            )
-                        } else if (mode == VideoPresentation.IMMERSIVE && canSwitchEpisode && startX in size.width * .2f..size.width * .8f) {
-                            onHint(if (dy < 0) "下一集" else "上一集")
-                        } else if (startX > size.width / 2) {
-                            val target = (volume - dy / size.height * maxVolume).toInt().coerceIn(0, maxVolume)
-                            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                            onHint("音量 ${(target * 100 / maxVolume.coerceAtLeast(1))}%")
-                        } else {
-                            val target = (brightness - dy / size.height).coerceIn(.01f, 1f)
-                            activity?.window?.let { it.attributes = it.attributes.apply { screenBrightness = target } }
-                            onHint("亮度 ${(target * 100).toInt()}%")
-                        }
-                    },
-                    onDragCancel = { onHint(null) },
-                    onDragEnd = {
-                        if (axis == 1) {
-                            VideoPlaybackBridge.seekTo((position + dx / size.width * current.duration).toLong())
-                        } else if (mode == VideoPresentation.IMMERSIVE && canSwitchEpisode && startX in size.width * .2f..size.width * .8f && abs(dy) >= 64.dp.toPx()) {
-                            VideoPlaybackBridge.next(if (dy < 0) 1 else -1)
-                        }
-                        onHint(null)
-                    },
-                )
-            }
-    )
 }

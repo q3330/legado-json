@@ -8,7 +8,6 @@ import io.legado.app.R
 import io.legado.app.base.BaseFragment
 import io.legado.app.ui.book.toc.rule.TxtTocRuleActivity
 import io.legado.app.ui.config.translate.CategoryDictionaryActivity
-import io.legado.app.ui.config.translate.TranslateConfigActivity
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.dict.rule.DictRuleActivity
 import io.legado.app.ui.replace.ReplaceRuleActivity
@@ -28,7 +27,6 @@ class RuleConfigMenuFragment : BaseFragment(R.layout.fragment_rule_config_menu) 
                         onOpenTxtTocRules = { startActivity<TxtTocRuleActivity>() },
                         onOpenReplaceRules = { startActivity<ReplaceRuleActivity>() },
                         onOpenDictRules = { startActivity<DictRuleActivity>() },
-                        onOpenTranslateConfig = { startActivity<TranslateConfigActivity>() },
                         onOpenCategoryDictionary = { startActivity<CategoryDictionaryActivity>() },
                     )
                 }

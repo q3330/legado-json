@@ -46,8 +46,23 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
     var auto by remember { mutableStateOf(VideoPlay.autoPlay) }
     var full by remember { mutableStateOf(VideoPlay.startFull) }
     var progress by remember { mutableStateOf(VideoPlay.fullBottomProgressBar) }
+    var autoFallback by remember { mutableStateOf(VideoPlay.autoFallbackIjk) }
+    var engineName by remember { mutableStateOf(VideoPlay.preferredEngine) }
     var speed by remember { mutableIntStateOf(VideoPlay.longPressSpeed) }
+    var skipIntro by remember { mutableIntStateOf(VideoPlay.skipIntroSec) }
+    var skipOutro by remember { mutableIntStateOf(VideoPlay.skipOutroSec) }
     var picker by rememberSaveable { mutableStateOf(false) }
+    var showSkip by rememberSaveable { mutableStateOf(false) }
+    if (showSkip) {
+        VideoSkipSheet(
+            onSaved = { i, o ->
+                skipIntro = i
+                skipOutro = o
+            },
+            onDismiss = { showSkip = false },
+        )
+        return
+    }
     Dialog({ if (picker) picker = false else onDismiss() }) {
         if (picker) VideoHoldSpeedPicker(speed, { picker = false }) {
             speed = it; VideoPlay.longPressSpeed = it; picker = false
@@ -58,10 +73,34 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
                     VideoSettingCheck(stringResource(R.string.auto_play), auto) { auto = it; VideoPlay.autoPlay = it }
                     if (auto) VideoSettingCheck(stringResource(R.string.start_full), full) { full = it; VideoPlay.startFull = it }
                     VideoSettingCheck(stringResource(R.string.full_bottom_progress), progress) { progress = it; VideoPlay.fullBottomProgressBar = it }
+                    VideoSettingCheck("Media3 解码失败自动切换 IJKPlayer", autoFallback) {
+                        autoFallback = it
+                        VideoPlay.autoFallbackIjk = it
+                    }
+                    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) {
+                        val next = io.legado.app.help.video.VideoEngineType.fromName(engineName).other()
+                        engineName = next.name
+                        io.legado.app.help.gsyVideo.VideoPlaybackBridge.switchEngine(next, persist = true)
+                    }, contentAlignment = Alignment.CenterStart) {
+                        val currentLabel = io.legado.app.help.video.VideoEngineType.fromName(engineName).label
+                        Text(
+                            text = "播放内核：$currentLabel（点击切换）",
+                            color = Color(NgTheme.colors.onSurface),
+                            fontSize = 16.sp,
+                        )
+                    }
                     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { picker = true },
                         contentAlignment = Alignment.CenterStart) {
                         Text(stringResource(R.string.press_speed_summary, speed / 10f),
                             color = Color(NgTheme.colors.onSurface), fontSize = 16.sp)
+                    }
+                    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { showSkip = true },
+                        contentAlignment = Alignment.CenterStart) {
+                        Text(
+                            text = "跳过片头 / 片尾：${skipIntro}s / ${skipOutro}s",
+                            color = Color(NgTheme.colors.onSurface),
+                            fontSize = 16.sp,
+                        )
                     }
                 }
             }

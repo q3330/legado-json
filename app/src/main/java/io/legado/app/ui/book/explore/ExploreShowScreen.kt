@@ -324,7 +324,24 @@ internal fun ExploreShowContentCard(
     val categoryVisibility = remember { MutableTransitionState(false) }
     categoryVisibility.targetState = categoriesExpanded
     val categoryPanelVisible = categoryVisibility.currentState || categoryVisibility.targetState
-    BackHandler(enabled = categoriesExpanded) { onCategoriesExpandedChange(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var browserMode by remember(sourceUrlKey) { mutableStateOf(false) }
+    var browserCurrentUrl by remember(sourceUrlKey) { mutableStateOf(sourceUrlKey) }
+    val exitBrowserAndSave: () -> Unit = {
+        val src = state.source
+        if (src != null) {
+            val saved = io.legado.app.ui.login.captureSourceCookiesFromWebView(src, browserCurrentUrl)
+            android.widget.Toast.makeText(
+                context,
+                if (saved) "已保存 Cookie，正在刷新…" else "已退出浏览器",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+        browserMode = false
+        onRefresh?.invoke()
+    }
+    BackHandler(enabled = browserMode) { exitBrowserAndSave() }
+    BackHandler(enabled = categoriesExpanded && !browserMode) { onCategoriesExpandedChange(false) }
     val selectKind: (ExploreKind) -> Unit = { kind ->
         onSelectKind(kind)
         onCategoriesExpandedChange(false)
@@ -381,6 +398,19 @@ internal fun ExploreShowContentCard(
                     onNext = { navigate(currentPage + 1) },
                     onRefresh = onRefresh,
                     isRefreshing = isRefreshing,
+                    browserMode = browserMode,
+                    onToggleBrowser = if (state.source != null && sourceUrlKey.startsWith("http", ignoreCase = true)) {
+                        {
+                            if (browserMode) {
+                                exitBrowserAndSave()
+                            } else {
+                                browserCurrentUrl = sourceUrlKey
+                                browserMode = true
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     onLayoutModeChange = onLayoutModeChange
                 )
                 HorizontalDivider(
@@ -390,6 +420,15 @@ internal fun ExploreShowContentCard(
                 )
             }
 
+            if (browserMode && state.source != null) {
+                io.legado.app.ui.login.SourceVerifyBrowserPanel(
+                    source = state.source,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    onCurrentUrlChange = { browserCurrentUrl = it },
+                )
+            } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
@@ -499,6 +538,7 @@ internal fun ExploreShowContentCard(
                         }
                     }
                 }
+            }
             }
         }
         if (categoryPanelVisible) {
@@ -798,7 +838,8 @@ private fun ExploreShowTopBar(
             )
             Spacer(Modifier.width(2.dp))
             ExploreToolbarButton(
-                iconRes = R.drawable.ic_grid_menu,
+                iconRes = R.drawable.ic_screen,
+                iconSize = 15.dp,
                 description = stringResource(if (categoriesExpanded)
                     R.string.explore_hide_categories else R.string.explore_show_categories),
                 tint = if (categoriesExpanded) Color(NgTheme.colors.primary) else contentColor,
@@ -819,7 +860,8 @@ internal fun ExploreToolbarButton(
     description: String,
     tint: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 18.dp,
 ) {
     Box(
         modifier = modifier
@@ -831,7 +873,7 @@ internal fun ExploreToolbarButton(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = description,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(iconSize),
             tint = tint
         )
     }
@@ -1076,6 +1118,8 @@ internal fun ExploreContentToolbar(
     onNext: () -> Unit = {},
     onRefresh: (() -> Unit)? = null,
     isRefreshing: Boolean = false,
+    browserMode: Boolean = false,
+    onToggleBrowser: (() -> Unit)? = null,
     onLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
     showPagination: Boolean = true,
     trailingSummary: String? = null,
@@ -1142,6 +1186,15 @@ internal fun ExploreContentToolbar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (onToggleBrowser != null) {
+            ExploreLayoutButton(
+                selected = browserMode,
+                iconRes = R.drawable.ic_web_outline,
+                description = if (browserMode) "退出浏览器并保存Cookie" else "内置浏览器验证",
+                onClick = onToggleBrowser,
+            )
+            Spacer(Modifier.width(2.dp))
         }
         if (onRefresh != null) {
             if (isRefreshing) {

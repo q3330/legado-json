@@ -28,6 +28,7 @@ internal enum class MangaAction {
 }
 internal enum class MangaSetting {
     MODE, LAYOUT, DIRECTION, EFFECT, BOOK_STYLE, AUTO, INTERVAL, SPEED, SCALE, CLICK, PRELOAD, HINTS,
+    SKIP_HEAD, SKIP_TAIL,
     COLOR, THRESHOLD, BRIGHTNESS, RED, GREEN, BLUE, ALPHA,
     FOOTER, FOOTER_LEFT, FOOTER_MIDDLE, FOOTER_RIGHT, CATALOG_STYLE,
 }
@@ -71,6 +72,8 @@ internal class MangaReaderState {
     var externalModal by mutableStateOf(false)
     var preload by mutableIntStateOf(AppConfig.mangaPreDownloadNum.coerceAtLeast(0))
     var chapterHints by mutableStateOf(!AppConfig.hideMangaTitle)
+    var skipHead by mutableIntStateOf(0)
+    var skipTail by mutableIntStateOf(0)
     var colorMode by mutableStateOf(when {
         AppConfig.enableMangaEInk -> MangaColorMode.INK
         AppConfig.enableMangaGray -> MangaColorMode.GRAY
@@ -87,6 +90,7 @@ internal class MangaReaderState {
     var tailMessage by mutableStateOf("加载中")
     var tailLoading by mutableStateOf(true)
     var tailRetry by mutableStateOf(false)
+    var hasNextChapter by mutableStateOf(true)
     var jumpIndex by mutableIntStateOf(0)
     var jumpRevision by mutableIntStateOf(0)
     var turnDirection by mutableIntStateOf(1)

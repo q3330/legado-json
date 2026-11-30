@@ -249,7 +249,8 @@ internal fun ExploreTopBar(
                 modifier = Modifier.onGloballyPositioned {
                     onCategoryAnchorPosition(it.boundsInRoot().center.x)
                 },
-                icon = painterResource(R.drawable.ic_grid_menu),
+                icon = painterResource(R.drawable.ic_screen),
+                iconSize = 15.dp,
                 tint = if (categoriesExpanded) Color(NgTheme.colors.primary) else null,
             )
         }

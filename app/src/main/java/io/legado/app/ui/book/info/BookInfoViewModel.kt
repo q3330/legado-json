@@ -24,6 +24,7 @@ import io.legado.app.data.entities.SearchBook
 import io.legado.app.exception.NoBooksDirException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.BrowseHistoryStore
 import io.legado.app.help.book.addType
 import io.legado.app.help.book.getExportFileName
 import io.legado.app.help.book.isAudio
@@ -176,6 +177,7 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             val book = saved
                 ?: bookUrl.takeIf(String::isNotBlank)?.let { appDb.searchBookDao.getSearchBook(it)?.toBook() }
                 ?: appDb.searchBookDao.getFirstByNameAuthor(name, author)?.toBook()
+                ?: BrowseHistoryStore.findBook(bookUrl, name, author)
                 ?: throw NoStackTraceException("未找到书籍")
             val source = if (book.isLocal) null else appDb.bookSourceDao.getBookSource(book.origin)
             ResolvedBook(book, saved != null && !saved.isNotShelf, source)
@@ -212,6 +214,9 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             webFiles.clear()
         }
         updateDisplayedBook(book)
+        if (!request.inBookshelf) {
+            BrowseHistoryStore.recordBook(book, resolved.source, touchTimestamp = true)
+        }
         upCoverByRule(book, request)
         if (book.tocUrl.isEmpty() && !book.isLocal) {
             loadBookInfoForRequest(book, true, request.inBookshelf, request.scope, request)
@@ -246,6 +251,8 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                 updateDisplayedBook(updated)
                 if (request.inBookshelf) {
                     saveBook(updated)
+                } else {
+                    BrowseHistoryStore.recordBook(updated, request.bookSource, touchTimestamp = false)
                 }
             }
         }
@@ -381,7 +388,7 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
         }
         otherWorksLoadingData.value = true
         val blockDialogs = background ||
-            context.getPrefBoolean(PreferKey.searchBlockSourceDialogs)
+            context.getPrefBoolean(PreferKey.searchBlockSourceDialogs, true)
         var coroutine: Coroutine<List<SearchBook>>? = null
         coroutine = execute(context = IO + SourceInteractionPolicy(blockDialogs)) {
             context.putPrefLong(otherWorksLastCheckKey(requestKey), System.currentTimeMillis())
@@ -672,6 +679,9 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                         webFiles.clear()
                     }
                     mutableBookInfo.value = snapshot
+                    if (!request.inBookshelf) {
+                        BrowseHistoryStore.recordBook(snapshot.book, request.bookSource, touchTimestamp = false)
+                    }
                 }
             }
         }.onError {
@@ -955,6 +965,7 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                     AudioPlay.book = book
                 }
                 book.save()
+                BrowseHistoryStore.removeByBook(book.bookUrl, book.name, book.author)
                 SourceCallBack.callBackBook(SourceCallBack.ADD_BOOK_SHELF, source, book)
                 request.loadedChapters.forBook(book.bookUrl, displayedChapters)?.let {
                     appDb.bookChapterDao.insert(*it.toTypedArray())

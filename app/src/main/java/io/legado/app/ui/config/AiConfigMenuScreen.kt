@@ -18,12 +18,14 @@ import io.legado.app.ui.design.components.compose.NgSettingsItem
 
 internal data class AiConfigMenuScreenState(
     val providerSummary: String = "",
+    val localModelSummary: String = "",
     val skillSummary: String = "",
     val chatEntryStyle: AiChatEntryStyle = AiChatEntryStyle.NONE,
     val installedPets: List<PetChoice> = emptyList(),
     val purifySummary: String = "",
     val assistantSummary: String = "",
-    val readAloudSummary: String = ""
+    val readAloudSummary: String = "",
+    val translateSummary: String = "",
 )
 
 @Composable
@@ -48,6 +50,12 @@ internal fun AiConfigMenuScreen(
                 summary = state.providerSummary,
                 iconRes = R.drawable.ic_cfg_web,
                 onClick = { onOpenPage(AiConfigFragment.PAGE_PROVIDERS) }
+            )
+            AiConfigMenuEntry(
+                title = "本地模型",
+                summary = state.localModelSummary,
+                iconRes = R.drawable.ic_ai,
+                onClick = { onOpenPage(AiConfigFragment.PAGE_LOCAL_MODELS) }
             )
             AiConfigMenuEntry(
                 title = stringResource(R.string.ai_prompt_menu),
@@ -78,6 +86,12 @@ internal fun AiConfigMenuScreen(
                 summary = state.readAloudSummary,
                 iconRes = R.drawable.ic_ai_capability_tts,
                 onClick = { onOpenPage(AiConfigFragment.PAGE_READ_ALOUD) }
+            )
+            AiConfigMenuEntry(
+                title = "AI翻译",
+                summary = state.translateSummary,
+                iconRes = R.drawable.ic_translate,
+                onClick = { onOpenPage(AiConfigFragment.PAGE_TRANSLATE) }
             )
         }
     }

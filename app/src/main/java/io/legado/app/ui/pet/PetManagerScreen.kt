@@ -58,6 +58,7 @@ private const val PET_MENU_GET = 2
 internal fun PetLocalRecord.displayName() = manifest?.name ?: id
 internal fun PetLocalRecord.versionLabel() = info?.versionName ?: manifest?.versionCode?.toString() ?: "未知版本"
 internal fun PetLocalRecord.originLabel() = when (origin?.channel) {
+    "builtin" -> "内置"
     "resource" -> "资源库"
     "local" -> "本地导入"
     else -> "本地安装"
@@ -241,18 +242,22 @@ private fun PetRow(pet: PetLocalRecord, state: PetManagerState, onDetail: () -> 
             PetUseAction(active = active,
                 enabled = state.canUseFromCard(pet.status),
                 selectedWhileDisabled = state.selectedId == pet.id && !state.enabled, onUse = onUse)
-            Box {
-                IconButton(onClick = { menu = true }, enabled = !state.busy, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.MoreVert, "${pet.displayName()}更多操作", tint = Color(NgTheme.colors.onSurface))
-                }
-                NgExpandableActionMenu(expanded = menu, onDismissRequest = { menu = false },
-                    items = listOf(
-                        NgExpandableActionMenuItem(1, 0, 0, title = "从文件更新"),
+            if (pet.origin?.channel == "builtin") {
+                Spacer(Modifier.width(48.dp))
+            } else {
+                Box {
+                    IconButton(onClick = { menu = true }, enabled = !state.busy, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.MoreVert, "${pet.displayName()}更多操作", tint = Color(NgTheme.colors.onSurface))
+                    }
+                    NgExpandableActionMenu(expanded = menu, onDismissRequest = { menu = false },
+                        items = listOf(
+                            NgExpandableActionMenuItem(1, 0, 0, title = "从文件更新"),
                         NgExpandableActionMenuItem(2, 0, 0, title = "导出 ZIP", enabled = pet.status != PetLocalStatus.MISSING),
                         NgExpandableActionMenuItem(3, 0, 0, title = "重新加载", enabled = active),
                         NgExpandableActionMenuItem(4, 0, 0, title = "复制诊断"),
                         NgExpandableActionMenuItem(5, 0, 0, title = "卸载", danger = true),
                     ), onItemClick = { menu = false; onAction(it.itemId) })
+                }
             }
         }
     }
@@ -427,7 +432,11 @@ private fun PetDetailDialog(
     var technical by rememberSaveable(pet.id) { mutableStateOf(false) }
     Dialog(onDismissRequest = dismiss) {
         NgDialog(title = pet.displayName(), actions = {
-            PetButton("卸载", uninstall, Modifier.weight(1f), primary = false, enabled = !state.busy)
+            if (pet.origin?.channel == "builtin") {
+                PetButton("关闭", dismiss, Modifier.weight(1f), primary = false)
+            } else {
+                PetButton("卸载", uninstall, Modifier.weight(1f), primary = false, enabled = !state.busy)
+            }
             PetButton("使用", { use(useRequestId) }, Modifier.weight(1f),
                 enabled = state.canUseFromDetail(pet.status))
         }) {

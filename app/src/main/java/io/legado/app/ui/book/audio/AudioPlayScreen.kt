@@ -107,7 +107,6 @@ internal data class AudioPlayerUiState(
     val playMode: AudioPlay.PlayMode = AudioPlay.PlayMode.LIST_END_STOP,
     val canPrevious: Boolean = false,
     val canNext: Boolean = false,
-    val showExitConfirmation: Boolean = false,
     val motionSettings: ListeningMotionSettings = ListeningMotionSettings(),
     val displaySettings: ReadAloudPlayerDisplaySettings = ReadAloudPlayerDisplaySettings(),
 )
@@ -131,9 +130,6 @@ internal sealed interface AudioPlayerAction {
     data class SeekPreview(val position: Int) : AudioPlayerAction
     data object SeekFinished : AudioPlayerAction
     data class SeekFromLyric(val position: Int) : AudioPlayerAction
-    data object ExitDialogDismiss : AudioPlayerAction
-    data object AddToShelf : AudioPlayerAction
-    data object DiscardAndExit : AudioPlayerAction
 }
 
 @Composable
@@ -181,14 +177,6 @@ internal fun AudioPlayScreen(
             onClose = { onAction(AudioPlayerAction.Close) },
             onOpenBgm = { onAction(AudioPlayerAction.BackgroundMusic) },
         )
-        if (state.showExitConfirmation) {
-            AudioExitConfirmationDialog(
-                bookName = state.bookName,
-                onDismiss = { onAction(AudioPlayerAction.ExitDialogDismiss) },
-                onAddToShelf = { onAction(AudioPlayerAction.AddToShelf) },
-                onDiscard = { onAction(AudioPlayerAction.DiscardAndExit) },
-            )
-        }
     }
 }
 
@@ -821,56 +809,6 @@ private fun AudioLyricView(
         },
         modifier = modifier,
     )
-}
-
-@Composable
-private fun AudioExitConfirmationDialog(
-    bookName: String,
-    onDismiss: () -> Unit,
-    onAddToShelf: () -> Unit,
-    onDiscard: () -> Unit,
-) {
-    val playerSnapshot = NgTheme.snapshot
-    // NgDialog 的卡片背景读取日夜资源，前景必须选择相同的明暗分支。
-    val isNightMode = LocalConfiguration.current.isNightMode
-    val dialogSnapshot = remember(playerSnapshot, isNightMode) {
-        if (isNightMode) playerSnapshot else ListeningCoverTheme.drawerSnapshot(playerSnapshot)
-    }
-    NgAppTheme(snapshot = dialogSnapshot, updateSystemBars = false) {
-        Dialog(onDismissRequest = onDismiss) {
-            NgDialog(
-                title = stringResource(R.string.add_to_bookshelf),
-                variant = NgDialogVariant.CONFIRMATION,
-                actions = {
-                    NgButton(
-                        onClick = onDiscard,
-                        modifier = Modifier
-                            .width(84.dp)
-                            .height(42.dp),
-                        variant = NgButtonVariant.OUTLINE,
-                    ) {
-                        Text(stringResource(R.string.no), fontSize = 15.sp)
-                    }
-                    NgButton(
-                        onClick = onAddToShelf,
-                        modifier = Modifier
-                            .width(84.dp)
-                            .height(42.dp),
-                    ) {
-                        Text(stringResource(R.string.ok), fontSize = 15.sp)
-                    }
-                },
-            ) {
-                Text(
-                    text = stringResource(R.string.check_add_bookshelf, bookName),
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color(NgTheme.colors.onSurfaceVariant),
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                )
-            }
-        }
-    }
 }
 
 @Composable

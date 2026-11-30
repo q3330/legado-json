@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.os.Build
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -60,6 +61,8 @@ object WebViewPool {
             createNewWebView() // 创建新实例
         }
         pooledWebView.realWebView.clearKnownJavascriptInterfaces()
+        pooledWebView.realWebView.onResume()
+        CookieManager.getInstance().setAcceptThirdPartyCookies(pooledWebView.realWebView, true)
         pooledWebView.upContext(context).apply {
             realWebView.settings.setDarkeningAllowed(AppConfig.isNightTheme) //设置是否夜间
             isInUse = true
@@ -161,6 +164,7 @@ object WebViewPool {
             displayZoomControls = false
             textZoom = 100
         }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
     }
 
     // 定时清理闲置过久的WebView

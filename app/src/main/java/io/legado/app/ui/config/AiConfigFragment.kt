@@ -47,6 +47,8 @@ import io.legado.app.help.ai.AiSkillRegistry
 import io.legado.app.help.ai.AiSkillScope
 import io.legado.app.help.ai.aiProviderHost
 import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.translate.LocalHyMtModelManager
+import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.ui.code.CodeEditActivity
 import io.legado.app.ui.design.components.NgStatusTagSpec
 import io.legado.app.ui.design.components.NgStatusTagStyle
@@ -57,10 +59,14 @@ import io.legado.app.ui.design.components.compose.NgListState
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.widget.dialog.CodeDialog
 import io.legado.app.ui.widget.dialog.createNgBottomDrawerComposeHost
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.dp
 import io.legado.app.ui.widget.dialog.applyNgWindow
 import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.utils.SelectFileContract
 import io.legado.app.utils.hideSoftInput
+import io.legado.app.utils.openUrl
 import io.legado.app.utils.share
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.showWithAppNavigationBarVisibility
@@ -81,10 +87,12 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     companion object {
         const val EXTRA_INITIAL_PAGE = "initialPage"
         const val PAGE_PROVIDERS = "providers"
+        const val PAGE_LOCAL_MODELS = "localModels"
         const val PAGE_PROMPTS = "prompts"
         const val PAGE_PURIFY = "purify"
         const val PAGE_READ_ALOUD = "readAloud"
         const val PAGE_ASSISTANT = "assistant"
+        const val PAGE_TRANSLATE = "translate"
         private const val ARG_INITIAL_PAGE = "initialPage"
         private const val ARG_RETURN_TO_MENU = "returnToMenu"
         private const val MENU_EXPORT_SKILL = 0x4E470114
@@ -102,13 +110,15 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     private enum class Page {
         MAIN,
         PROVIDERS,
+        LOCAL_MODELS,
         DETAIL,
         PROMPTS,
         PROMPT_DETAIL,
         PURIFY_MODEL_SETTINGS,
         READ_ALOUD_MODEL_SETTINGS,
         ASSISTANT_MODEL_SETTINGS,
-        PURIFY_SETTINGS
+        PURIFY_SETTINGS,
+        TRANSLATE_SETTINGS,
     }
 
     private enum class SkillCreationSource(
@@ -180,6 +190,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         AiAssistantModelSettingsScreenState()
     )
     private var purifySettingsScreenState by mutableStateOf(AiPurifySettingsScreenState())
+    private var translateSettingsScreenState by mutableStateOf(AiTranslateSettingsScreenState())
     private var showDisabledProviders = LocalConfig.aiProviderListShowDisabled
     private var modelSearchQuery: String = ""
     private var providerDetailTab = ProviderDetailTab.CONFIG
@@ -192,6 +203,32 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     private var entryPage = Page.MAIN
     private var returnToMenuOnEntryBack = false
     private val balanceNumberFormat by lazy { DecimalFormat("0.####") }
+    private val importLocalGgufLauncher = registerForActivityResult(
+        SelectFileContract()
+    ) { uri ->
+        uri ?: return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            Toast.makeText(requireContext(), "正在导入本地 GGUF 模型…", Toast.LENGTH_SHORT).show()
+            val result = withContext(Dispatchers.IO) {
+                LocalHyMtModelManager.importAnyGgufFile(requireContext(), uri)
+            }
+            if (view == null) return@launch
+            result.fold(
+                onSuccess = { spec ->
+                    Toast.makeText(requireContext(), "已导入本地模型：${spec.name}", Toast.LENGTH_SHORT).show()
+                    refreshMain()
+                    refreshTranslateSettings()
+                },
+                onFailure = { err ->
+                    Toast.makeText(
+                        requireContext(),
+                        "导入失败：${err.localizedMessage ?: err.javaClass.simpleName}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            )
+        }
+    }
     private val importSkillFileLauncher = registerForActivityResult(
         SelectFileContract()
     ) { uri ->
@@ -218,18 +255,22 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         returnToMenuOnEntryBack = arguments?.getBoolean(ARG_RETURN_TO_MENU) == true
         entryPage = when (initialPage) {
             PAGE_PROVIDERS -> Page.PROVIDERS
+            PAGE_LOCAL_MODELS -> Page.LOCAL_MODELS
             PAGE_PROMPTS -> Page.PROMPTS
             PAGE_PURIFY -> Page.PURIFY_MODEL_SETTINGS
             PAGE_READ_ALOUD -> Page.READ_ALOUD_MODEL_SETTINGS
             PAGE_ASSISTANT -> Page.ASSISTANT_MODEL_SETTINGS
+            PAGE_TRANSLATE -> Page.TRANSLATE_SETTINGS
             else -> Page.MAIN
         }
         when (entryPage) {
             Page.PROVIDERS -> showProviderList()
+            Page.LOCAL_MODELS -> showLocalModels()
             Page.PROMPTS -> showPromptList()
             Page.PURIFY_MODEL_SETTINGS -> showPurifyModelSettings()
             Page.READ_ALOUD_MODEL_SETTINGS -> showReadAloudModelSettings()
             Page.ASSISTANT_MODEL_SETTINGS -> showAssistantModelSettings()
+            Page.TRANSLATE_SETTINGS -> showTranslateSettings()
             else -> showMain()
         }
         if (arguments?.containsKey(ARG_INITIAL_PAGE) != true && initialPage != null) {
@@ -304,6 +345,8 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             binding.composeReadAloudModelSettings.isVisible -> Page.READ_ALOUD_MODEL_SETTINGS
             binding.composePurifyModelSettings.isVisible -> Page.PURIFY_MODEL_SETTINGS
             binding.composePurifySettings.isVisible -> Page.PURIFY_SETTINGS
+            binding.composeLocalModels.isVisible -> Page.LOCAL_MODELS
+            binding.composeTranslateSettings.isVisible -> Page.TRANSLATE_SETTINGS
             binding.composeProviders.isVisible -> Page.PROVIDERS
             else -> Page.MAIN
         }
@@ -314,21 +357,25 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             Page.DETAIL -> showProviderList()
             Page.PROMPT_DETAIL -> showPromptList()
             Page.PROVIDERS -> showMain()
+            Page.LOCAL_MODELS -> showMain()
             Page.PROMPTS -> showMain()
             Page.PURIFY_MODEL_SETTINGS -> showMain()
             Page.READ_ALOUD_MODEL_SETTINGS -> showMain()
             Page.ASSISTANT_MODEL_SETTINGS -> showMain()
             Page.PURIFY_SETTINGS -> showPurifyModelSettings()
+            Page.TRANSLATE_SETTINGS -> showMain()
             Page.MAIN -> Unit
         }
     }
 
     internal fun usesFloatingSettingsTitleBar(): Boolean = when (currentPage) {
         Page.MAIN,
+        Page.LOCAL_MODELS,
         Page.PURIFY_MODEL_SETTINGS,
         Page.READ_ALOUD_MODEL_SETTINGS,
         Page.ASSISTANT_MODEL_SETTINGS,
-        Page.PURIFY_SETTINGS -> true
+        Page.PURIFY_SETTINGS,
+        Page.TRANSLATE_SETTINGS -> true
         else -> false
     }
 
@@ -489,6 +536,25 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         refreshPurifySettings()
     }
 
+    private fun showLocalModels() {
+        currentPage = Page.LOCAL_MODELS
+        setFeatureComposePage(Page.LOCAL_MODELS)
+        currentProviderId = null
+        currentSkill = null
+        currentPrompt = null
+        setPageTitle("本地模型")
+    }
+
+    private fun showTranslateSettings() {
+        currentPage = Page.TRANSLATE_SETTINGS
+        setFeatureComposePage(Page.TRANSLATE_SETTINGS)
+        currentProviderId = null
+        currentSkill = null
+        currentPrompt = null
+        setPageTitle("AI翻译")
+        refreshTranslateSettings()
+    }
+
     private fun setFeatureComposePage(page: Page?) {
         binding.composeAiMain.isVisible = page == Page.MAIN
         binding.composeProviders.isVisible = page == Page.PROVIDERS
@@ -499,6 +565,8 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         binding.composeReadAloudModelSettings.isVisible = page == Page.READ_ALOUD_MODEL_SETTINGS
         binding.composeAssistantModelSettings.isVisible = page == Page.ASSISTANT_MODEL_SETTINGS
         binding.composePurifySettings.isVisible = page == Page.PURIFY_SETTINGS
+        binding.composeLocalModels.isVisible = page == Page.LOCAL_MODELS
+        binding.composeTranslateSettings.isVisible = page == Page.TRANSLATE_SETTINGS
         activity?.findViewById<TitleBar>(R.id.title_bar)
             ?.setTemporarySolidSurface(page == Page.PROMPT_DETAIL)
     }
@@ -507,6 +575,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         when (currentPage) {
             Page.MAIN -> refreshMain()
             Page.PROVIDERS -> refreshProviders()
+            Page.LOCAL_MODELS -> Unit
             Page.DETAIL -> refreshCurrentDetail()
             Page.PROMPTS -> refreshPrompts()
             Page.PROMPT_DETAIL -> refreshPromptDetail()
@@ -514,6 +583,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             Page.READ_ALOUD_MODEL_SETTINGS -> refreshModelSettings()
             Page.ASSISTANT_MODEL_SETTINGS -> refreshModelSettings()
             Page.PURIFY_SETTINGS -> refreshPurifySettings()
+            Page.TRANSLATE_SETTINGS -> refreshTranslateSettings()
         }
     }
 
@@ -573,14 +643,21 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     }
 
     private fun refreshMain() {
-        val providers = AiProviderStore.providers()
+        val remoteProviders = AiProviderStore.providers()
+        val providers = AiProviderStore.providersWithLocal()
+        val installedLocalCount = LocalHyMtModelManager.installedModels().size
         refreshSkillSummary()
         refreshAiMemorySummary()
         aiMenuScreenState = AiConfigMenuScreenState(
             providerSummary = getString(
                 R.string.ai_provider_menu_summary,
-                providers.size.toString(),
+                remoteProviders.size.toString(),
             ),
+            localModelSummary = if (installedLocalCount > 0) {
+                "已就绪 $installedLocalCount 个端侧 GGUF 模型"
+            } else {
+                "导入或下载本地 GGUF 模型供离线使用"
+            },
             skillSummary = aiMenuScreenState.skillSummary,
             chatEntryStyle = AiConfig.chatEntryStyle,
             installedPets = PetPluginStore.installedChoices(),
@@ -599,7 +676,57 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                 readAloudStoryboardModelSummaryText(providers),
                 readAloudStoryboardReasoningSummaryText(providers),
             ),
+            translateSummary = translateMenuSummaryText(providers),
         )
+    }
+
+    private fun refreshTranslateSettings() {
+        val providers = AiProviderStore.providersWithLocal()
+        translateSettingsScreenState = AiTranslateSettingsScreenState(
+            enabled = TranslateConfig.enabled,
+            targetLang = TranslateConfig.targetLang,
+            modelSummary = translateModelSummaryText(providers),
+            googleFallbackEnabled = TranslateConfig.googleFallbackEnabled,
+        )
+    }
+
+    private fun translateMenuSummaryText(providers: List<AiProviderSetting>): String {
+        if (!TranslateConfig.enabled) return "已关闭"
+        val selected = selectedTranslateModel(providers)
+        val modelLabel = selected?.model?.displayName()
+            ?: if (TranslateConfig.googleFallbackEnabled) "Google 兜底" else "未选择模型"
+        val fallbackLabel = if (TranslateConfig.googleFallbackEnabled) " · Google 兜底" else ""
+        return "${TranslateConfig.targetLangSpec().label} · $modelLabel$fallbackLabel"
+    }
+
+    private fun translateModelSummaryText(providers: List<AiProviderSetting>? = null): String {
+        val selected = selectedTranslateModel(providers)
+        return when {
+            selected == null && AiConfig.translateModelId.isBlank() ->
+                if (TranslateConfig.googleFallbackEnabled) "未选择（仅使用 Google 翻译兜底）" else "未选择翻译模型"
+            selected == null -> "所选模型不可用（请重新选择）"
+            else -> getString(
+                R.string.ai_purify_model_selected_summary,
+                selected.model.displayName(),
+                selected.provider.name
+            )
+        }
+    }
+
+    private fun selectedTranslateModel(
+        providers: List<AiProviderSetting>? = null
+    ): PurifyModelOption? {
+        val providerId = AiConfig.translateProviderId
+        val modelId = AiConfig.translateModelId
+        if (providerId.isBlank() || modelId.isBlank()) return null
+        val provider = if (providers == null) {
+            AiProviderStore.provider(providerId)
+        } else {
+            providers.firstOrNull { it.id == providerId }
+        }?.takeIf { it.enabled } ?: return null
+        val model = provider.purifyEligibleModels().firstOrNull { it.safeId() == modelId }
+            ?: return null
+        return PurifyModelOption(provider, model)
     }
 
     private fun refreshSkillSummary() {
@@ -750,7 +877,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                         modelCountWarning = modelCount == 0,
                         keyConfigured = provider.apiKey.isNotBlank(),
                         reorderable = true,
-                        deletable = !provider.builtIn
+                        deletable = true
                     )
                 }
             ),
@@ -1022,6 +1149,64 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                 }
             }
         }
+        binding.composeLocalModels.apply {
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+            )
+            setContent {
+                NgAppTheme {
+                    AiLocalModelsScreen(
+                        onImportAnyGguf = {
+                            importLocalGgufLauncher.launch(
+                                arrayOf("application/octet-stream", "*/*")
+                            )
+                        },
+                        onOpenUrl = { url ->
+                            requireContext().openUrl(url)
+                        },
+                        onToast = { msg ->
+                            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            }
+        }
+        binding.composeTranslateSettings.apply {
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+            )
+            setContent {
+                NgAppTheme {
+                    AiTranslateSettingsScreen(
+                        state = translateSettingsScreenState,
+                        onAction = ::handleTranslateSettingsAction,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleTranslateSettingsAction(action: AiTranslateSettingsAction) {
+        when (action) {
+            is AiTranslateSettingsAction.ToggleEnabled -> {
+                TranslateConfig.enabled = action.enabled
+                refreshTranslateSettings()
+                refreshMain()
+            }
+            is AiTranslateSettingsAction.SelectTargetLang -> {
+                TranslateConfig.targetLang = action.code
+                refreshTranslateSettings()
+                refreshMain()
+            }
+            AiTranslateSettingsAction.SelectModel -> {
+                showComposeModelSelectionSheet(AiModelSelectionTarget.TRANSLATE)
+            }
+            is AiTranslateSettingsAction.ToggleGoogleFallback -> {
+                TranslateConfig.googleFallbackEnabled = action.enabled
+                refreshTranslateSettings()
+                refreshMain()
+            }
+        }
     }
 
     private fun initProviderDetailCompose() {
@@ -1104,10 +1289,12 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     private fun handleAiMainOpenPage(page: String) {
         when (page) {
             PAGE_PROVIDERS -> showProviderList()
+            PAGE_LOCAL_MODELS -> showLocalModels()
             PAGE_PROMPTS -> showPromptList()
             PAGE_PURIFY -> showPurifyModelSettings()
             PAGE_READ_ALOUD -> showReadAloudModelSettings()
             PAGE_ASSISTANT -> showAssistantModelSettings()
+            PAGE_TRANSLATE -> showTranslateSettings()
         }
     }
 
@@ -1228,7 +1415,100 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             AiAssistantModelSettingsAction.OpenOperationPermission -> {
                 showOperationPermissionDialog()
             }
+            AiAssistantModelSettingsAction.OpenChatBackground -> {
+                showChatBackgroundDialog()
+            }
         }
+    }
+
+    private fun showChatBackgroundDialog() {
+        val ctx = requireContext()
+        val dialog = androidx.activity.ComponentDialog(ctx)
+        val composeView = androidx.compose.ui.platform.ComposeView(ctx).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                NgAppTheme(updateSystemBars = false) {
+                    var opacity by remember { mutableStateOf(AiConfig.chatPopupOpacity.toFloat()) }
+                    var blurRadius by remember { mutableStateOf(AiConfig.chatPopupBlurRadius.toFloat()) }
+                    io.legado.app.ui.design.components.compose.NgDialog(
+                        title = "对话背景透明度与模糊",
+                        actions = {
+                            io.legado.app.ui.design.components.compose.NgButton(
+                                onClick = {
+                                    opacity = AiConfig.DEFAULT_CHAT_POPUP_OPACITY.toFloat()
+                                    blurRadius = AiConfig.DEFAULT_CHAT_POPUP_BLUR_RADIUS.toFloat()
+                                },
+                                variant = io.legado.app.ui.design.components.NgButtonVariant.OUTLINE,
+                                modifier = androidx.compose.ui.Modifier.weight(1f),
+                            ) {
+                                androidx.compose.material3.Text("恢复默认")
+                            }
+                            io.legado.app.ui.design.components.compose.NgButton(
+                                onClick = {
+                                    AiConfig.chatPopupOpacity = opacity.toInt()
+                                    AiConfig.chatPopupBlurRadius = blurRadius.toInt()
+                                    refreshModelSettings()
+                                    dialog.dismiss()
+                                },
+                                variant = io.legado.app.ui.design.components.NgButtonVariant.PRIMARY,
+                                modifier = androidx.compose.ui.Modifier.weight(1f),
+                            ) {
+                                androidx.compose.material3.Text("确定")
+                            }
+                        },
+                    ) {
+                        androidx.compose.foundation.layout.Column(
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                        ) {
+                            androidx.compose.foundation.layout.Row(
+                                modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = "背景不透明度",
+                                    color = androidx.compose.ui.graphics.Color(io.legado.app.ui.design.theme.NgTheme.colors.onSurface),
+                                )
+                                androidx.compose.material3.Text(
+                                    text = "${opacity.toInt()}%",
+                                    color = androidx.compose.ui.graphics.Color(io.legado.app.ui.design.theme.NgTheme.colors.primary),
+                                )
+                            }
+                            androidx.compose.material3.Slider(
+                                value = opacity,
+                                onValueChange = { opacity = it },
+                                valueRange = AiConfig.MIN_CHAT_POPUP_OPACITY.toFloat()..AiConfig.MAX_CHAT_POPUP_OPACITY.toFloat(),
+                            )
+                            androidx.compose.foundation.layout.Row(
+                                modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                            ) {
+                                androidx.compose.material3.Text(
+                                    text = "背景模糊度",
+                                    color = androidx.compose.ui.graphics.Color(io.legado.app.ui.design.theme.NgTheme.colors.onSurface),
+                                )
+                                androidx.compose.material3.Text(
+                                    text = "${blurRadius.toInt()}",
+                                    color = androidx.compose.ui.graphics.Color(io.legado.app.ui.design.theme.NgTheme.colors.primary),
+                                )
+                            }
+                            androidx.compose.material3.Slider(
+                                value = blurRadius,
+                                onValueChange = { blurRadius = it },
+                                valueRange = AiConfig.MIN_CHAT_POPUP_BLUR_RADIUS.toFloat()..AiConfig.MAX_CHAT_POPUP_BLUR_RADIUS.toFloat(),
+                            )
+                            androidx.compose.material3.Text(
+                                text = "提高不透明度与模糊度可避免底层页面文字干扰聊天阅读（实时窗口模糊需 Android 12 及以上系统支持）。",
+                                color = androidx.compose.ui.graphics.Color(io.legado.app.ui.design.theme.NgTheme.colors.onSurfaceVariant),
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        dialog.setContentView(composeView)
+        dialog.show()
+        dialog.applyNgWindow()
     }
 
     private fun handlePurifySettingsAction(action: AiPurifySettingsAction) {
@@ -1822,6 +2102,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             operationPermissionSummary = operationPermissionModeSummary(
                 AiConfig.operationPermissionMode
             ),
+            chatBackgroundSummary = "不透明度 ${AiConfig.chatPopupOpacity}% · 模糊度 ${AiConfig.chatPopupBlurRadius}",
             reasoningAvailable = assistantReasoningEnabled,
         )
     }
@@ -1998,6 +2279,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         READ_ALOUD,
         ASSISTANT,
         CONTEXT_COMPACTION,
+        TRANSLATE,
     }
 
     private fun modelSelectionProviders(
@@ -2006,7 +2288,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         if (target == AiModelSelectionTarget.ASSISTANT) {
             return assistantModelSelectionProviders()
         }
-        return AiProviderStore.providers().modelSelectionEligibleProviders().map { provider ->
+        return AiProviderStore.providersWithLocal().modelSelectionEligibleProviders().map { provider ->
             provider.toModelSelectionProviderUiModel(provider.purifyEligibleModels())
         }
     }
@@ -2017,12 +2299,14 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             AiModelSelectionTarget.READ_ALOUD -> AiConfig.readAloudStoryboardProviderId
             AiModelSelectionTarget.ASSISTANT -> AiConfig.assistantProviderId
             AiModelSelectionTarget.CONTEXT_COMPACTION -> AiConfig.contextCompactionProviderId
+            AiModelSelectionTarget.TRANSLATE -> AiConfig.translateProviderId
         }
         val selectedModelId = when (target) {
             AiModelSelectionTarget.PURIFY -> AiConfig.purifyModelId
             AiModelSelectionTarget.READ_ALOUD -> AiConfig.readAloudStoryboardModelId
             AiModelSelectionTarget.ASSISTANT -> AiConfig.assistantModelId
             AiModelSelectionTarget.CONTEXT_COMPACTION -> AiConfig.contextCompactionModelId
+            AiModelSelectionTarget.TRANSLATE -> AiConfig.translateModelId
         }
         val dialog = BottomSheetDialog(requireContext())
         var sheetState by mutableStateOf(AiModelSelectionSheetState(
@@ -2030,15 +2314,22 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             emptyText = when (target) {
                 AiModelSelectionTarget.ASSISTANT ->
                     getString(R.string.ai_assistant_model_empty)
-                AiModelSelectionTarget.CONTEXT_COMPACTION -> null
+                AiModelSelectionTarget.CONTEXT_COMPACTION,
+                AiModelSelectionTarget.TRANSLATE -> null
                 else -> getString(R.string.ai_purify_model_empty)
             },
             providers = modelSelectionProviders(target),
             selectedProviderId = selectedProviderId,
             selectedModelId = selectedModelId,
-            followAssistantLabel = getString(R.string.ai_context_compaction_model_follow)
-                .takeIf { target == AiModelSelectionTarget.CONTEXT_COMPACTION },
-            followAssistantSelected = target == AiModelSelectionTarget.CONTEXT_COMPACTION &&
+            followAssistantLabel = when (target) {
+                AiModelSelectionTarget.CONTEXT_COMPACTION ->
+                    getString(R.string.ai_context_compaction_model_follow)
+                AiModelSelectionTarget.TRANSLATE ->
+                    "不使用 AI 模型（仅 Google 翻译兜底）"
+                else -> null
+            },
+            followAssistantSelected = (target == AiModelSelectionTarget.CONTEXT_COMPACTION ||
+                target == AiModelSelectionTarget.TRANSLATE) &&
                 (selectedProviderId.isBlank() || selectedModelId.isBlank()),
         ))
         dialog.setContentView(
@@ -2066,6 +2357,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                         if (dialog.isShowing) {
                             sheetState = sheetState.withUpdatedProvider(providerId, provider)
                             refreshModelSettings()
+                            refreshTranslateSettings()
                             refreshMain()
                         }
                     },
@@ -2083,19 +2375,34 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                             AiModelSelectionTarget.CONTEXT_COMPACTION -> {
                                 AiConfig.saveContextCompactionModel(providerId, modelId)
                             }
+                            AiModelSelectionTarget.TRANSLATE -> {
+                                AiConfig.translateProviderId = providerId
+                                AiConfig.translateModelId = modelId
+                            }
                         }
                         refreshModelSettings()
+                        refreshTranslateSettings()
                         refreshMain()
                         dialog.dismiss()
                     },
-                    onFollowAssistant = if (target == AiModelSelectionTarget.CONTEXT_COMPACTION) {
-                        {
-                            AiConfig.followAssistantForContextCompaction()
-                            refreshModelSettings()
-                            dialog.dismiss()
+                    onFollowAssistant = when (target) {
+                        AiModelSelectionTarget.CONTEXT_COMPACTION -> {
+                            {
+                                AiConfig.followAssistantForContextCompaction()
+                                refreshModelSettings()
+                                dialog.dismiss()
+                            }
                         }
-                    } else {
-                        null
+                        AiModelSelectionTarget.TRANSLATE -> {
+                            {
+                                AiConfig.translateProviderId = ""
+                                AiConfig.translateModelId = ""
+                                refreshTranslateSettings()
+                                refreshMain()
+                                dialog.dismiss()
+                            }
+                        }
+                        else -> null
                     },
                 )
             }
@@ -2125,7 +2432,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     }
 
     private fun purifyModelProviders(): List<AiProviderSetting> {
-        return AiProviderStore.providers().filter { provider ->
+        return AiProviderStore.providersWithLocal().filter { provider ->
             provider.enabled && provider.purifyEligibleModels().isNotEmpty()
         }
     }
@@ -2571,10 +2878,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         onCancel: () -> Unit = {},
         onDeleted: () -> Unit = {}
     ) {
-        if (provider.builtIn) {
-            onCancel()
-            return
-        }
         showAiClassicDialog(
             title = getString(R.string.ai_delete_provider),
             message = getString(R.string.sure_del_any, provider.name),
@@ -2844,6 +3147,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             AiProviderType.OPENAI -> getString(R.string.ai_add_provider_openai)
             AiProviderType.CLAUDE -> getString(R.string.ai_add_provider_anthropic)
             AiProviderType.GOOGLE -> displayName
+            AiProviderType.LOCAL_GGUF -> displayName
         }
     }
 

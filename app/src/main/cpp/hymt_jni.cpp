@@ -4,6 +4,8 @@
 #include "llama.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -18,10 +20,16 @@ constexpr const char * kLogTag = "HyMtNative";
 std::mutex g_mutex;
 std::mutex g_log_mutex;
 std::once_flag g_backend_once;
+std::atomic<bool> g_abort_generation{false};
 llama_model * g_model = nullptr;
 llama_context * g_ctx = nullptr;
+std::vector<llama_token> g_kv_tokens;
 std::string g_last_error;
 std::string g_last_llama_log;
+
+bool hymt_abort_cb(void * /* data */) {
+    return g_abort_generation.load(std::memory_order_relaxed);
+}
 
 void hymt_llama_log_cb(enum ggml_log_level level, const char * text, void * /* user_data */) {
     if (text == nullptr || text[0] == '\0') {
@@ -324,6 +332,7 @@ bool patch_legacy_stq1_0_gguf_header(const std::string & model_path) {
 }
 
 void unload_locked() {
+    g_kv_tokens.clear();
     if (g_ctx != nullptr) {
         llama_free(g_ctx);
         g_ctx = nullptr;
@@ -429,18 +438,23 @@ Java_io_legado_app_help_translate_HyMtNative_nativeLoadModel(
         return JNI_FALSE;
     }
 
-    const int32_t threads = std::clamp<int32_t>(static_cast<int32_t>(jThreads), 1, 8);
+    const int32_t decode_threads = std::clamp<int32_t>(static_cast<int32_t>(jThreads), 2, 6);
+    const int32_t batch_threads = std::clamp<int32_t>(static_cast<int32_t>(jThreads) + 2, 4, 8);
     const uint32_t ctx_size = static_cast<uint32_t>(
-        std::clamp<int32_t>(static_cast<int32_t>(jCtxSize), 512, 4096)
+        std::clamp<int32_t>(static_cast<int32_t>(jCtxSize), 512, 16384)
     );
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = ctx_size;
     cparams.n_batch = std::min<uint32_t>(ctx_size, 512u);
-    cparams.n_ubatch = std::min<uint32_t>(ctx_size, 256u);
-    cparams.n_threads = threads;
-    cparams.n_threads_batch = threads;
+    cparams.n_ubatch = std::min<uint32_t>(ctx_size, 512u);
+    cparams.n_threads = decode_threads;
+    cparams.n_threads_batch = batch_threads;
+    cparams.abort_callback = hymt_abort_cb;
+    cparams.abort_callback_data = nullptr;
 
+    g_abort_generation.store(false, std::memory_order_relaxed);
+    g_kv_tokens.clear();
     g_ctx = llama_init_from_model(g_model, cparams);
     if (g_ctx == nullptr) {
         unload_locked();
@@ -453,21 +467,76 @@ Java_io_legado_app_help_translate_HyMtNative_nativeLoadModel(
         return JNI_FALSE;
     }
 
+    // 1-token warmup decode to verify the model graph actually executes on this device
+    // before reporting READY (green).
+    const llama_vocab * vocab = llama_model_get_vocab(g_model);
+    if (vocab != nullptr) {
+        llama_token probe_tok = llama_vocab_bos(vocab);
+        if (probe_tok == LLAMA_TOKEN_NULL) {
+            llama_token tmp_toks[4];
+            if (llama_tokenize(vocab, "Hi", 2, tmp_toks, 4, true, true) > 0) {
+                probe_tok = tmp_toks[0];
+            }
+        }
+        if (probe_tok != LLAMA_TOKEN_NULL) {
+            llama_batch probe_batch = llama_batch_init(1, 0, 1);
+            probe_batch.n_tokens = 1;
+            set_batch_item(probe_batch, 0, probe_tok, 0, true);
+            const int rc = llama_decode(g_ctx, probe_batch);
+            llama_batch_free(probe_batch);
+            if (rc != 0) {
+                const std::string detail = take_llama_log();
+                unload_locked();
+                std::string err = "Model warmup decode failed (rc=" + std::to_string(rc) + ")";
+                if (!detail.empty()) {
+                    err += " (" + detail + ")";
+                }
+                set_error_locked(err);
+                return JNI_FALSE;
+            }
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+        }
+    }
+
     g_last_error.clear();
     return JNI_TRUE;
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
+static size_t valid_utf8_prefix_len(const std::string & s) {
+    const size_t n = s.size();
+    if (n == 0) return 0;
+    size_t i = n;
+    size_t cont = 0;
+    while (i > 0 && cont < 3) {
+        const uint8_t b = static_cast<uint8_t>(s[i - 1]);
+        if ((b & 0xC0u) == 0x80u) {
+            ++cont;
+            --i;
+        } else {
+            break;
+        }
+    }
+    if (i == 0) return n;
+    const uint8_t lead = static_cast<uint8_t>(s[i - 1]);
+    size_t expected = 1;
+    if ((lead & 0x80u) == 0x00u) expected = 1;
+    else if ((lead & 0xE0u) == 0xC0u) expected = 2;
+    else if ((lead & 0xF0u) == 0xE0u) expected = 3;
+    else if ((lead & 0xF8u) == 0xF0u) expected = 4;
+    const size_t actual = n - (i - 1);
+    return (actual < expected) ? (i - 1) : n;
+}
+
+static jbyteArray run_generate_utf8(
     JNIEnv * env,
-    jobject /* thiz */,
     jbyteArray jPromptUtf8,
     jint jMaxTokens,
     jfloat jTemperature,
     jfloat jTopP,
     jfloat jRepeatPenalty,
     jboolean jRawPrompt,
-    jbyteArray jStopSeqsUtf8
+    jbyteArray jStopSeqsUtf8,
+    jobject jCallback
 ) {
     if (jPromptUtf8 == nullptr) {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -508,6 +577,7 @@ Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
     }
 
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_abort_generation.store(false, std::memory_order_release);
     if (g_model == nullptr || g_ctx == nullptr) {
         set_error_locked("Model is not loaded");
         return nullptr;
@@ -640,17 +710,52 @@ Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
     }
 
     const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(g_ctx));
-    if (n_prompt >= n_ctx - 4) {
-        set_error_locked("Prompt tokens exceed context window");
-        return nullptr;
+    if (n_prompt >= n_ctx - 64) {
+        // Keep the leading system tokens + latest user/tool tokens so long conversations
+        // still run cleanly instead of aborting with context overflow.
+        const int32_t max_prompt = std::max<int32_t>(128, n_ctx - 256);
+        const int32_t head_keep = std::min<int32_t>(max_prompt / 3, n_prompt / 2);
+        const int32_t tail_keep = max_prompt - head_keep;
+        std::vector<llama_token> trimmed;
+        trimmed.reserve(static_cast<size_t>(max_prompt));
+        trimmed.insert(trimmed.end(), prompt_tokens.begin(), prompt_tokens.begin() + head_keep);
+        trimmed.insert(trimmed.end(), prompt_tokens.end() - tail_keep, prompt_tokens.end());
+        prompt_tokens.swap(trimmed);
+        n_prompt = static_cast<int32_t>(prompt_tokens.size());
     }
 
-    llama_memory_clear(llama_get_memory(g_ctx), true);
+    // Prefix KV-cache reuse across multi-turn conversations:
+    // Keep common prefix tokens already in KV cache and only decode the newly appended tail.
+    size_t common_prefix = 0;
+    const size_t max_reusable = (n_prompt > 1) ? static_cast<size_t>(n_prompt - 1) : 0;
+    const size_t limit = std::min(g_kv_tokens.size(), max_reusable);
+    while (common_prefix < limit && g_kv_tokens[common_prefix] == prompt_tokens[common_prefix]) {
+        ++common_prefix;
+    }
+    if (common_prefix == 0) {
+        llama_memory_clear(llama_get_memory(g_ctx), true);
+        g_kv_tokens.clear();
+    } else if (common_prefix < g_kv_tokens.size()) {
+        if (!llama_memory_seq_rm(llama_get_memory(g_ctx), 0, static_cast<llama_pos>(common_prefix), -1)) {
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+            g_kv_tokens.clear();
+            common_prefix = 0;
+        } else {
+            g_kv_tokens.resize(common_prefix);
+        }
+    }
 
     const int32_t max_batch = std::max<int32_t>(1, static_cast<int32_t>(llama_n_batch(g_ctx)));
     llama_batch batch = llama_batch_init(max_batch, 0, 1);
 
-    for (int32_t offset = 0; offset < n_prompt; offset += max_batch) {
+    for (int32_t offset = static_cast<int32_t>(common_prefix); offset < n_prompt; offset += max_batch) {
+        if (g_abort_generation.load(std::memory_order_acquire)) {
+            llama_batch_free(batch);
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+            g_kv_tokens.clear();
+            g_last_error.clear();
+            return to_java_bytes(env, "");
+        }
         const int32_t chunk = std::min<int32_t>(max_batch, n_prompt - offset);
         batch.n_tokens = chunk;
         for (int32_t i = 0; i < chunk; ++i) {
@@ -659,9 +764,20 @@ Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
         }
         if (llama_decode(g_ctx, batch) != 0) {
             llama_batch_free(batch);
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+            g_kv_tokens.clear();
+            if (g_abort_generation.load(std::memory_order_acquire)) {
+                g_last_error.clear();
+                return to_java_bytes(env, "");
+            }
             set_error_locked("llama_decode failed during prompt prefill");
             return nullptr;
         }
+        g_kv_tokens.insert(
+            g_kv_tokens.end(),
+            prompt_tokens.begin() + offset,
+            prompt_tokens.begin() + offset + chunk
+        );
     }
 
     auto sparams = llama_sampler_chain_default_params();
@@ -701,7 +817,25 @@ Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
     llama_token last_tok = LLAMA_TOKEN_NULL;
     int32_t repeat_count = 0;
 
+    jmethodID cb_mid = nullptr;
+    if (jCallback != nullptr) {
+        jclass cb_cls = env->GetObjectClass(jCallback);
+        if (cb_cls != nullptr) {
+            cb_mid = env->GetMethodID(cb_cls, "onSnapshotBytes", "([B)Z");
+            env->DeleteLocalRef(cb_cls);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            cb_mid = nullptr;
+        }
+    }
+    size_t last_emitted_len = 0;
+    auto last_emit_at = std::chrono::steady_clock::now();
+
     for (int32_t step = 0; step < max_gen; ++step) {
+        if (g_abort_generation.load(std::memory_order_acquire)) {
+            break;
+        }
         const llama_token new_tok = llama_sampler_sample(smpl, g_ctx, -1);
         if (new_tok == LLAMA_TOKEN_NULL || llama_vocab_is_eog(vocab, new_tok)) {
             break;
@@ -777,14 +911,49 @@ Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
             }
         }
 
+        if (cb_mid != nullptr) {
+            const size_t safe_len = valid_utf8_prefix_len(output);
+            if (safe_len > last_emitted_len) {
+                const auto now = std::chrono::steady_clock::now();
+                const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now - last_emit_at
+                ).count();
+                if (last_emitted_len == 0 || elapsed_ms >= 24) {
+                    last_emitted_len = safe_len;
+                    last_emit_at = now;
+                    jbyteArray snap = env->NewByteArray(static_cast<jsize>(safe_len));
+                    if (snap != nullptr) {
+                        env->SetByteArrayRegion(
+                            snap,
+                            0,
+                            static_cast<jsize>(safe_len),
+                            reinterpret_cast<const jbyte *>(output.data())
+                        );
+                        const jboolean keep_going = env->CallBooleanMethod(jCallback, cb_mid, snap);
+                        env->DeleteLocalRef(snap);
+                        if (env->ExceptionCheck()) {
+                            env->ExceptionClear();
+                            break;
+                        }
+                        if (keep_going == JNI_FALSE) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         batch.n_tokens = 1;
         set_batch_item(batch, 0, new_tok, n_prompt + step, true);
         if (llama_decode(g_ctx, batch) != 0) {
-            if (output.empty()) {
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+            g_kv_tokens.clear();
+            if (!g_abort_generation.load(std::memory_order_acquire) && output.empty()) {
                 set_error_locked("llama_decode failed during token generation");
             }
             break;
         }
+        g_kv_tokens.push_back(new_tok);
     }
 
     llama_sampler_free(smpl);
@@ -792,6 +961,81 @@ Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
 
     g_last_error.clear();
     return to_java_bytes(env, output);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_legado_app_help_translate_HyMtNative_nativeGenerateUtf8(
+    JNIEnv * env,
+    jobject /* thiz */,
+    jbyteArray jPromptUtf8,
+    jint jMaxTokens,
+    jfloat jTemperature,
+    jfloat jTopP,
+    jfloat jRepeatPenalty,
+    jboolean jRawPrompt,
+    jbyteArray jStopSeqsUtf8
+) {
+    return run_generate_utf8(
+        env,
+        jPromptUtf8,
+        jMaxTokens,
+        jTemperature,
+        jTopP,
+        jRepeatPenalty,
+        jRawPrompt,
+        jStopSeqsUtf8,
+        nullptr
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_legado_app_help_translate_HyMtNative_nativeGenerateStreamUtf8(
+    JNIEnv * env,
+    jobject /* thiz */,
+    jbyteArray jPromptUtf8,
+    jint jMaxTokens,
+    jfloat jTemperature,
+    jfloat jTopP,
+    jfloat jRepeatPenalty,
+    jboolean jRawPrompt,
+    jbyteArray jStopSeqsUtf8,
+    jobject jCallback
+) {
+    return run_generate_utf8(
+        env,
+        jPromptUtf8,
+        jMaxTokens,
+        jTemperature,
+        jTopP,
+        jRepeatPenalty,
+        jRawPrompt,
+        jStopSeqsUtf8,
+        jCallback
+    );
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_legado_app_help_translate_HyMtNative_nativeChatTemplate(
+    JNIEnv * env,
+    jobject /* thiz */
+) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_model == nullptr) {
+        return to_java_bytes(env, "");
+    }
+    const char * tmpl = llama_model_chat_template(g_model, nullptr);
+    if (tmpl == nullptr) {
+        return to_java_bytes(env, "");
+    }
+    return to_java_bytes(env, std::string(tmpl));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_legado_app_help_translate_HyMtNative_nativeRequestAbort(
+    JNIEnv * /* env */,
+    jobject /* thiz */
+) {
+    g_abort_generation.store(true, std::memory_order_release);
 }
 
 extern "C" JNIEXPORT void JNICALL

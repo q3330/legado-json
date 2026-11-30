@@ -27,12 +27,28 @@ data class LocalHyMtUnloadCountdown(
         get() = if (totalMs > 0L) (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+enum class LocalModelRuntimePhase {
+    UNLOADED,
+    LOADING,
+    LOADED,
+    UNLOADING,
+}
+
+data class LocalModelRuntimeState(
+    val phase: LocalModelRuntimePhase = LocalModelRuntimePhase.UNLOADED,
+    val modelId: String? = null,
+    val error: String? = null,
+)
+
 object LocalHyMtTranslator {
 
-    private const val CONTEXT_SIZE = 2048
+    private const val TRANSLATE_CONTEXT_SIZE = 2048
+    private const val CHAT_CONTEXT_SIZE = 8192
     private val PLAMO_TAG_REGEX = Regex("<\\|plamo:[^|>]*\\|>")
+    private val THINK_BLOCK_REGEX = Regex("(?s)(?:<think>.*?</think>|<\\|channel>thought\\s*.*?<channel\\|>|<\\|thought\\|>.*?<\\|/thought\\|>)\\s*")
+    private val UNCLOSED_THINK_REGEX = Regex("(?s)(?:<think>|<\\|channel>thought|<\\|thought\\|>).*$")
     private val PLAMO_STOP_SEQS = listOf("<|plamo:tag|>", "<|plamo:bos|>")
-    private val GENERIC_CHAT_STOP_SEQS = listOf("<|im_end|>", "<end_of_turn>", "<|eot_id|>")
+    private val GENERIC_CHAT_STOP_SEQS = listOf("<|im_end|>", "<end_of_turn>", "<turn|>", "<|eot_id|>", "<｜end▁of▁sentence｜>")
     private val BATCH_LINE_PREFIX_REGEX = Regex("""^\s*(?:\[(\d+)]|【(\d+)】|(\d+)\s*[.、:：)])\s*(.+)$""")
 
     private val mutex = Mutex()
@@ -42,8 +58,14 @@ object LocalHyMtTranslator {
     @Volatile
     private var activeModelId: String? = null
 
+    @Volatile
+    private var activeContextSize: Int = 0
+
     private val _loadedModelIdFlow = MutableStateFlow<String?>(null)
     val loadedModelIdFlow: StateFlow<String?> = _loadedModelIdFlow.asStateFlow()
+
+    private val _runtimeStateFlow = MutableStateFlow(LocalModelRuntimeState())
+    val runtimeStateFlow: StateFlow<LocalModelRuntimeState> = _runtimeStateFlow.asStateFlow()
 
     private val _unloadCountdownFlow = MutableStateFlow(LocalHyMtUnloadCountdown())
     val unloadCountdownFlow: StateFlow<LocalHyMtUnloadCountdown> = _unloadCountdownFlow.asStateFlow()
@@ -58,13 +80,82 @@ object LocalHyMtTranslator {
 
     fun unload() {
         cancelScheduledUnload()
+        val prevId = activeModelId
+        if (prevId != null || HyMtNative.isLoaded()) {
+            _runtimeStateFlow.value = LocalModelRuntimeState(
+                phase = LocalModelRuntimePhase.UNLOADING,
+                modelId = prevId,
+            )
+        }
         HyMtNative.unloadModel()
         activeModelId = null
+        activeContextSize = 0
         _loadedModelIdFlow.value = null
+        _runtimeStateFlow.value = LocalModelRuntimeState(
+            phase = LocalModelRuntimePhase.UNLOADED,
+            modelId = null,
+        )
+    }
+
+    suspend fun preloadChatModel(modelId: String): Result<Unit> = runCatching {
+        if (!HyMtNative.isLibraryLoaded) {
+            error("端侧 GGUF 原生推理库未加载：${HyMtNative.loadError ?: "仅支持 arm64-v8a 设备"}")
+        }
+        val spec = resolveModelSpec(modelId)
+            ?: error("未找到本地 GGUF 模型，请先在「AI 设置 → 本地模型」导入或下载")
+        mutex.withLock {
+            cancelScheduledUnload()
+            if (activeModelId == spec.id && activeContextSize >= CHAT_CONTEXT_SIZE && HyMtNative.isLoaded()) {
+                _runtimeStateFlow.value = LocalModelRuntimeState(
+                    phase = LocalModelRuntimePhase.LOADED,
+                    modelId = spec.id,
+                )
+                return@withLock
+            }
+            _runtimeStateFlow.value = LocalModelRuntimeState(
+                phase = LocalModelRuntimePhase.LOADING,
+                modelId = spec.id,
+            )
+            try {
+                ensureModelLoadedLocked(spec, CHAT_CONTEXT_SIZE)
+                _runtimeStateFlow.value = LocalModelRuntimeState(
+                    phase = LocalModelRuntimePhase.LOADED,
+                    modelId = spec.id,
+                )
+            } catch (e: Throwable) {
+                _runtimeStateFlow.value = LocalModelRuntimeState(
+                    phase = LocalModelRuntimePhase.UNLOADING,
+                    modelId = spec.id,
+                    error = e.localizedMessage ?: e.javaClass.simpleName,
+                )
+                delay(220L)
+                unload()
+                _runtimeStateFlow.value = LocalModelRuntimeState(
+                    phase = LocalModelRuntimePhase.UNLOADED,
+                    modelId = null,
+                    error = e.localizedMessage ?: e.javaClass.simpleName,
+                )
+                throw e
+            }
+        }
+    }
+
+    suspend fun unloadChatModel() {
+        val prevId = activeModelId
+        _runtimeStateFlow.value = LocalModelRuntimeState(
+            phase = LocalModelRuntimePhase.UNLOADING,
+            modelId = prevId,
+        )
+        // Lock-free abort so any running prefill/decode exits immediately and yields mutex to unload.
+        HyMtNative.requestAbort()
+        mutex.withLock {
+            unload()
+        }
     }
 
     fun unloadAsync() {
         cancelScheduledUnload()
+        HyMtNative.requestAbort()
         unloadScope.launch {
             mutex.withLock {
                 unload()
@@ -112,6 +203,437 @@ object LocalHyMtTranslator {
                 }
             }
         }
+    }
+
+    data class LocalChatTurnMessage(
+        val role: String,
+        val content: String,
+        val toolCallsRendered: String = "",
+    )
+
+    data class LocalChatTurnOutput(
+        val content: String,
+        val reasoning: String?,
+        val rawOutput: String,
+    )
+
+    suspend fun generateChat(
+        modelId: String,
+        messages: List<io.legado.app.help.ai.AiMessage>,
+        params: io.legado.app.help.ai.AiTextParams = io.legado.app.help.ai.AiTextParams(),
+    ): String {
+        val turnMessages = messages.map { msg ->
+            LocalChatTurnMessage(
+                role = when (msg.role) {
+                    io.legado.app.help.ai.AiMessage.Role.SYSTEM -> "system"
+                    io.legado.app.help.ai.AiMessage.Role.ASSISTANT -> "assistant"
+                    io.legado.app.help.ai.AiMessage.Role.USER -> "user"
+                },
+                content = msg.content,
+            )
+        }
+        return generateStructuredChat(
+            modelId = modelId,
+            messages = turnMessages,
+            toolsSystemAppendix = "",
+            params = params,
+            defaultEnableThinking = false,
+        ).content
+    }
+
+    suspend fun generateStructuredChat(
+        modelId: String,
+        messages: List<LocalChatTurnMessage>,
+        toolsSystemAppendix: String = "",
+        params: io.legado.app.help.ai.AiTextParams = io.legado.app.help.ai.AiTextParams(),
+        defaultEnableThinking: Boolean = true,
+        onPartial: ((content: String, reasoning: String?) -> Boolean)? = null,
+    ): LocalChatTurnOutput {
+        if (!HyMtNative.isLibraryLoaded) {
+            error("端侧 GGUF 原生推理库未加载：${HyMtNative.loadError ?: "仅支持 arm64-v8a 设备"}")
+        }
+        val spec = resolveModelSpec(modelId)
+            ?: error("未安装本地 GGUF 模型，请先在「AI 设置 → 本地模型」中导入或下载 GGUF 文件")
+        val wantThinking = when {
+            !spec.effectiveSupportsReasoning() -> false
+            params.disableThinking -> false
+            params.enableThinking -> true
+            else -> defaultEnableThinking
+        }
+        val effortMaxTokens = when (params.reasoningEffort?.lowercase()) {
+            "high" -> 3584
+            "medium" -> 2560
+            "low" -> 1792
+            else -> if (wantThinking) 2560 else 1536
+        }
+        val maxTokens = (params.maxTokens ?: effortMaxTokens).coerceIn(128, 4096)
+        val temp = (params.temperature ?: if (wantThinking) 0.6f else 0.7f).coerceIn(0f, 1.5f)
+        val safeToolsAppendix = if (toolsSystemAppendix.length > 5_500) {
+            toolsSystemAppendix.take(5_500) + "\n</tools>"
+        } else {
+            toolsSystemAppendix
+        }
+        val trimmedMessages = trimMessagesForLocalBudget(
+            messages,
+            maxChars = 11_000 - safeToolsAppendix.length.coerceAtMost(5_500),
+        )
+
+        return mutex.withLock {
+            cancelScheduledUnload()
+            ensureModelLoadedLocked(spec, CHAT_CONTEXT_SIZE)
+            val tmpl = HyMtNative.chatTemplate()
+            val arch = HyMtNative.modelArchitecture().trim().lowercase()
+            val formattedReq = formatMultiTurnChatPrompt(
+                spec = spec,
+                arch = arch,
+                tmpl = tmpl,
+                messages = trimmedMessages,
+                toolsSystemAppendix = safeToolsAppendix,
+                wantThinking = wantThinking,
+            )
+            val raw = HyMtNative.generateStream(
+                prompt = formattedReq.prompt,
+                maxTokens = maxTokens,
+                temperature = temp,
+                topP = if (wantThinking) 0.95f else 0.9f,
+                repeatPenalty = 1.06f,
+                rawPrompt = formattedReq.rawPrompt,
+                stopSequences = formattedReq.stopSequences,
+                onSnapshot = onPartial?.let { listener ->
+                    { partialRaw ->
+                        val (partialContent, partialReasoning) = splitReasoningAndContent(
+                            raw = partialRaw,
+                            prefilledThinkOpen = formattedReq.prefilledThinkOpen,
+                        )
+                        listener(partialContent, partialReasoning)
+                    }
+                },
+            )
+            if (raw.isEmpty()) {
+                val nativeErr = HyMtNative.lastError()
+                if (nativeErr.isNotBlank()) {
+                    error("${spec.name} 推理失败：$nativeErr")
+                }
+            }
+            val (content, reasoning) = splitReasoningAndContent(
+                raw = raw,
+                prefilledThinkOpen = formattedReq.prefilledThinkOpen,
+            )
+            val chatUnloadSec = TranslateConfig.hyMtUnloadDelaySeconds
+            if (chatUnloadSec > 0) {
+                scheduleUnloadAfterSession(maxOf(chatUnloadSec, 300))
+            }
+            LocalChatTurnOutput(
+                content = content,
+                reasoning = reasoning?.takeIf { it.isNotBlank() },
+                rawOutput = raw,
+            )
+        }
+    }
+
+    private data class FormattedLocalChatRequest(
+        val prompt: String,
+        val rawPrompt: Boolean,
+        val prefilledThinkOpen: Boolean,
+        val stopSequences: List<String>,
+    )
+
+    private fun trimMessagesForLocalBudget(
+        messages: List<LocalChatTurnMessage>,
+        maxChars: Int,
+    ): List<LocalChatTurnMessage> {
+        val safeBudget = maxChars.coerceAtLeast(4_000)
+        val nonEmpty = messages.filter { it.content.isNotBlank() || it.toolCallsRendered.isNotBlank() }
+        val total = nonEmpty.sumOf { it.content.length + it.toolCallsRendered.length }
+        if (total <= safeBudget || nonEmpty.size <= 3) return nonEmpty
+        val systems = nonEmpty.filter { it.role == "system" }
+        val others = nonEmpty.filter { it.role != "system" }
+        val kept = ArrayList<LocalChatTurnMessage>()
+        var used = systems.sumOf { it.content.length.coerceAtMost(4_000) }
+        for (msg in others.asReversed()) {
+            val len = msg.content.length + msg.toolCallsRendered.length
+            if (kept.size >= 2 && used + len > safeBudget) break
+            kept.add(msg)
+            used += len
+        }
+        kept.reverse()
+        return systems.map {
+            if (it.content.length > 4_000) it.copy(content = it.content.take(4_000)) else it
+        } + kept
+    }
+
+    private fun formatMultiTurnChatPrompt(
+        spec: LocalHyMtModelSpec,
+        arch: String,
+        tmpl: String,
+        messages: List<LocalChatTurnMessage>,
+        toolsSystemAppendix: String,
+        wantThinking: Boolean,
+    ): FormattedLocalChatRequest {
+        val systemText = buildString {
+            val sysMsgs = messages.filter { it.role == "system" }.map { it.content.trim() }.filter { it.isNotEmpty() }
+            if (sysMsgs.isNotEmpty()) {
+                append(sysMsgs.joinToString("\n\n"))
+            }
+            if (toolsSystemAppendix.isNotBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append(toolsSystemAppendix.trim())
+            }
+        }
+        val dialog = messages.filter { it.role != "system" }
+
+        // 1. Gemma 4 (<|turn>system / <|turn>user / <|turn>model + <|think|> / <|channel>thought)
+        if (tmpl.contains("<|turn>") || arch.startsWith("gemma4")) {
+            val sb = StringBuilder()
+            if (wantThinking || systemText.isNotEmpty()) {
+                sb.append("<|turn>system\n")
+                if (wantThinking) {
+                    sb.append("<|think|>\n")
+                }
+                if (systemText.isNotEmpty()) {
+                    sb.append(systemText)
+                }
+                sb.append("<turn|>\n")
+            }
+            for (msg in dialog) {
+                when (msg.role) {
+                    "assistant" -> {
+                        sb.append("<|turn>model\n")
+                        if (msg.content.isNotBlank()) sb.append(msg.content.trim())
+                        if (msg.toolCallsRendered.isNotBlank()) {
+                            if (msg.content.isNotBlank()) sb.append("\n")
+                            sb.append(msg.toolCallsRendered.trim())
+                        }
+                        sb.append("<turn|>\n")
+                    }
+                    "tool" -> {
+                        sb.append("<|turn>user\n<tool_response>\n")
+                        sb.append(msg.content.trim())
+                        sb.append("\n</tool_response><turn|>\n")
+                    }
+                    else -> {
+                        sb.append("<|turn>user\n")
+                        sb.append(msg.content.trim())
+                        sb.append("<turn|>\n")
+                    }
+                }
+            }
+            sb.append("<|turn>model\n")
+            return FormattedLocalChatRequest(
+                prompt = sb.toString(),
+                rawPrompt = true,
+                prefilledThinkOpen = false,
+                stopSequences = listOf("<turn|>", "<end_of_turn>", "<|eos|>"),
+            )
+        }
+
+        // 2. Qwen3 / Qwen3.5 / ChatML (<|im_start|>role\n...<|im_end|>)
+        if (tmpl.contains("<|im_start|>") || arch.startsWith("qwen")) {
+            val sb = StringBuilder()
+            if (systemText.isNotEmpty()) {
+                sb.append("<|im_start|>system\n").append(systemText).append("<|im_end|>\n")
+            }
+            for (msg in dialog) {
+                when (msg.role) {
+                    "assistant" -> {
+                        sb.append("<|im_start|>assistant\n")
+                        if (msg.content.isNotBlank()) sb.append(msg.content.trim())
+                        if (msg.toolCallsRendered.isNotBlank()) {
+                            if (msg.content.isNotBlank()) sb.append("\n\n")
+                            sb.append(msg.toolCallsRendered.trim())
+                        }
+                        sb.append("<|im_end|>\n")
+                    }
+                    "tool" -> {
+                        sb.append("<|im_start|>user\n<tool_response>\n")
+                        sb.append(msg.content.trim())
+                        sb.append("\n</tool_response><|im_end|>\n")
+                    }
+                    else -> {
+                        sb.append("<|im_start|>user\n")
+                        sb.append(msg.content.trim())
+                        sb.append("<|im_end|>\n")
+                    }
+                }
+            }
+            sb.append("<|im_start|>assistant\n")
+            val supportsThinkTag = tmpl.contains("<think>") && spec.effectiveSupportsReasoning()
+            var prefilledOpen = false
+            if (supportsThinkTag) {
+                if (wantThinking) {
+                    sb.append("<think>\n")
+                    prefilledOpen = true
+                } else {
+                    sb.append("<think>\n\n</think>\n\n")
+                }
+            }
+            return FormattedLocalChatRequest(
+                prompt = sb.toString(),
+                rawPrompt = true,
+                prefilledThinkOpen = prefilledOpen,
+                stopSequences = listOf("<|im_end|>", "<|endoftext|>"),
+            )
+        }
+
+        // 3. DeepSeek-R1 (<｜begin▁of▁sentence｜>{system}<｜User｜>...<｜Assistant｜><think>)
+        if (tmpl.contains("<｜Assistant｜>") || arch.startsWith("deepseek")) {
+            val sb = StringBuilder()
+            if (systemText.isNotEmpty()) {
+                sb.append(systemText)
+            }
+            for (msg in dialog) {
+                when (msg.role) {
+                    "assistant" -> {
+                        sb.append("<｜Assistant｜>")
+                        if (msg.content.isNotBlank()) sb.append(msg.content.trim())
+                        if (msg.toolCallsRendered.isNotBlank()) {
+                            if (msg.content.isNotBlank()) sb.append("\n")
+                            sb.append(msg.toolCallsRendered.trim())
+                        }
+                        sb.append("<｜end▁of▁sentence｜>")
+                    }
+                    "tool" -> {
+                        sb.append("<｜User｜><tool_response>\n")
+                        sb.append(msg.content.trim())
+                        sb.append("\n</tool_response>")
+                    }
+                    else -> {
+                        sb.append("<｜User｜>").append(msg.content.trim())
+                    }
+                }
+            }
+            sb.append("<｜Assistant｜>")
+            var prefilledOpen = false
+            if (spec.effectiveSupportsReasoning()) {
+                if (wantThinking) {
+                    sb.append("<think>\n")
+                    prefilledOpen = true
+                } else {
+                    sb.append("<think>\n\n</think>\n\n")
+                }
+            }
+            return FormattedLocalChatRequest(
+                prompt = sb.toString(),
+                rawPrompt = true,
+                prefilledThinkOpen = prefilledOpen,
+                stopSequences = listOf("<｜end▁of▁sentence｜>", "<|endoftext|>"),
+            )
+        }
+
+        // 4. General fallback (Llama 3 / Phi / Hunyuan / custom GGUF)
+        val fallbackPrompt = buildString {
+            if (systemText.isNotEmpty()) {
+                appendLine(systemText)
+                appendLine()
+            }
+            if (dialog.size == 1 && dialog[0].role == "user") {
+                append(dialog[0].content.trim())
+            } else {
+                for (msg in dialog) {
+                    val label = when (msg.role) {
+                        "assistant" -> "Assistant"
+                        "tool" -> "ToolResult"
+                        else -> "User"
+                    }
+                    appendLine("$label: ${(msg.content + " " + msg.toolCallsRendered).trim()}")
+                }
+                append("Assistant:")
+            }
+        }
+        return FormattedLocalChatRequest(
+            prompt = fallbackPrompt,
+            rawPrompt = false,
+            prefilledThinkOpen = false,
+            stopSequences = GENERIC_CHAT_STOP_SEQS,
+        )
+    }
+
+    internal fun splitReasoningAndContent(
+        raw: String,
+        prefilledThinkOpen: Boolean,
+    ): Pair<String, String?> {
+        if (raw.isEmpty()) return "" to null
+        val normalized = if (prefilledThinkOpen && !raw.trimStart().startsWith("<think>")) {
+            "<think>\n$raw"
+        } else {
+            raw
+        }
+        val thoughts = ArrayList<String>()
+        var remainder = normalized
+
+        // Closed <think>...</think>, <|channel>thought...<channel|>, <|thought|>...</|/thought|>
+        THINK_BLOCK_REGEX.findAll(remainder).forEach { m ->
+            val inner = m.value
+                .removePrefix("<think>")
+                .removeSuffix("</think>")
+                .let { s ->
+                    val stripped = s.trim()
+                    when {
+                        stripped.startsWith("<|channel>thought") ->
+                            stripped.removePrefix("<|channel>thought").substringBeforeLast("<channel|>")
+                        stripped.startsWith("<|thought|>") ->
+                            stripped.removePrefix("<|thought|>").substringBeforeLast("<|/thought|>")
+                        else -> stripped.removeSuffix("</think>")
+                    }
+                }
+                .trim()
+            if (inner.isNotEmpty()) thoughts.add(inner)
+        }
+        remainder = THINK_BLOCK_REGEX.replace(remainder, "")
+
+        // Unclosed streaming thinking block
+        val unclosedMatch = UNCLOSED_THINK_REGEX.find(remainder)
+        if (unclosedMatch != null) {
+            val partial = unclosedMatch.value
+                .removePrefix("<think>")
+                .removePrefix("<|channel>thought")
+                .removePrefix("<|thought|>")
+                .trim()
+            if (partial.isNotEmpty()) thoughts.add(partial)
+            remainder = remainder.substring(0, unclosedMatch.range.first)
+        }
+
+        val cleanedContent = cleanControlTokensOnly(remainder)
+        val combinedReasoning = thoughts.joinToString("\n\n").trim().ifEmpty { null }
+        return cleanedContent to combinedReasoning
+    }
+
+    private fun cleanControlTokensOnly(text: String): String {
+        return text
+            .replace("<|eos|>", "")
+            .replace("<|endoftext|>", "")
+            .replace("<|extra_0|>", "")
+            .replace("<|startoftext|>", "")
+            .replace("<|im_end|>", "")
+            .replace("<end_of_turn>", "")
+            .replace("<|turn>", "")
+            .replace("<turn|>", "")
+            .replace("<|eot_id|>", "")
+            .replace("<｜end▁of▁sentence｜>", "")
+            .replace("<｜hy_place▁holder▁no▁2｜>", "")
+            .replace("<｜hy_place▁holder▁no▁8｜>", "")
+            .replace("<｜hy_end▁of▁sentence｜>", "")
+            .replace("<｜hy_EOT｜>", "")
+            .replace("<｜hy_User｜>", "")
+            .replace("<｜hy_Assistant｜>", "")
+            .replace("<｜hy_begin▁of▁sentence｜>", "")
+            .trim()
+    }
+
+    suspend fun translateByModelId(
+        modelId: String,
+        texts: List<String>,
+        lang: TranslateTargetLang,
+        onItemTranslated: ((String, String) -> Unit)? = null,
+    ): Map<String, String> {
+        val dummyEngine = TranslateEngineItem(
+            id = "local_gguf_$modelId",
+            name = LocalHyMtModelManager.findSpec(modelId)?.name ?: "本地模型",
+            type = TranslateProvider.HY_MT_OFFLINE,
+            enabled = true,
+            localModelId = modelId,
+        )
+        return translate(dummyEngine, texts, lang, onItemTranslated)
     }
 
     suspend fun translate(
@@ -197,7 +719,11 @@ object LocalHyMtTranslator {
         targetCode: String,
         format: LocalLlmPromptFormat,
     ): String {
-        val maxTokens = (item.length * 3 + 48).coerceIn(64, 768)
+        val maxTokens = if (format == LocalLlmPromptFormat.GENERIC_CHAT) {
+            (item.length * 3 + 384).coerceIn(256, 1280)
+        } else {
+            (item.length * 3 + 48).coerceIn(64, 768)
+        }
         val raw = runGenerationLocked(
             prompt = when (format) {
                 LocalLlmPromptFormat.PLAMO3_PFML3 -> buildPlamo3Prompt(item, targetCode)
@@ -227,7 +753,11 @@ object LocalHyMtTranslator {
         val sanitized = items.map { it.replace('\r', ' ').replace('\n', ' ').trim() }
         val numberedText = sanitized.mapIndexed { idx, text -> "[${idx + 1}] $text" }.joinToString("\n")
         val totalChars = sanitized.sumOf { it.length }
-        val maxTokens = (totalChars * 3 + items.size * 24 + 64).coerceIn(128, 1280)
+        val maxTokens = if (format == LocalLlmPromptFormat.GENERIC_CHAT) {
+            (totalChars * 3 + items.size * 24 + 512).coerceIn(384, 1792)
+        } else {
+            (totalChars * 3 + items.size * 24 + 64).coerceIn(128, 1280)
+        }
         val prompt = when (format) {
             LocalLlmPromptFormat.PLAMO3_PFML3 -> buildPlamo3Prompt(numberedText, targetCode)
             else -> buildBatchPrompt(numberedText, srcLang, targetCode)
@@ -331,34 +861,58 @@ object LocalHyMtTranslator {
             if (preferred != null && LocalHyMtModelManager.isInstalled(preferred.id)) {
                 return preferred
             }
-            val fallback = LocalHyMtModelManager.catalog.firstOrNull { LocalHyMtModelManager.isInstalled(it.id) }
+            val fallback = LocalHyMtModelManager.installedModels().firstOrNull()
             if (fallback != null) {
                 return fallback
             }
             if (preferred != null) {
-                error("所选模型「${preferred.name}」尚未安装，请先在引擎配置页下载或导入 GGUF")
+                error("所选模型「${preferred.name}」尚未安装，请先在「AI 设置 → 本地模型」导入或下载 GGUF")
             }
         }
-        return LocalHyMtModelManager.catalog.firstOrNull { LocalHyMtModelManager.isInstalled(it.id) }
+        return LocalHyMtModelManager.installedModels().firstOrNull()
     }
 
-    private fun ensureModelLoadedLocked(spec: LocalHyMtModelSpec) {
-        if (activeModelId == spec.id && HyMtNative.isLoaded()) return
+    private fun ensureModelLoadedLocked(
+        spec: LocalHyMtModelSpec,
+        requiredCtxSize: Int = TRANSLATE_CONTEXT_SIZE,
+    ) {
+        if (activeModelId == spec.id && activeContextSize >= requiredCtxSize && HyMtNative.isLoaded()) return
         val file = LocalHyMtModelManager.modelFile(spec.id)
         if (!file.isFile || file.length() <= 1024L) {
             error("模型文件不存在：${spec.name}")
         }
         BookTitleTranslator.withModelLoading {
-            unload()
+            _runtimeStateFlow.value = LocalModelRuntimeState(
+                phase = LocalModelRuntimePhase.LOADING,
+                modelId = spec.id,
+            )
+            if (activeModelId != null || HyMtNative.isLoaded()) {
+                HyMtNative.unloadModel()
+                activeModelId = null
+                activeContextSize = 0
+                _loadedModelIdFlow.value = null
+            }
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
-            val ok = HyMtNative.loadModel(file.absolutePath, threads, CONTEXT_SIZE)
+            val ok = HyMtNative.loadModel(file.absolutePath, threads, requiredCtxSize)
             if (!ok) {
                 activeModelId = null
+                activeContextSize = 0
                 _loadedModelIdFlow.value = null
-                error("加载 ${spec.name} 模型失败：${HyMtNative.lastError().ifBlank { file.name }}")
+                val errMsg = "加载 ${spec.name} 模型失败：${HyMtNative.lastError().ifBlank { file.name }}"
+                _runtimeStateFlow.value = LocalModelRuntimeState(
+                    phase = LocalModelRuntimePhase.UNLOADED,
+                    modelId = null,
+                    error = errMsg,
+                )
+                error(errMsg)
             }
             activeModelId = spec.id
+            activeContextSize = requiredCtxSize
             _loadedModelIdFlow.value = spec.id
+            _runtimeStateFlow.value = LocalModelRuntimeState(
+                phase = LocalModelRuntimePhase.LOADED,
+                modelId = spec.id,
+            )
         }
     }
 
@@ -429,14 +983,24 @@ object LocalHyMtTranslator {
             val cut = if (stopIdx >= 0) raw.substring(0, stopIdx) else raw
             return PLAMO_TAG_REGEX.replace(cut, "").trim()
         }
-        return raw
+        val withoutThink = THINK_BLOCK_REGEX.replace(raw, "").let { stripped ->
+            if (stripped.contains("<think>") || stripped.contains("<|thought|>")) {
+                UNCLOSED_THINK_REGEX.replace(stripped, "")
+            } else {
+                stripped
+            }
+        }
+        return withoutThink
             .replace("<|eos|>", "")
             .replace("<|endoftext|>", "")
             .replace("<|extra_0|>", "")
             .replace("<|startoftext|>", "")
             .replace("<|im_end|>", "")
             .replace("<end_of_turn>", "")
+            .replace("<|turn>", "")
+            .replace("<turn|>", "")
             .replace("<|eot_id|>", "")
+            .replace("<｜end▁of▁sentence｜>", "")
             .replace("<｜hy_place▁holder▁no▁2｜>", "")
             .replace("<｜hy_place▁holder▁no▁8｜>", "")
             .replace("<｜hy_end▁of▁sentence｜>", "")

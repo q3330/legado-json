@@ -321,17 +321,15 @@ fun AiProviderFormScreen(
                     appearance = NgFormActionButtonAppearance.SURFACE_CARD_BORDERLESS,
                 )
             }
-            if (!state.builtIn) {
-                NgFormActionButton(
-                    text = stringResource(R.string.ai_delete_provider),
-                    onClick = {
-                        focusManager.clearFocus()
-                        onAction(AiProviderFormScreenAction.DeleteRequested)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    appearance = NgFormActionButtonAppearance.SURFACE_CARD_BORDERLESS,
-                )
-            }
+            NgFormActionButton(
+                text = stringResource(R.string.ai_delete_provider),
+                onClick = {
+                    focusManager.clearFocus()
+                    onAction(AiProviderFormScreenAction.DeleteRequested)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                appearance = NgFormActionButtonAppearance.SURFACE_CARD_BORDERLESS,
+            )
         }
     }
 }

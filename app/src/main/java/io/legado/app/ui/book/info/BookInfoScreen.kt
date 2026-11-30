@@ -163,6 +163,9 @@ internal data class BookInfoCacheUiState(
     val cached: Int = 0,
     val total: Int = 0,
     val enabled: Boolean = false,
+    val customLabel: String? = null,
+    val customFraction: Float? = null,
+    val running: Boolean = false,
 )
 
 internal data class BookInfoCharacterUiItem(
@@ -908,7 +911,14 @@ private fun BookInfoCacheRow(
                 cache = state.cache,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 4.dp, end = 8.dp),
+                    .padding(start = 4.dp, end = 8.dp)
+                    .then(
+                        if (state.cache.enabled) {
+                            Modifier.clickable { onEvent(BookInfoUiEvent.CacheBook) }
+                        } else {
+                            Modifier
+                        }
+                    ),
             )
         }
         IconButton(
@@ -919,9 +929,15 @@ private fun BookInfoCacheRow(
             val summaryTint = colorResource(R.color.tv_text_summary)
             val stateAlpha = if (state.cache.enabled) 1f else 0.45f
             Icon(
-                painter = painterResource(R.drawable.ic_download_line),
+                painter = painterResource(
+                    if (state.cache.running) R.drawable.ic_baseline_close else R.drawable.ic_download_line
+                ),
                 contentDescription = stringResource(R.string.book_cache),
-                tint = summaryTint.copy(alpha = summaryTint.alpha * stateAlpha),
+                tint = if (state.cache.running) {
+                    Color(NgTheme.colors.primary)
+                } else {
+                    summaryTint.copy(alpha = summaryTint.alpha * stateAlpha)
+                },
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -933,7 +949,7 @@ private fun BookInfoCacheProgress(
     cache: BookInfoCacheUiState,
     modifier: Modifier = Modifier,
 ) {
-    val progress = if (cache.total > 0) {
+    val progress = cache.customFraction ?: if (cache.total > 0) {
         (cache.cached.toFloat() / cache.total).coerceIn(0f, 1f)
     } else {
         0f
@@ -957,7 +973,7 @@ private fun BookInfoCacheProgress(
             )
         }
         Text(
-            text = stringResource(R.string.book_cache_progress, cache.cached, cache.total),
+            text = cache.customLabel ?: stringResource(R.string.book_cache_progress, cache.cached, cache.total),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(horizontal = 8.dp),
@@ -965,6 +981,7 @@ private fun BookInfoCacheProgress(
             fontSize = 13.sp,
             lineHeight = 17.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

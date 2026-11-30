@@ -150,8 +150,26 @@ class RssSourceActivity :
             showDialogFragment(ImportRssSourceDialog(uri.toString()))
         }
     }
-    private val exportResult = registerForActivityResult(CreateFileContract()) {
-        it.save(this, this) { toastOnUi(R.string.export_success) }
+    private var pendingLocalExportSelection: List<RssSource>? = null
+
+    private val exportResult = registerForActivityResult(CreateFileContract()) { result ->
+        val pending = pendingLocalExportSelection
+        pendingLocalExportSelection = null
+        val targetUri = result.uri ?: return@registerForActivityResult
+        if (!pending.isNullOrEmpty()) {
+            viewModel.exportSelectionToUri(targetUri, pending) {
+                toastOnUi(R.string.export_success)
+            }
+        } else {
+            result.save(
+                owner = this,
+                context = this,
+                onStart = { viewModel.setWritingExternalFile(true) },
+                onFinally = { viewModel.setWritingExternalFile(false) },
+            ) {
+                toastOnUi(R.string.export_success)
+            }
+        }
     }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
@@ -173,6 +191,7 @@ class RssSourceActivity :
         binding.root.setContent {
             NgAppTheme {
                 val checkTaskState by RssSourceChecker.stateFlow.collectAsState()
+                val exportProgressState by viewModel.exportProgressState.collectAsState()
                 RssSourceManageScreen(
                     sources = sources,
                     groups = groups,
@@ -297,6 +316,12 @@ class RssSourceActivity :
                             }
                             deleteRequest = null
                         },
+                    )
+                }
+                exportProgressState?.let { progress ->
+                    io.legado.app.ui.book.manage.SourceExportProgressDialog(
+                        state = progress,
+                        onCancel = if (progress.indeterminate) null else viewModel::cancelExport,
                     )
                 }
             }
@@ -616,6 +641,10 @@ class RssSourceActivity :
 
     private fun showExportSheet(selection: List<RssSource>) {
         if (selection.isEmpty()) return
+        if (viewModel.isExporting) {
+            toastOnUi("正在导出订阅源，请稍候…")
+            return
+        }
         BookSourceExportSheet(
             context = this,
             titleRes = R.string.export_rss_source,
@@ -623,9 +652,9 @@ class RssSourceActivity :
                 viewModel.saveToFile(selection) { file, _ -> share(file) }
             },
             onSaveLocally = {
-                viewModel.saveToFile(selection) { file, name ->
-                    exportResult.launch(CreateFileContract.FileData(name, file, "application/json"))
-                }
+                val name = viewModel.buildDefaultExportName(selection)
+                pendingLocalExportSelection = selection.toList()
+                exportResult.launch(CreateFileContract.FileData(name, Unit, "application/json"))
             },
             onUpload = {
                 viewModel.saveToFile(selection) { file, name ->

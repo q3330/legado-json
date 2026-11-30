@@ -17,28 +17,34 @@ enum class TranslateProvider(
     val summary: String,
     val defaultEndpoint: String,
 ) {
+    AI_LLM(
+        "ai_llm",
+        "AI 大模型",
+        "使用 AI 设置中接入的云端大模型接口进行翻译",
+        "ai://llm",
+    ),
     HY_MT_OFFLINE(
         "hy_mt_offline",
-        "端侧大模型 (GGUF)",
-        "通用本地 GGUF 翻译大模型，内置混元 Hy-MT2 与 PLaMo-3，支持多模型切换对比",
+        "本地模型 (GGUF)",
+        "使用 AI 设置中导入的本地 GGUF 大模型离线翻译",
         "hymt://offline",
     ),
     LOCAL_NMT(
         "local_nmt",
         "开源端侧 NMT",
-        "离线 ONNX 神经翻译（Opus-MT / NLLB），按需下载模型",
+        "已停用",
         "nmt://auto",
     ),
     MLKIT_OFFLINE(
         "mlkit_offline",
         "Google ML Kit 离线",
-        "内置独立端侧翻译 SDK，按需下载约 30MB 语言包",
+        "已停用",
         "mlkit://offline",
     ),
     GOOGLE(
         "google",
         "Google 翻译",
-        "免 Key，支持自定义镜像域名与批量翻译",
+        "免 Key 兜底翻译",
         "https://translate.googleapis.com/translate_a/single",
     );
 
@@ -105,6 +111,7 @@ object TranslateConfig {
     private const val KEY_NMT_MIRROR = "nmt_mirror_base_url"
     private const val KEY_HYMT_MIRROR = "hymt_mirror_base_url"
     private const val KEY_HYMT_UNLOAD_DELAY_SECONDS = "hymt_unload_delay_seconds"
+    private const val KEY_GOOGLE_FALLBACK_ENABLED = "google_fallback_enabled"
     private const val KEY_ENGINES_JSON = "engines_json"
     private const val KEY_BOOK_TRANSLATE_PREFIX = "book_tr_"
     private const val KEY_BOOK_CATALOG_TRANSLATE_PREFIX = "book_tr_catalog_"
@@ -205,6 +212,13 @@ object TranslateConfig {
 
     const val HYMT_UNLOAD_DELAY_STEP_SECONDS = 15
     const val HYMT_UNLOAD_DELAY_DEFAULT_SECONDS = 60
+
+    var googleFallbackEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GOOGLE_FALLBACK_ENABLED, true)
+        set(value) {
+            prefs.edit { putBoolean(KEY_GOOGLE_FALLBACK_ENABLED, value) }
+            notifyChanged()
+        }
 
     var hyMtUnloadDelaySeconds: Int
         get() = prefs.getInt(KEY_HYMT_UNLOAD_DELAY_SECONDS, HYMT_UNLOAD_DELAY_DEFAULT_SECONDS)
@@ -400,7 +414,52 @@ object TranslateConfig {
     }
 
     fun getEnabledEngines(): List<TranslateEngineItem> {
-        return getEngines().filter { it.enabled }
+        val out = ArrayList<TranslateEngineItem>(2)
+        val providerId = io.legado.app.help.ai.AiConfig.translateProviderId
+        val modelId = io.legado.app.help.ai.AiConfig.translateModelId
+        if (providerId.isNotBlank() && modelId.isNotBlank()) {
+            val provider = io.legado.app.help.ai.AiProviderStore.provider(providerId)
+            if (provider != null && provider.enabled) {
+                if (provider.type == io.legado.app.help.ai.AiProviderType.LOCAL_GGUF) {
+                    val spec = LocalHyMtModelManager.findSpec(modelId)
+                    if (spec != null && LocalHyMtModelManager.isInstalled(spec.id)) {
+                        out.add(
+                            TranslateEngineItem(
+                                id = "ai_local_gguf_${spec.id}",
+                                name = "本地模型 · ${spec.name}",
+                                type = TranslateProvider.HY_MT_OFFLINE,
+                                enabled = true,
+                                endpoint = TranslateProvider.HY_MT_OFFLINE.defaultEndpoint,
+                                localModelId = spec.id,
+                            )
+                        )
+                    }
+                } else {
+                    out.add(
+                        TranslateEngineItem(
+                            id = "ai_llm_${providerId}_${modelId}",
+                            name = "AI翻译 · $modelId",
+                            type = TranslateProvider.AI_LLM,
+                            enabled = true,
+                            endpoint = TranslateProvider.AI_LLM.defaultEndpoint,
+                            localModelId = modelId,
+                        )
+                    )
+                }
+            }
+        }
+        if (googleFallbackEnabled) {
+            out.add(
+                TranslateEngineItem(
+                    id = "preset_google",
+                    name = "Google 翻译",
+                    type = TranslateProvider.GOOGLE,
+                    enabled = true,
+                    endpoint = TranslateProvider.GOOGLE.defaultEndpoint,
+                )
+            )
+        }
+        return out
     }
 
     fun saveEngines(list: List<TranslateEngineItem>) {

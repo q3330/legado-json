@@ -32,6 +32,7 @@ import io.legado.app.ui.about.NetworkLogDialog
 import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.book.source.debug.BookSourceDebugActivity
 import io.legado.app.ui.code.CodeEditActivity
+import io.legado.app.ui.source.edit.SOURCE_EDITOR_BROWSER_VERIFY_ID
 import io.legado.app.ui.source.edit.SOURCE_EDITOR_FETCH_SITE_NAME_ID
 import io.legado.app.ui.source.edit.SOURCE_EDITOR_SAVE_LOCAL_ID
 import io.legado.app.ui.source.edit.SourceEditorHost
@@ -88,6 +89,7 @@ class BookSourceEditActivity :
     private var groupOptions by mutableStateOf<List<String>>(emptyList())
     private var urlOptionEditorVisible by mutableStateOf(false)
     private var fetchSiteNameDialogVisible by mutableStateOf(false)
+    private var browserVerifyDialogVisible by mutableStateOf(false)
     private var keyboardAssists by mutableStateOf<List<KeyboardAssist>>(emptyList())
     private var keyboardRowCount by mutableIntStateOf(AppConfig.showBoardLine)
     private var forceFinish = false
@@ -225,6 +227,14 @@ class BookSourceEditActivity :
             R.id.menu_set_source_variable -> setSourceVariable()
             SOURCE_EDITOR_FETCH_SITE_NAME_ID -> fetchSiteNameDialogVisible = true
             SOURCE_EDITOR_SAVE_LOCAL_ID -> saveSourceLocally()
+            SOURCE_EDITOR_BROWSER_VERIFY_ID -> {
+                val url = getSource().bookSourceUrl.trim()
+                if (url.isBlank()) {
+                    toastOnUi("请先填写书源地址")
+                } else {
+                    browserVerifyDialogVisible = true
+                }
+            }
             R.id.menu_search -> viewModel.save(getSource()) { source ->
                 SearchActivity.start(this, source)
             }
@@ -342,6 +352,20 @@ class BookSourceEditActivity :
                                 end = siteName.length,
                             )
                             fetchSiteNameDialogVisible = false
+                        },
+                    )
+                }
+                if (browserVerifyDialogVisible) {
+                    io.legado.app.ui.login.SourceVerifyBrowserDialog(
+                        source = getSource(),
+                        onDismiss = { savedCookie ->
+                            browserVerifyDialogVisible = false
+                            if (savedCookie) {
+                                if (!controls.enabledCookieJar) {
+                                    controls = controls.copy(enabledCookieJar = true)
+                                }
+                                toastOnUi("已保存 Cookie")
+                            }
                         },
                     )
                 }

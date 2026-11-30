@@ -4,8 +4,12 @@ project(hymt_jni LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Optimize inference kernels even in debug builds so local LLM latency stays usable.
-add_compile_options($<$<CONFIG:Debug>:-O2>)
+# Force -O3 and NDEBUG even in Debug APK builds: Android NDK appends -O0 to
+# CMAKE_CXX_FLAGS_DEBUG by default, which otherwise makes ggml 10x slower.
+set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O3 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O3 -DNDEBUG")
+set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -O3 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -DNDEBUG")
 
 if (ANDROID AND CMAKE_SYSTEM_VERSION LESS 23)
     # Bionic gates posix_madvise/POSIX_MADV_* to API 23+, while madvise/MADV_* exist at API 21.
@@ -29,7 +33,12 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
-set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+# Enable bundled llamafile tinyblas ARM NEON/dotprod/i8mm SGEMM & QGEMM kernels
+set(GGML_LLAMAFILE ON CACHE BOOL "" FORCE)
+# Enable ARMv8.2+ dotprod, fp16 vector arithmetic, and i8mm 8-bit matmul (SMMLA/UMMLA)
+if (CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16+i8mm" CACHE STRING "" FORCE)
+endif()
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
 set(GGML_METAL OFF CACHE BOOL "" FORCE)

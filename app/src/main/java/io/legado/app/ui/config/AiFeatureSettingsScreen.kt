@@ -174,6 +174,7 @@ internal data class AiAssistantModelSettingsScreenState(
     val memoryEnabled: Boolean = false,
     val memorySummary: String = "",
     val operationPermissionSummary: String = "",
+    val chatBackgroundSummary: String = "",
     val reasoningAvailable: Boolean = false,
 )
 
@@ -187,6 +188,7 @@ internal sealed interface AiAssistantModelSettingsAction {
     data class MemoryChanged(val enabled: Boolean) : AiAssistantModelSettingsAction
     data object OpenMemory : AiAssistantModelSettingsAction
     data object OpenOperationPermission : AiAssistantModelSettingsAction
+    data object OpenChatBackground : AiAssistantModelSettingsAction
 }
 
 @Composable
@@ -256,6 +258,13 @@ internal fun AiAssistantModelSettingsScreen(
             iconRes = R.drawable.ic_lock_outline,
             summaryMaxLines = 2,
             onClick = { onAction(AiAssistantModelSettingsAction.OpenOperationPermission) },
+        )
+        AiSettingsEntry(
+            title = "对话背景透明度与模糊",
+            summary = state.chatBackgroundSummary,
+            iconRes = R.drawable.ic_ai_setting,
+            summaryMaxLines = 2,
+            onClick = { onAction(AiAssistantModelSettingsAction.OpenChatBackground) },
         )
     }
 }

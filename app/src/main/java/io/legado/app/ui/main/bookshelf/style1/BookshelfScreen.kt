@@ -46,7 +46,6 @@ import io.legado.app.ui.design.components.compose.NgMenuSelectionStyle
 import io.legado.app.ui.design.components.compose.NgPopupToggleState
 import io.legado.app.ui.design.components.compose.NgSearchBar
 import io.legado.app.ui.design.components.compose.NgSearchBarActionButton
-import io.legado.app.ui.design.components.compose.NgSearchBarTranslateButton
 import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.rememberNgExpandableActionMenuContentWidth
 import io.legado.app.ui.design.theme.NgTheme
@@ -69,8 +68,6 @@ internal fun BookshelfScreen(
     dockContentTopInsetPx: Int,
     dockTransparency: Int,
     dockSearchPosition: BookshelfFloatingDockSearchPosition,
-    isTranslating: Boolean = false,
-    onTranslateBooks: () -> Unit = {},
     onHistoryClick: () -> Unit = {},
     onSearchClick: () -> Unit,
     onGroupClick: (Int) -> Unit,
@@ -122,8 +119,6 @@ internal fun BookshelfScreen(
             groups = dockGroups,
             selectedGroupIndex = selectedGroupIndex,
             groupGridMode = groupGridMode,
-            isTranslating = isTranslating,
-            onTranslateBooks = onTranslateBooks,
             onHistoryClick = onHistoryClick,
             onSearchClick = onSearchClick,
             onGroupClick = onGroupClick,
@@ -140,8 +135,6 @@ private fun BookshelfModernTopBar(
     groups: List<BookshelfDockGroup>,
     selectedGroupIndex: Int,
     groupGridMode: Boolean,
-    isTranslating: Boolean = false,
-    onTranslateBooks: () -> Unit = {},
     onHistoryClick: () -> Unit = {},
     onSearchClick: () -> Unit,
     onGroupClick: (Int) -> Unit,
@@ -166,6 +159,12 @@ private fun BookshelfModernTopBar(
             .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        NgSearchBarActionButton(
+            onClick = onHistoryClick,
+            contentDescription = "浏览历史",
+            icon = painterResource(R.drawable.ic_history),
+        )
+        Spacer(Modifier.width(spacerWidth))
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -180,18 +179,6 @@ private fun BookshelfModernTopBar(
                 variant = NgSearchBarVariant.TOOLBAR,
             )
         }
-        Spacer(Modifier.width(spacerWidth))
-        NgSearchBarActionButton(
-            onClick = onHistoryClick,
-            contentDescription = "浏览历史",
-            icon = painterResource(R.drawable.ic_history),
-        )
-        Spacer(Modifier.width(spacerWidth))
-        NgSearchBarTranslateButton(
-            isTranslating = isTranslating,
-            onClick = onTranslateBooks,
-            contentDescription = "翻译当前列表书名",
-        )
         if (!groupGridMode && groups.isNotEmpty()) {
             Spacer(Modifier.width(spacerWidth))
             BookshelfGroupMenuButton(
@@ -251,7 +238,8 @@ private fun BookshelfGroupMenuButton(
         NgSearchBarActionButton(
             onClick = menuState::onAnchorClick,
             contentDescription = stringResource(R.string.group),
-            icon = painterResource(R.drawable.ic_grid_menu),
+            icon = painterResource(R.drawable.ic_screen),
+            iconSize = 15.dp,
             tint = if (menuState.expanded) Color(NgTheme.colors.primary) else null,
         )
         NgExpandableActionMenu(

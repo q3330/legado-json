@@ -3261,34 +3261,13 @@ class ReadBookActivity : BaseReadBookActivity(),
     }
 
     override fun finish() {
-        val book = ReadBook.book ?: return super.finish()
+        if (ReadBook.book == null) return super.finish()
         if (ReadBook.inBookshelf) {
             callBackBookEnd()
             return super.finish()
         }
-        if (!AppConfig.showAddToShelfAlert) {
-            callBackBookEnd()
-            viewModel.removeFromBookshelf { super.finish() }
-        } else {
-            showReadConfirmDialog(
-                context = this,
-                title = getString(R.string.add_to_bookshelf),
-                message = getString(R.string.check_add_bookshelf, book.name),
-                confirmLabel = getString(R.string.ok),
-                cancelLabel = getString(R.string.no),
-                onConfirm = {
-                    ReadBook.book?.removeType(BookType.notShelf)
-                    ReadBook.book?.save()
-                    SourceCallBack.callBackBook(SourceCallBack.ADD_BOOK_SHELF, ReadBook.bookSource, ReadBook.book)
-                    ReadBook.inBookshelf = true
-                    setResult(RESULT_OK)
-                },
-                onCancel = {
-                    callBackBookEnd()
-                    viewModel.removeFromBookshelf { super.finish() }
-                },
-            )
-        }
+        callBackBookEnd()
+        viewModel.removeFromBookshelf { super.finish() }
     }
 
     private fun callBackBookEnd() {

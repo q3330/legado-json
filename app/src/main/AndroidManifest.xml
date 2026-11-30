@@ -30,6 +30,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="${app_name}"
+        android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
@@ -205,6 +206,7 @@
         <activity
             android:name="io.legado.app.ui.video.VideoPlayerActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:supportsPictureInPicture="true"
             android:launchMode="singleTask" />
         <!-- 授权界面 -->
         <activity
@@ -247,6 +249,7 @@
             android:launchMode="standard" />
         <activity
             android:name=".ui.config.AiChatActivity"
+            android:theme="@style/AppTheme.Transparent"
             android:windowSoftInputMode="adjustResize|stateHidden" />
         <!-- 搜索界面 -->
         <activity

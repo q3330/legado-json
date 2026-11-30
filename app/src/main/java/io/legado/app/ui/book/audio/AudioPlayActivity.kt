@@ -310,11 +310,6 @@ class AudioPlayActivity :
                 AudioPlay.adjustProgress(action.position)
                 playButton(noLyricToggle = false)
             }
-            AudioPlayerAction.ExitDialogDismiss -> {
-                uiState = uiState.copy(showExitConfirmation = false)
-            }
-            AudioPlayerAction.AddToShelf -> addTemporaryBookToShelf()
-            AudioPlayerAction.DiscardAndExit -> discardTemporaryBookAndExit()
         }
     }
 
@@ -441,34 +436,11 @@ class AudioPlayActivity :
 
     override fun finish() {
         if (finishImmediately) return super.finish()
-        val book = AudioPlay.book ?: return finishImmediately()
+        if (AudioPlay.book == null) return finishImmediately()
         if (AudioPlay.inBookshelf) {
             callBackBookEnd()
             return finishImmediately()
         }
-        if (!AppConfig.showAddToShelfAlert) {
-            callBackBookEnd()
-            viewModel.removeFromBookshelf { finishImmediately() }
-        } else {
-            uiState = uiState.copy(showExitConfirmation = true)
-        }
-    }
-
-    private fun addTemporaryBookToShelf() {
-        AudioPlay.book?.removeType(BookType.notShelf)
-        AudioPlay.book?.save()
-        SourceCallBack.callBackBook(
-            SourceCallBack.ADD_BOOK_SHELF,
-            AudioPlay.bookSource,
-            AudioPlay.book,
-        )
-        AudioPlay.inBookshelf = true
-        setResult(RESULT_OK)
-        uiState = uiState.copy(showExitConfirmation = false)
-    }
-
-    private fun discardTemporaryBookAndExit() {
-        uiState = uiState.copy(showExitConfirmation = false)
         callBackBookEnd()
         viewModel.removeFromBookshelf { finishImmediately() }
     }

@@ -229,27 +229,33 @@ class CreateFileContract :
         fun save(
             owner: LifecycleOwner,
             context: Context,
+            onStart: (() -> Unit)? = null,
+            onFinally: (() -> Unit)? = null,
             onSuccess: (Uri) -> Unit
         ) {
             val target = uri ?: return
             val source = fileData ?: return
+            onStart?.invoke()
             owner.lifecycleScope.launch {
-                kotlin.runCatching {
-                    withContext(Dispatchers.IO) {
-                        val bytes = when (val data = source.data) {
-                            is File -> data.readBytes()
-                            is ByteArray -> data
-                            is String -> data.toByteArray()
-                            else -> GSON.toJson(data).toByteArray()
+                try {
+                    kotlin.runCatching {
+                        withContext(Dispatchers.IO) {
+                            when (val data = source.data) {
+                                is File -> check(target.writeFromFile(context, data)) { "写入文件失败" }
+                                is ByteArray -> check(target.writeBytes(context, data)) { "写入文件失败" }
+                                is String -> check(target.writeBytes(context, data.toByteArray())) { "写入文件失败" }
+                                else -> check(target.writeBytes(context, GSON.toJson(data).toByteArray())) { "写入文件失败" }
+                            }
                         }
-                        check(target.writeBytes(context, bytes)) { "写入文件失败" }
+                    }.onSuccess {
+                        onSuccess(target)
+                    }.onFailure {
+                        it.printOnDebug()
+                        AppLog.put("导出文件失败\n${it.localizedMessage}", it)
+                        context.toastOnUi(it.localizedMessage ?: "导出文件失败")
                     }
-                }.onSuccess {
-                    onSuccess(target)
-                }.onFailure {
-                    it.printOnDebug()
-                    AppLog.put("导出文件失败\n${it.localizedMessage}", it)
-                    context.toastOnUi(it.localizedMessage ?: "导出文件失败")
+                } finally {
+                    onFinally?.invoke()
                 }
             }
         }

@@ -1,10 +1,15 @@
 package io.legado.app.help.gsyVideo
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
+import io.legado.app.R
+import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.BookType
+import io.legado.app.constant.NotificationId
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.Book
@@ -18,10 +23,12 @@ import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.model.VideoPlay
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.webBook.WebBook
+import io.legado.app.ui.video.VideoPlayerActivity
 import io.legado.app.utils.ConvertUtils
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.NetworkUtils
+import io.legado.app.utils.activityPendingIntent
 import io.legado.app.utils.externalFiles
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
@@ -37,10 +44,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.Request
 import splitties.init.appCtx
+import splitties.systemservices.notificationManager
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 enum class VideoDownloadStatus {
@@ -56,6 +65,7 @@ data class VideoDownloadProgress(
     val totalBytes: Long = -1L,
     val segmentCurrent: Int = 0,
     val segmentTotal: Int = 0,
+    val speedBytesPerSec: Long = 0L,
     val error: String? = null,
 ) {
     val progressFraction: Float
@@ -128,6 +138,9 @@ object VideoDownloadCache {
     private val mutableStates = MutableStateFlow<Map<String, VideoDownloadProgress>>(emptyMap())
     val downloadStates: StateFlow<Map<String, VideoDownloadProgress>> = mutableStates.asStateFlow()
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val taskTitles = ConcurrentHashMap<String, String>()
+    private val taskSpeedSamples = ConcurrentHashMap<String, Pair<Long, Long>>() // bytes to timestampMs
+    private val lastNotifyTimeMs = AtomicLong(0L)
 
     private const val COMPLETED_MARKER = "completed.marker"
     private const val TARGET_NAME_FILE = "target.txt"
@@ -233,7 +246,9 @@ object VideoDownloadCache {
             updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.COMPLETED))
             return
         }
-        updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.DOWNLOADING))
+        taskTitles[key] = buildTranslatedVideoBaseName(book, chapter, VideoPlay.videoTitle)
+        taskSpeedSamples[key] = 0L to System.currentTimeMillis()
+        updateProgress(key, VideoDownloadProgress(status = VideoDownloadStatus.DOWNLOADING), forceNotify = true)
         val job = scope.launch {
             try {
                 val rawUrl = resolveRawVideoUrl(source, book, chapter, currentVideoUrl)
@@ -291,7 +306,10 @@ object VideoDownloadCache {
         val existingJob = activeJobs.remove(key)
         if (existingJob?.isActive == true) {
             existingJob.cancel()
+            taskTitles.remove(key)
+            taskSpeedSamples.remove(key)
             mutableStates.update { it - key }
+            refreshVideoDownloadNotification(force = true)
             appCtx.toastOnUi("已取消视频缓存")
             return
         }
@@ -305,9 +323,12 @@ object VideoDownloadCache {
             onAddedToShelf()
         }
 
+        taskTitles[key] = buildTranslatedVideoBaseName(book, chapter, VideoPlay.videoTitle)
+        taskSpeedSamples[key] = 0L to System.currentTimeMillis()
         updateProgress(
             key,
             VideoDownloadProgress(status = VideoDownloadStatus.DOWNLOADING),
+            forceNotify = true,
         )
         appCtx.toastOnUi("开始缓存视频，已自动加入书架")
 
@@ -402,6 +423,22 @@ object VideoDownloadCache {
                 appDb.bookChapterDao.insert(*toc.toTypedArray())
             }
         }
+    }
+
+    internal suspend fun resolvePlayableUrlAndHeaders(
+        source: BaseSource?,
+        book: Book?,
+        chapter: BookChapter?,
+        currentVideoUrl: String? = null,
+    ): Pair<String, Map<String, String>> {
+        val rawUrl = resolveRawVideoUrl(source, book, chapter, currentVideoUrl)
+        val analyzeUrl = AnalyzeUrl(
+            rawUrl,
+            source = source,
+            ruleData = book,
+            chapter = chapter,
+        )
+        return analyzeUrl.url to analyzeUrl.headerMap
     }
 
     private suspend fun resolveRawVideoUrl(
@@ -549,11 +586,6 @@ object VideoDownloadCache {
             if (!partFile.renameTo(targetFile)) {
                 throw IOException("保存缓存文件失败")
             }
-            BackupMediaStorage.mirrorToSafBackupIfNeeded(
-                sourceFile = targetFile,
-                subDirs = listOf(BackupMediaStorage.VIDEO_FOLDER),
-                fileName = targetName,
-            )
             return targetFile
         }
     }
@@ -656,11 +688,6 @@ object VideoDownloadCache {
         indexFile.writeText(rewrittenLines.joinToString("\n"))
         File(dir, TARGET_NAME_FILE).writeText(indexFileName)
         File(dir, COMPLETED_MARKER).writeText(System.currentTimeMillis().toString())
-        BackupMediaStorage.mirrorToSafBackupIfNeeded(
-            sourceFile = indexFile,
-            subDirs = listOf(BackupMediaStorage.VIDEO_FOLDER, baseName),
-            fileName = indexFileName,
-        )
         return indexFile
     }
 
@@ -707,9 +734,135 @@ object VideoDownloadCache {
         }
     }
 
-    private fun updateProgress(key: String, progress: VideoDownloadProgress) {
+    private fun updateProgress(
+        key: String,
+        progress: VideoDownloadProgress,
+        forceNotify: Boolean = false,
+    ) {
+        val now = System.currentTimeMillis()
+        val enriched = if (progress.status == VideoDownloadStatus.DOWNLOADING) {
+            val prev = taskSpeedSamples[key]
+            val prevSpeed = mutableStates.value[key]?.speedBytesPerSec ?: 0L
+            val speed = if (prev != null && now - prev.second >= 450L) {
+                val deltaBytes = (progress.downloadedBytes - prev.first).coerceAtLeast(0L)
+                val elapsedMs = (now - prev.second).coerceAtLeast(1L)
+                taskSpeedSamples[key] = progress.downloadedBytes to now
+                deltaBytes * 1000L / elapsedMs
+            } else {
+                if (prev == null) taskSpeedSamples[key] = progress.downloadedBytes to now
+                prevSpeed
+            }
+            progress.copy(speedBytesPerSec = speed)
+        } else {
+            taskSpeedSamples.remove(key)
+            progress
+        }
+
         mutableStates.update { current ->
-            current + (key to progress)
+            current + (key to enriched)
+        }
+        val finishedTitle = if (enriched.status == VideoDownloadStatus.COMPLETED) taskTitles[key] else null
+        if (enriched.status != VideoDownloadStatus.DOWNLOADING) {
+            taskTitles.remove(key)
+        }
+        refreshVideoDownloadNotification(
+            force = forceNotify || enriched.status != VideoDownloadStatus.DOWNLOADING,
+            lastCompletedTitle = finishedTitle,
+        )
+    }
+
+    private fun refreshVideoDownloadNotification(
+        force: Boolean = false,
+        lastCompletedTitle: String? = null,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNotifyTimeMs.get() < 500L) return
+        lastNotifyTimeMs.set(now)
+
+        val downloadingEntries = mutableStates.value.entries
+            .filter { it.value.status == VideoDownloadStatus.DOWNLOADING }
+
+        runCatching {
+            if (downloadingEntries.isEmpty()) {
+                if (!lastCompletedTitle.isNullOrBlank()) {
+                    val doneNotification = NotificationCompat.Builder(appCtx, AppConst.channelIdDownload)
+                        .setSmallIcon(R.drawable.ic_download)
+                        .setContentTitle("视频缓存完成")
+                        .setContentText(lastCompletedTitle)
+                        .setOngoing(false)
+                        .setAutoCancel(true)
+                        .setOnlyAlertOnce(true)
+                        .setProgress(0, 0, false)
+                        .setContentIntent(
+                            appCtx.activityPendingIntent<VideoPlayerActivity>("videoDownloadDone") {
+                                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra("isNew", false)
+                            }
+                        )
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .build()
+                    notificationManager.notify(NotificationId.VideoDownload, doneNotification)
+                } else {
+                    notificationManager.cancel(NotificationId.VideoDownload)
+                }
+                return@runCatching
+            }
+
+            val totalSpeed = downloadingEntries.sumOf { it.value.speedBytesPerSec }
+            val speedText = "${ConvertUtils.formatFileSize(totalSpeed)}/s"
+            val primary = downloadingEntries.first()
+            val primaryProgress = primary.value
+            val primaryTitle = taskTitles[primary.key].orEmpty().ifBlank { "视频" }
+
+            val (title, content, pct, indeterminate) = if (downloadingEntries.size == 1) {
+                val hasDeterminate = primaryProgress.segmentTotal > 0 || primaryProgress.totalBytes > 0L
+                val percent = (primaryProgress.progressFraction * 100).toInt().coerceIn(0, 100)
+                val sizeStr = ConvertUtils.formatFileSize(primaryProgress.downloadedBytes)
+                val detail = when {
+                    primaryProgress.segmentTotal > 0 ->
+                        "$percent% (${primaryProgress.segmentCurrent}/${primaryProgress.segmentTotal}) · $sizeStr · $speedText"
+                    primaryProgress.totalBytes > 0L ->
+                        "$percent% ($sizeStr / ${ConvertUtils.formatFileSize(primaryProgress.totalBytes)}) · $speedText"
+                    else ->
+                        "已下载 $sizeStr · $speedText"
+                }
+                NotifyPayload("视频缓存 · $primaryTitle", detail, percent, !hasDeterminate)
+            } else {
+                val avgPercent = (downloadingEntries.map { it.value.progressFraction }.average() * 100)
+                    .toInt()
+                    .coerceIn(0, 100)
+                val totalDownloaded = ConvertUtils.formatFileSize(downloadingEntries.sumOf { it.value.downloadedBytes })
+                NotifyPayload(
+                    "正在缓存 ${downloadingEntries.size} 个视频 · $avgPercent%",
+                    "已下载 $totalDownloaded · $speedText",
+                    avgPercent,
+                    false,
+                )
+            }
+
+            val notification = NotificationCompat.Builder(appCtx, AppConst.channelIdDownload)
+                .setSmallIcon(R.drawable.ic_download)
+                .setContentTitle(title)
+                .setContentText(content)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setProgress(100, pct, indeterminate)
+                .setContentIntent(
+                    appCtx.activityPendingIntent<VideoPlayerActivity>("videoDownload") {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra("isNew", false)
+                    }
+                )
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            notificationManager.notify(NotificationId.VideoDownload, notification)
         }
     }
+
+    private data class NotifyPayload(
+        val title: String,
+        val content: String,
+        val percent: Int,
+        val indeterminate: Boolean,
+    )
 }

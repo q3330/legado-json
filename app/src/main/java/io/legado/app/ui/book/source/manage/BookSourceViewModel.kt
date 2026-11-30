@@ -1,31 +1,42 @@
 package io.legado.app.ui.book.source.manage
 
 import android.app.Application
+import android.net.Uri
 import android.text.TextUtils
+import androidx.lifecycle.viewModelScope
 import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.BookSourceType
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
-import io.legado.app.data.entities.toBookSource
 import io.legado.app.help.source.BookSourceDedupe
 import io.legado.app.help.source.BookSourceDedupeMode
 import io.legado.app.help.source.BookSourceR18Detector
+import io.legado.app.help.source.FastSourceExporter
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.model.jsSource.isJsSource
-import io.legado.app.utils.FileUtils
+import io.legado.app.ui.book.manage.SourceExportProgressState
 import io.legado.app.utils.GSON
 import io.legado.app.utils.normalizeFileName
-import io.legado.app.utils.outputStream
 import io.legado.app.utils.splitNotBlank
 import io.legado.app.utils.stackTraceStr
 import io.legado.app.utils.toastOnUi
-import io.legado.app.utils.writeToOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -33,6 +44,30 @@ import kotlinx.coroutines.withContext
  * 修改数据要copy,直接修改会导致界面不刷新
  */
 class BookSourceViewModel(application: Application) : BaseViewModel(application) {
+
+    private val exportMutex = Mutex()
+    private var exportJob: Job? = null
+    private val mutableExportProgressState = MutableStateFlow<SourceExportProgressState?>(null)
+    val exportProgressState: StateFlow<SourceExportProgressState?> = mutableExportProgressState.asStateFlow()
+    val isExporting: Boolean get() = exportJob?.isActive == true || mutableExportProgressState.value != null
+
+    fun cancelExport() {
+        exportJob?.cancel()
+        exportJob = null
+        mutableExportProgressState.value = null
+    }
+
+    fun setWritingExternalFile(writing: Boolean) {
+        mutableExportProgressState.value = if (writing) {
+            SourceExportProgressState(
+                title = "正在保存书源文件",
+                message = "正在写入本地文件夹，请稍候…",
+                indeterminate = true,
+            )
+        } else {
+            null
+        }
+    }
 
     fun topSource(vararg sources: BookSourcePart) {
         execute {
@@ -443,27 +478,93 @@ class BookSourceViewModel(application: Application) : BaseViewModel(application)
         private val verificationCodeRuleRegex = Regex("""java\.getVerificationCode\s*\(""")
     }
 
-    private fun saveToFile(sources: List<BookSource>, name: String, success: (file: File, name: String) -> Unit) {
-        execute {
-            val single = sources.singleOrNull()
-            if (single != null && single.isJsSource()) {
-                val outputName = "${single.bookSourceName.normalizeFileName()}.js"
-                val file = File(context.cacheDir, outputName)
-                file.writeText(single.mainJs.orEmpty())
-                file to outputName
-            } else {
-                val path = "${context.filesDir}/shareBookSource.json"
-                FileUtils.delete(path)
-                val file = FileUtils.createFileWithReplace(path)
-                file.outputStream().buffered().use {
-                    GSON.writeToOutputStream(it, sources)
+    fun buildDefaultExportNameAndMime(selection: List<BookSourcePart>): Pair<String, String> {
+        val single = selection.singleOrNull()
+        if (single != null && single.hasJs) {
+            return "${single.bookSourceName.normalizeFileName()}.js" to "application/javascript"
+        }
+        val name = if (single != null) {
+            "bookSource_${single.bookSourceName.normalizeFileName()}.json"
+        } else {
+            val timestamp = java.text.SimpleDateFormat("yyyyMMddHHmm", Locale.getDefault()).format(Date())
+            "bookSource_$timestamp.json"
+        }
+        return name to "application/json"
+    }
+
+    /**
+     * 「保存到本地文件夹」专用：用户选好目录后单遍多核并行直写目标 Uri，省去 150MB 中转文件双写。
+     */
+    fun exportSelectionToUri(
+        targetUri: Uri,
+        selection: List<BookSourcePart>,
+        onSuccess: () -> Unit,
+    ) {
+        if (selection.isEmpty()) return
+        if (isExporting) {
+            context.toastOnUi("正在导出书源，请稍候…")
+            return
+        }
+        val keys = selection.map(BookSourcePart::bookSourceUrl).distinct()
+        val total = keys.size
+        val singleJs = total == 1 && selection.first().hasJs
+        exportJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                mutableExportProgressState.value = SourceExportProgressState(
+                    title = "正在导出书源",
+                    message = "正在多核并行导出到本地文件夹…",
+                    processed = 0,
+                    total = total,
+                )
+                exportMutex.withLock {
+                    FastSourceExporter.openTargetOutputStream(context, targetUri).use { out ->
+                        if (singleJs) {
+                            val single = appDb.bookSourceDao.getBookSource(keys.first())
+                                ?: throw IllegalStateException("未找到选中的书源")
+                            if (single.isJsSource()) {
+                                out.write(single.mainJs.orEmpty().toByteArray(Charsets.UTF_8))
+                                out.flush()
+                                mutableExportProgressState.value = SourceExportProgressState(
+                                    title = "正在导出书源",
+                                    message = "正在多核并行导出到本地文件夹…",
+                                    processed = 1,
+                                    total = 1,
+                                )
+                            } else {
+                                FastSourceExporter.exportBookSourcesToStream(keys, out) { done, all ->
+                                    mutableExportProgressState.value = SourceExportProgressState(
+                                        title = "正在导出书源",
+                                        message = "正在多核并行导出到本地文件夹…",
+                                        processed = done,
+                                        total = all,
+                                    )
+                                }
+                            }
+                        } else {
+                            FastSourceExporter.exportBookSourcesToStream(keys, out) { done, all ->
+                                mutableExportProgressState.value = SourceExportProgressState(
+                                    title = "正在导出书源",
+                                    message = "正在多核并行导出到本地文件夹…",
+                                    processed = done,
+                                    total = all,
+                                )
+                            }
+                        }
+                    }
                 }
-                file to name
+                mutableExportProgressState.value = null
+                withContext(Dispatchers.Main) {
+                    onSuccess()
+                }
+            } catch (e: CancellationException) {
+                FastSourceExporter.cleanupPartialUri(context, targetUri)
+                mutableExportProgressState.value = null
+                throw e
+            } catch (t: Throwable) {
+                FastSourceExporter.cleanupPartialUri(context, targetUri)
+                mutableExportProgressState.value = null
+                context.toastOnUi(t.localizedMessage ?: t.stackTraceStr)
             }
-        }.onSuccess {
-            success.invoke(it.first, it.second)
-        }.onError {
-            context.toastOnUi(it.stackTraceStr)
         }
     }
 
@@ -471,21 +572,95 @@ class BookSourceViewModel(application: Application) : BaseViewModel(application)
         selection: List<BookSourcePart>,
         success: (file: File, name: String) -> Unit
     ) {
-        execute {
-            selection.toBookSource()
-        }.onSuccess { sources ->
-            val name = if (selection.size == 1) {
-                "bookSource_${selection.first().bookSourceName.normalizeFileName()}.json"
-            } else {
-                val timestamp = java.text.SimpleDateFormat(
-                    "yyyyMMddHHmm",
-                    Locale.getDefault()
-                ).format(Date())
-                "bookSource_$timestamp.json"
+        if (selection.isEmpty()) return
+        if (isExporting) {
+            context.toastOnUi("正在导出书源，请稍候…")
+            return
+        }
+        val keys = selection.map(BookSourcePart::bookSourceUrl).distinct()
+        val total = keys.size
+        val firstName = selection.first().bookSourceName
+        exportJob = viewModelScope.launch(Dispatchers.IO) {
+            val tmpFile = File(context.filesDir, "shareBookSource.json.tmp")
+            try {
+                mutableExportProgressState.value = SourceExportProgressState(
+                    title = "正在导出书源",
+                    message = "正在多核并行打包书源数据…",
+                    processed = 0,
+                    total = total,
+                )
+                val resultPair = exportMutex.withLock {
+                    if (total == 1) {
+                        val single = appDb.bookSourceDao.getBookSource(keys.first())
+                            ?: throw IllegalStateException("未找到选中的书源")
+                        if (single.isJsSource()) {
+                            val outputName = "${single.bookSourceName.normalizeFileName()}.js"
+                            val jsFile = File(context.cacheDir, outputName)
+                            jsFile.writeText(single.mainJs.orEmpty())
+                            mutableExportProgressState.value = SourceExportProgressState(
+                                title = "正在导出书源",
+                                message = "正在多核并行打包书源数据…",
+                                processed = 1,
+                                total = 1,
+                            )
+                            jsFile to outputName
+                        } else {
+                            val jsonName = "bookSource_${firstName.normalizeFileName()}.json"
+                            val finalFile = File(context.filesDir, "shareBookSource.json")
+                            FileOutputStream(tmpFile).use { fos ->
+                                FastSourceExporter.exportBookSourcesToStream(keys, fos) { done, all ->
+                                    mutableExportProgressState.value = SourceExportProgressState(
+                                        title = "正在导出书源",
+                                        message = "正在多核并行打包书源数据…",
+                                        processed = done,
+                                        total = all,
+                                    )
+                                }
+                            }
+                            if (!tmpFile.renameTo(finalFile)) {
+                                tmpFile.copyTo(finalFile, overwrite = true)
+                                tmpFile.delete()
+                            }
+                            finalFile to jsonName
+                        }
+                    } else {
+                        val timestamp = java.text.SimpleDateFormat(
+                            "yyyyMMddHHmm",
+                            Locale.getDefault()
+                        ).format(Date())
+                        val jsonName = "bookSource_$timestamp.json"
+                        val finalFile = File(context.filesDir, "shareBookSource.json")
+                        FileOutputStream(tmpFile).use { fos ->
+                            FastSourceExporter.exportBookSourcesToStream(keys, fos) { done, all ->
+                                mutableExportProgressState.value = SourceExportProgressState(
+                                    title = "正在导出书源",
+                                    message = "正在多核并行打包书源数据…",
+                                    processed = done,
+                                    total = all,
+                                )
+                            }
+                        }
+                        coroutineContext.ensureActive()
+                        if (!tmpFile.renameTo(finalFile)) {
+                            tmpFile.copyTo(finalFile, overwrite = true)
+                            tmpFile.delete()
+                        }
+                        finalFile to jsonName
+                    }
+                }
+                mutableExportProgressState.value = null
+                withContext(Dispatchers.Main) {
+                    success.invoke(resultPair.first, resultPair.second)
+                }
+            } catch (e: CancellationException) {
+                runCatching { tmpFile.delete() }
+                mutableExportProgressState.value = null
+                throw e
+            } catch (t: Throwable) {
+                runCatching { tmpFile.delete() }
+                mutableExportProgressState.value = null
+                context.toastOnUi(t.localizedMessage ?: t.stackTraceStr)
             }
-            saveToFile(sources, name, success)
-        }.onError {
-            context.toastOnUi(it.stackTraceStr)
         }
     }
 

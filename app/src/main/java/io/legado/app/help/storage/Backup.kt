@@ -84,7 +84,8 @@ object Backup {
             "videoConfig.xml",
             "translateConfig.xml",
             "category_dictionary.json",
-            "translate_history.json"
+            "translate_history.json",
+            "browse_history.json"
         )
     }
 
@@ -221,6 +222,15 @@ object Backup {
         }
         check(File(backupPath, "config.xml").isFile) { "备份设置文件不存在" }
         currentCoroutineContext().ensureActive()
+        if (BackupModule.BOOKS.id in modules) {
+            val historySrc = File(appCtx.filesDir, "browse_history.json")
+            if (historySrc.isFile && historySrc.length() > 0L) {
+                runCatching {
+                    FileUtils.createFileIfNotExist(backupPath + File.separator + "browse_history.json")
+                        .writeText(historySrc.readText())
+                }
+            }
+        }
         if (BackupModule.OTHER.id in modules) {
             val sp = requireNotNull(BackupPreferences.open(backupPath, "videoConfig")) { "无法创建视频备份设置" }
             val edit = sp.edit().clear()

@@ -39,7 +39,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +75,7 @@ import io.legado.app.help.config.BookshelfLayoutMode
 import io.legado.app.help.config.BookshelfCardStyle
 import io.legado.app.help.config.BookshelfCardAppearanceStore
 import io.legado.app.ui.book.explore.ExploreContentToolbar
+import io.legado.app.ui.book.explore.ExplorePageJumpDialog
 import io.legado.app.ui.book.explore.ExploreShowLayoutMode
 import io.legado.app.ui.design.components.compose.NgBookshelfCardSurface
 import io.legado.app.ui.design.components.compose.NgBookCover
@@ -92,6 +96,7 @@ import io.legado.app.utils.toTimeAgo
 import java.text.NumberFormat
 import java.util.Locale
 
+private const val BOOKSHELF_PAGE_SIZE = 30
 private val BookshelfGridOuterEdge = 10.dp
 private val BookshelfGridItemInternalInset = 8.dp
 private val BookshelfListDetailsGap = 16.dp
@@ -120,6 +125,7 @@ internal fun BookshelfBooksScreen(
     refreshEnabled: Boolean,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
+    onManualRefresh: () -> Unit = onRefresh,
     onLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
     onOpenBook: (Book) -> Unit,
     onOpenBookInfo: (Book) -> Unit,
@@ -135,6 +141,25 @@ internal fun BookshelfBooksScreen(
     }
     val cardBottomPadding = (bottomInset + 4.dp).coerceAtLeast(8.dp)
     val resolveDisplayName = rememberBookshelfBookDisplayNames(books)
+    var currentPage by remember(groupName) { mutableIntStateOf(1) }
+    var pagePickerPage by remember { mutableStateOf<Int?>(null) }
+    val totalPages = remember(books.size) {
+        ((books.size + BOOKSHELF_PAGE_SIZE - 1) / BOOKSHELF_PAGE_SIZE).coerceAtLeast(1)
+    }
+    LaunchedEffect(totalPages) {
+        if (currentPage > totalPages) {
+            currentPage = totalPages
+        }
+    }
+    val pagedBooks = remember(books, currentPage) {
+        val start = ((currentPage - 1) * BOOKSHELF_PAGE_SIZE).coerceAtLeast(0)
+        if (start >= books.size) {
+            emptyList()
+        } else {
+            books.subList(start, minOf(start + BOOKSHELF_PAGE_SIZE, books.size))
+        }
+    }
+    val effectiveScrollToTopToken = scrollToTopToken * 1000L + currentPage
 
     NgGlassSurface(
         modifier = Modifier
@@ -149,10 +174,19 @@ internal fun BookshelfBooksScreen(
     ) {
         ExploreContentToolbar(
             selectedKindLabel = groupName.ifBlank { stringResource(R.string.bookshelf) },
+            page = currentPage,
             layoutMode = showLayoutMode,
+            onSelectPage = { pagePickerPage = currentPage },
+            navigationAvailable = totalPages > 1,
+            canGoPrevious = currentPage > 1,
+            canGoNext = currentPage < totalPages,
+            onPrevious = { if (currentPage > 1) currentPage-- },
+            onNext = { if (currentPage < totalPages) currentPage++ },
+            onRefresh = onManualRefresh,
+            isRefreshing = isRefreshing,
             onLayoutModeChange = onLayoutModeChange,
-            showPagination = false,
-            trailingSummary = books.size.toString(),
+            showPagination = true,
+            trailingSummary = null,
         )
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -176,7 +210,7 @@ internal fun BookshelfBooksScreen(
                     showIndicator = refreshEnabled,
                     indicatorVariant = NgPullRefreshIndicatorVariant.SINGLE_SPINNER,
                 ) {
-                    if (books.isEmpty()) {
+                    if (pagedBooks.isEmpty()) {
                         Text(
                             text = stringResource(R.string.bookshelf_empty),
                             modifier = Modifier
@@ -190,7 +224,7 @@ internal fun BookshelfBooksScreen(
                         when (layoutMode) {
                             BookshelfLayoutMode.LIST,
                             BookshelfLayoutMode.COMPACT -> BookshelfBookList(
-                                books = books,
+                                books = pagedBooks,
                                 displayNameOf = resolveDisplayName,
                                 compact = layoutMode == BookshelfLayoutMode.COMPACT,
                                 highlightUnread = showUnread && highlightUnread,
@@ -198,7 +232,7 @@ internal fun BookshelfBooksScreen(
                                 bottomInset = 12.dp,
                                 showLastUpdateTime = showLastUpdateTime,
                                 showReadingProgress = showReadingProgress,
-                                scrollToTopToken = scrollToTopToken,
+                                scrollToTopToken = effectiveScrollToTopToken,
                                 coverRevision = coverRevision,
                                 lastUpdateTick = lastUpdateTick,
                                 isEInk = isEInk,
@@ -209,7 +243,7 @@ internal fun BookshelfBooksScreen(
                             )
 
                             BookshelfLayoutMode.GRID -> BookshelfBookGrid(
-                                books = books,
+                                books = pagedBooks,
                                 displayNameOf = resolveDisplayName,
                                 columns = columns,
                                 spacing = spacing,
@@ -217,7 +251,7 @@ internal fun BookshelfBooksScreen(
                                 coverRadius = coverRadius,
                                 showUnread = showUnread,
                                 bottomInset = if (gridBackgroundEnabled) 0.dp else 12.dp,
-                                scrollToTopToken = scrollToTopToken,
+                                scrollToTopToken = effectiveScrollToTopToken,
                                 coverRevision = coverRevision,
                                 isEInk = isEInk,
                                 updatingBookUrls = updatingBookUrls,
@@ -231,6 +265,17 @@ internal fun BookshelfBooksScreen(
                 }
             }
         }
+    }
+
+    pagePickerPage?.let { curPage ->
+        ExplorePageJumpDialog(
+            currentPage = curPage,
+            onDismiss = { pagePickerPage = null },
+            onJump = { target ->
+                pagePickerPage = null
+                currentPage = target.coerceIn(1, totalPages)
+            },
+        )
     }
 }
 

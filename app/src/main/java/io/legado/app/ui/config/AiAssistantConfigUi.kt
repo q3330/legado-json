@@ -878,7 +878,7 @@ internal fun List<AiProviderSetting>.modelSelectionEligibleProviders(): List<AiP
 }
 
 internal fun assistantModelSelectionProviders(): List<AiModelSelectionProviderUiModel> {
-    return AiProviderStore.providers().modelSelectionEligibleProviders().map { provider ->
+    return AiProviderStore.providersWithLocal().modelSelectionEligibleProviders().map { provider ->
         provider.toModelSelectionProviderUiModel(provider.assistantEligibleModels())
     }
 }
@@ -996,6 +996,7 @@ internal fun AiProviderSetting.iconRes(): Int {
             AiProviderType.OPENAI -> R.drawable.ic_provider_openai
             AiProviderType.CLAUDE -> R.drawable.ic_provider_claude
             AiProviderType.GOOGLE -> R.drawable.ic_provider_gemini
+            AiProviderType.LOCAL_GGUF -> R.drawable.ic_ai
         }
     }
 }

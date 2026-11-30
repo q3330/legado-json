@@ -293,10 +293,11 @@ internal fun AiPendingToolCall.toWriteOperationSummary(): WriteOperationSummary 
             )
         }
         else -> {
-            title = readableWriteToolTitle(toolName)
+            val displayName = io.legado.app.web.mcp.McpInternalToolCatalog.displayNameOf(toolName)
+            title = if (displayName != toolName) displayName else readableWriteToolTitle(toolName)
             description = buildObjectDescription(
                 action = "执行写操作",
-                primary = toolName,
+                primary = displayName,
                 secondary = args.shortArgumentHint()
             )
         }

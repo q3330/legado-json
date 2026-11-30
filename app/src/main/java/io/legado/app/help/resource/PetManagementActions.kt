@@ -52,6 +52,7 @@ internal object PetManagementActions {
     }
 
     suspend fun uninstall(id: String) = withContext(Dispatchers.IO + NonCancellable) {
+        if (io.legado.app.help.pet.BuiltinPetRegistry.isBuiltin(id)) return@withContext
         try {
             ResourceRepository.removeLocalPet(id)
         } finally {
