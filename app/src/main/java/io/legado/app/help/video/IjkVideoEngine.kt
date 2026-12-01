@@ -64,10 +64,11 @@ class IjkVideoEngine(
         player = ijk
 
         runCatching {
-            // 播放器核心参数（参考 FongMi/TV）
-            ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 1L)
-            ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
-            ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
+            // 播放器核心参数（参考 FongMi/TV & TVBoxOS）
+            val useHardware = io.legado.app.model.VideoPlay.ijkHardwareDecode
+            ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", if (useHardware) 1L else 0L)
+            ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", if (useHardware) 1L else 0L)
+            ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", if (useHardware) 1L else 0L)
             ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0L)
             ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 1L)
             ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", if (playWhenReady) 1L else 0L)

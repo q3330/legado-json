@@ -96,6 +96,18 @@ object VideoPlay : CoroutineScope by MainScope(){
         set(value) {
             videoPrefs.edit { putBoolean("autoFallbackIjk", value) }
         }
+    /**  IJKPlayer 硬解开关（true=MediaCodec硬解，false=FFmpeg纯软解）  **/
+    var ijkHardwareDecode: Boolean
+        get() = videoPrefs.getBoolean("ijkHardwareDecode", true)
+        set(value) {
+            videoPrefs.edit { putBoolean("ijkHardwareDecode", value) }
+        }
+    /**  全屏右上角常驻屏显（网速 + 进度 + 系统时间，复刻 TVBoxOS 屏显）  **/
+    var screenDisplayOverlay: Boolean
+        get() = videoPrefs.getBoolean("screenDisplayOverlay", false)
+        set(value) {
+            videoPrefs.edit { putBoolean("screenDisplayOverlay", value) }
+        }
     private fun skipScopeSuffix(): String {
         val key = source?.getKey()?.trim().orEmpty()
         return if (key.isEmpty()) "global" else MD5Utils.md5Encode(key)

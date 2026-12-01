@@ -280,6 +280,16 @@ private fun MangaModule(state: MangaReaderState, onSetting: (MangaSetting, Int) 
                         onSetting(MangaSetting.BOOK_STYLE, it)
                     }
                     MangaDivider()
+                    MangaSwitch("章节提示", state.chapterHints) { onSetting(MangaSetting.HINTS, it) }
+                    MangaNumber("屏蔽每话开头图片", state.skipHead, "张", 0, 9) { onSetting(MangaSetting.SKIP_HEAD, it) }
+                    MangaNumber("屏蔽每话末尾图片", state.skipTail, "张", 0, 9) { onSetting(MangaSetting.SKIP_TAIL, it) }
+                    Text(
+                        "首尾屏蔽仅对本书生效，用于隐藏每话广告图",
+                        Modifier.padding(bottom = 6.dp),
+                        fontSize = 12.sp,
+                        color = Color(NgTheme.colors.onSurfaceVariant),
+                    )
+                    MangaDivider()
                     MangaSection("阅读方式")
                     MangaChoice(listOf("逐页", "连续"), state.reading.mode) {
                         onSetting(MangaSetting.MODE, it)
@@ -350,17 +360,6 @@ private fun MangaModule(state: MangaReaderState, onSetting: (MangaSetting, Int) 
                             }
                         }
                     }
-                    MangaDivider()
-                    MangaSwitch("章节提示", state.chapterHints) { onSetting(MangaSetting.HINTS, it) }
-                    MangaDivider()
-                    MangaNumber("屏蔽每话开头图片", state.skipHead, "张", 0, 9) { onSetting(MangaSetting.SKIP_HEAD, it) }
-                    MangaNumber("屏蔽每话末尾图片", state.skipTail, "张", 0, 9) { onSetting(MangaSetting.SKIP_TAIL, it) }
-                    Text(
-                        "仅对本书生效，用于隐藏每话首尾广告图",
-                        Modifier.padding(bottom = 6.dp),
-                        fontSize = 12.sp,
-                        color = Color(NgTheme.colors.onSurfaceVariant),
-                    )
                     MangaDivider()
                     MangaNumber("预加载图片", state.preload, "张", 0, 9999) { onSetting(MangaSetting.PRELOAD, it) }
                     MangaLink("原网页") { onAction(MangaAction.OPEN_WEB) }

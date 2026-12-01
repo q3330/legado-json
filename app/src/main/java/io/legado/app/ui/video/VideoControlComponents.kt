@@ -16,15 +16,35 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,6 +72,10 @@ import io.legado.app.help.gsyVideo.VideoPlaybackBridge
 import io.legado.app.help.gsyVideo.VideoPlaybackState
 import io.legado.app.help.video.VideoTrackOption
 import io.legado.app.model.VideoPlay
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -774,4 +798,328 @@ private fun TrackOptionRow(
             )
         }
     }
+}
+
+/**
+ * 复刻 TVBoxOS 底部横向可滚动胶囊按钮，支持任意数量追剧功能按钮而不挤压换行。
+ */
+@Composable
+internal fun VideoActionPill(
+    text: String,
+    active: Boolean = false,
+    accentColor: Color = Color.White,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val bgColor = when {
+        !enabled -> Color.White.copy(alpha = 0.08f)
+        active -> accentColor.copy(alpha = 0.24f)
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val textColor = when {
+        !enabled -> Color.White.copy(alpha = 0.42f)
+        active -> accentColor
+        else -> Color.White
+    }
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(bgColor)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 复刻 TVBoxOS 全屏右上角「屏显」常驻徽章（实时网速 · 进度 · 系统时间 HH:mm）。
+ */
+@Composable
+internal fun BoxScope.VideoScreenDisplayOverlay(
+    state: VideoPlaybackState,
+    netSpeedText: String,
+    controlsVisible: Boolean,
+    screenDisplayEnabled: Boolean,
+) {
+    if (!screenDisplayEnabled && !controlsVisible) return
+    val clockText by produceState(initialValue = formatSystemClock()) {
+        while (true) {
+            value = formatSystemClock()
+            delay(5_000L)
+        }
+    }
+    val topPadding = if (controlsVisible) 48.dp else 10.dp
+    Row(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = topPadding, end = 12.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.56f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (state.width > 0 && state.height > 0 && controlsVisible) {
+            Text(
+                text = "${state.width}×${state.height}",
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+        if (screenDisplayEnabled) {
+            Text(
+                text = netSpeedText,
+                color = Color.White.copy(alpha = 0.90f),
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            if (state.duration > 0L) {
+                Text(
+                    text = "${videoTime(state.position)}/${videoTime(state.duration)}",
+                    color = Color.White.copy(alpha = 0.90f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            text = clockText,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun formatSystemClock(): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+/**
+ * 屏幕居中三键控制组：[上一集] [播放/暂停] [下一集]，纯图标圆钮样式。
+ */
+@Composable
+internal fun BoxScope.VideoCenterTransportControls(
+    playing: Boolean,
+    ended: Boolean,
+    showEpisodeButtons: Boolean,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    compact: Boolean,
+    onPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val mainSize = if (compact) 48.dp else 58.dp
+    val mainIconSize = if (compact) 28.dp else 34.dp
+    val sideSize = if (compact) 38.dp else 46.dp
+    val sideIconSize = if (compact) 22.dp else 26.dp
+    val spacing = if (compact) 22.dp else 32.dp
+
+    Row(
+        modifier = Modifier.align(Alignment.Center),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        if (showEpisodeButtons) {
+            IconButton(
+                onClick = onPrevious,
+                enabled = hasPrevious,
+                modifier = Modifier
+                    .size(sideSize)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = if (hasPrevious) 0.52f else 0.24f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "上一集",
+                    tint = Color.White.copy(alpha = if (hasPrevious) 1f else 0.4f),
+                    modifier = Modifier.size(sideIconSize),
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onTogglePlay,
+            modifier = Modifier
+                .size(mainSize)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.58f)),
+        ) {
+            Icon(
+                imageVector = when {
+                    playing -> Icons.Rounded.Pause
+                    ended -> Icons.Rounded.Replay
+                    else -> Icons.Rounded.PlayArrow
+                },
+                contentDescription = if (playing) "暂停" else if (ended) "重播" else "播放",
+                tint = Color.White,
+                modifier = Modifier.size(mainIconSize),
+            )
+        }
+
+        if (showEpisodeButtons) {
+            IconButton(
+                onClick = onNext,
+                enabled = hasNext,
+                modifier = Modifier
+                    .size(sideSize)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = if (hasNext) 0.52f else 0.24f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "下一集",
+                    tint = Color.White.copy(alpha = if (hasNext) 1f else 0.4f),
+                    modifier = Modifier.size(sideIconSize),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 紧凑型控制栏图标按钮（支持激活态高亮）。
+ */
+@Composable
+internal fun VideoControlIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    accentColor: Color = Color.White,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(36.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = when {
+                !enabled -> Color.White.copy(alpha = 0.4f)
+                active -> accentColor
+                else -> Color.White
+            },
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+internal data class VideoToolItem(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String,
+    val active: Boolean = false,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/**
+ * 整合播放工具面板：将重播、刷新、片头尾、比例、内核、硬软解、音轨字幕、弹幕、屏显、小窗、外部播放器等统一收纳。
+ */
+@Composable
+internal fun VideoToolsSheet(
+    items: List<VideoToolItem>,
+    onDismiss: () -> Unit,
+) {
+    val colors = videoContentColors()
+    Dialog(onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surface)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "播放工具",
+                color = colors.content,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            items.chunked(3).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowItems.forEach { item ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (item.active) colors.selectedContainer else colors.cell)
+                                .clickable(enabled = item.enabled, role = Role.Button) {
+                                    onDismiss()
+                                    item.onClick()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = when {
+                                    !item.enabled -> colors.muted.copy(alpha = 0.45f)
+                                    item.active -> colors.onAccent
+                                    else -> colors.content
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = item.label,
+                                color = when {
+                                    !item.enabled -> colors.muted.copy(alpha = 0.45f)
+                                    item.active -> colors.onAccent
+                                    else -> colors.content
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    repeat(3 - rowItems.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal object VideoIcons {
+    val AspectRatio = Icons.Rounded.AspectRatio
+    val Danmaku = Icons.Rounded.Subtitles
+    val Decode = Icons.Rounded.ViewInAr
+    val Engine = Icons.Rounded.Memory
+    val Episodes = Icons.Rounded.VideoLibrary
+    val External = Icons.AutoMirrored.Rounded.OpenInNew
+    val Fullscreen = Icons.Rounded.Fullscreen
+    val FullscreenExit = Icons.Rounded.FullscreenExit
+    val Pip = Icons.Rounded.PictureInPictureAlt
+    val Refresh = Icons.Rounded.Refresh
+    val Replay = Icons.Rounded.Replay
+    val Rotate = Icons.Rounded.ScreenRotation
+    val ScreenDisplay = Icons.Rounded.Visibility
+    val Skip = Icons.Rounded.Timer
+    val Speed = Icons.Rounded.Speed
+    val Tracks = Icons.Rounded.ClosedCaption
+    val Tune = Icons.Rounded.Tune
 }

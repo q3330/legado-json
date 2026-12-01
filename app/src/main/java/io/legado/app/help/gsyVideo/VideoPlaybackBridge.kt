@@ -417,6 +417,56 @@ object VideoPlaybackBridge : VideoPlaybackTarget, VideoPlayerEngine.Listener {
     fun next(offset: Int) = VideoPlay.upDurIndex(offset, this)
     fun retry() = VideoPlay.startPlay(this)
 
+    /**
+     * 从头重播当前剧集（若设置了跳过片头则跳到片头结束位置）。
+     */
+    fun replay() {
+        val dur = state.value.duration
+        val introMs = VideoPlay.skipIntroSec * 1000L
+        val target = if (introMs > 0L && (dur <= 0L || introMs + 3000L < dur)) introMs else 0L
+        seekTo(target)
+        if (!state.value.playing) {
+            onVideoResume()
+        }
+    }
+
+    /**
+     * 刷新重载当前流并尽量保持当前播放进度（参考 TVBoxOS「刷新」按钮）。
+     */
+    fun refreshStream() {
+        val resumePos = currentPositionMs.coerceAtLeast(seekOnStart)
+        seekOnStart = resumePos
+        if (!url.isNullOrBlank()) {
+            ticker?.cancel()
+            releaseEngine()
+            mutableState.update {
+                it.copy(
+                    preparing = false,
+                    prepared = false,
+                    playing = false,
+                    buffering = false,
+                    error = null,
+                    outroCountdownSec = null,
+                )
+            }
+            startPlayLogic()
+        } else {
+            retry()
+        }
+    }
+
+    /**
+     * 切换 IJKPlayer 硬解 / 软解模式并原地重载续播。
+     */
+    fun toggleIjkDecodeMode(): Boolean {
+        val nextHardware = !VideoPlay.ijkHardwareDecode
+        VideoPlay.ijkHardwareDecode = nextHardware
+        if (activeEngineType == VideoEngineType.IJK && !url.isNullOrBlank()) {
+            refreshStream()
+        }
+        return nextHardware
+    }
+
     override fun onCompleted() {
         mutableState.update {
             it.copy(

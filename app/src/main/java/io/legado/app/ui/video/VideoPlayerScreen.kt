@@ -104,6 +104,8 @@ fun VideoPlayerScreen(
     var locked by remember { mutableStateOf(VideoPlay.lockCurScreen) }
     var danmaku by remember { mutableStateOf(VideoPlay.danmakuShow) }
     var aspectMode by remember { mutableStateOf(VideoAspectMode.fromName(VideoPlay.aspectMode)) }
+    var screenDisplayOverlay by remember { mutableStateOf(VideoPlay.screenDisplayOverlay) }
+    var ijkHardwareDecode by remember { mutableStateOf(VideoPlay.ijkHardwareDecode) }
     var skipIntroSec by remember(revision, state.mediaRevision) { mutableIntStateOf(VideoPlay.skipIntroSec) }
     var skipOutroSec by remember(revision, state.mediaRevision) { mutableIntStateOf(VideoPlay.skipOutroSec) }
     var expandedIntro by rememberSaveable { mutableStateOf(false) }
@@ -111,6 +113,7 @@ fun VideoPlayerScreen(
     var flashHudJob by remember { mutableStateOf<Job?>(null) }
 
     val bookUrl = remember(revision) { VideoPlay.book?.bookUrl }
+    var reverseEpisodes by rememberSaveable(bookUrl) { mutableStateOf(false) }
     val cacheRevision by BookTitleTranslator.cacheRevision.collectAsState()
     val historyBooks by TranslateHistoryStore.booksFlow.collectAsState()
     val scope = rememberCoroutineScope()
@@ -261,7 +264,7 @@ fun VideoPlayerScreen(
     val surface = colors.surface
     val stablePlayback = state.playing && !state.preparing && !state.buffering && state.error == null && !state.networkConfirmation
     val isLoadingVideo = state.preparing || state.buffering
-    val netSpeedText by rememberVideoLoadingNetSpeed(active = isLoadingVideo)
+    val netSpeedText by rememberVideoLoadingNetSpeed(active = isLoadingVideo || (!windowed && screenDisplayOverlay))
 
     LaunchedEffect(bookUrl, VideoPlay.toc, revision) {
         VideoDownloadCache.syncCachedChapters(VideoPlay.book, VideoPlay.toc.orEmpty())
@@ -500,14 +503,6 @@ fun VideoPlayerScreen(
                                     Spacer(Modifier.weight(1f))
                                 }
                                 if (!locked) {
-                                    VideoTextAction(state.engineType.label) {
-                                        val nextEngine = state.engineType.other()
-                                        VideoPlaybackBridge.switchEngine(nextEngine, persist = true)
-                                        flashHud(VideoHudState.Toast("已切换至 ${nextEngine.label} 内核"))
-                                    }
-                                    if (state.audioTracks.size > 1 || state.subtitleTracks.isNotEmpty()) {
-                                        VideoTextAction("音轨") { panel = "tracks" }
-                                    }
                                     NgToolbarTranslateButton(
                                         isTranslating = isTranslating,
                                         onClick = ::translateVideoOnce,
@@ -556,12 +551,18 @@ fun VideoPlayerScreen(
                         }
 
                         if (!locked) {
-                            if (!windowed && !state.preparing && !state.buffering && state.error == null) {
-                                VideoIcon(
-                                    icon = if (state.playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_24dp,
-                                    label = if (state.playing) "暂停" else if (state.ended) "重播" else "播放",
-                                    onClick = { VideoPlaybackBridge.toggle(); interaction++ },
-                                    modifier = Modifier.align(Alignment.Center).size(64.dp),
+                            if (!state.preparing && !state.buffering && state.error == null) {
+                                val hasMultipleEpisodes = episodes.size > 1
+                                VideoCenterTransportControls(
+                                    playing = state.playing,
+                                    ended = state.ended,
+                                    showEpisodeButtons = hasMultipleEpisodes,
+                                    hasPrevious = VideoPlay.chapterInVolumeIndex > 0,
+                                    hasNext = VideoPlay.chapterInVolumeIndex < episodes.lastIndex,
+                                    compact = windowed,
+                                    onPrevious = { VideoPlaybackBridge.next(-1); interaction++ },
+                                    onTogglePlay = { VideoPlaybackBridge.toggle(); interaction++ },
+                                    onNext = { VideoPlaybackBridge.next(1); interaction++ },
                                 )
                             }
                             Column(
@@ -573,7 +574,7 @@ fun VideoPlayerScreen(
                                             listOf(Color.Transparent, Color.Black.copy(alpha = .82f))
                                         )
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 if (mode == VideoPresentation.IMMERSIVE) {
                                     Text(
@@ -595,12 +596,13 @@ fun VideoPlayerScreen(
                                         )
                                     }
                                 }
+                                // 主进度条行：窗口与全屏统一在进度条右侧放置全屏切换按钮
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     VideoIcon(
                                         icon = if (state.playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_24dp,
                                         label = if (state.playing) "暂停" else if (state.ended) "重播" else "播放",
                                         onClick = { VideoPlaybackBridge.toggle(); interaction++ },
-                                        modifier = Modifier.size(40.dp),
+                                        modifier = Modifier.size(38.dp),
                                     )
                                     Box(Modifier.weight(1f)) {
                                         VideoSeekBar(
@@ -613,69 +615,104 @@ fun VideoPlayerScreen(
                                         )
                                     }
                                     if (windowed) {
-                                        VideoIcon(
-                                            icon = R.drawable.ic_fullscreen,
-                                            label = "全屏",
-                                            onClick = { onMode(VideoPresentation.FULLSCREEN) },
-                                            modifier = Modifier.size(40.dp),
+                                        // 窗口模式：极简高频图标（倍速 + 整合工具面板 + 全屏切换）
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.Speed,
+                                            contentDescription = "倍速",
+                                            active = state.speed != 1f,
+                                            accentColor = primary,
+                                            enabled = state.prepared,
+                                            onClick = { panel = "speed"; interaction++ },
+                                        )
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.Tune,
+                                            contentDescription = "播放工具",
+                                            active = skipIntroSec > 0 || skipOutroSec > 0 || aspectMode != VideoAspectMode.FIT,
+                                            accentColor = primary,
+                                            onClick = { panel = "tools"; interaction++ },
                                         )
                                     }
-                                }
-                                // 分层底部操作栏：窗口模式精简清爽（选集就在视频下方），全屏/沉浸模式展开完整追剧控制
-                                val hasDanmaku = VideoPlay.danmakuFile != null || !VideoPlay.danmakuStr.isNullOrBlank()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = if (windowed) Arrangement.SpaceEvenly else Arrangement.SpaceBetween,
-                                ) {
-                                    if (!windowed && hasCatalog) {
-                                        VideoTextAction("选集") { openEpisodes() }
-                                    }
-                                    if (!windowed && episodes.size > 1) {
-                                        VideoTextAction("下一集") { VideoPlaybackBridge.next(1) }
-                                    }
-                                    VideoTextAction(
-                                        text = if (state.speed == 1f) "倍速" else "${state.speed}×",
-                                        enabled = state.prepared,
-                                    ) { panel = "speed" }
-                                    VideoTextAction(
-                                        text = if (aspectMode == VideoAspectMode.FIT) "比例" else aspectMode.label,
-                                    ) { panel = "aspect" }
-                                    VideoTextAction(
-                                        text = when {
-                                            skipIntroSec > 0 && skipOutroSec > 0 -> "跳${skipIntroSec}/${skipOutroSec}s"
-                                            skipIntroSec > 0 -> "跳头${skipIntroSec}s"
-                                            skipOutroSec > 0 -> "跳尾${skipOutroSec}s"
-                                            else -> "片头尾"
+                                    // 统一全屏切换按钮（窗口/全屏均位于进度条最右侧）
+                                    VideoIcon(
+                                        icon = R.drawable.ic_fullscreen,
+                                        label = if (mode == VideoPresentation.FULLSCREEN) "退出全屏" else "全屏",
+                                        onClick = {
+                                            onMode(
+                                                if (mode == VideoPresentation.FULLSCREEN) VideoPresentation.WINDOW
+                                                else VideoPresentation.FULLSCREEN
+                                            )
                                         },
-                                    ) { panel = "skip" }
-                                    VideoTextAction(
-                                        text = if (mode == VideoPresentation.IMMERSIVE) "窗口" else "竖屏",
+                                        modifier = Modifier.size(38.dp),
+                                    )
+                                }
+                                // 全屏/沉浸模式底部仅保留精简高频图标栏，其余功能整合进「播放工具」图标按钮
+                                if (!windowed) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        onMode(
-                                            if (mode == VideoPresentation.IMMERSIVE) VideoPresentation.WINDOW
-                                            else VideoPresentation.IMMERSIVE
-                                        )
-                                    }
-                                    if (hasDanmaku) {
-                                        VideoTextAction(if (danmaku) "关弹幕" else "开弹幕") {
-                                            danmaku = !danmaku
-                                            VideoPlay.danmakuShow = danmaku
+                                        if (hasCatalog) {
+                                            VideoControlIconButton(
+                                                icon = VideoIcons.Episodes,
+                                                contentDescription = "选集",
+                                                onClick = { openEpisodes(); interaction++ },
+                                            )
                                         }
-                                    }
-                                    VideoTextAction("画中画") { onEnterPip() }
-                                    VideoTextAction("小窗") { onAction(R.id.menu_float_window) }
-                                    if (!windowed) {
-                                        VideoIcon(
-                                            icon = R.drawable.ic_fullscreen,
-                                            label = if (mode == VideoPresentation.FULLSCREEN) "窗口" else "全屏",
+                                        Spacer(Modifier.weight(1f))
+                                        if (state.speed != 1f) {
+                                            VideoActionPill(
+                                                text = "${state.speed}×",
+                                                active = true,
+                                                accentColor = primary,
+                                                enabled = state.prepared,
+                                            ) { panel = "speed"; interaction++ }
+                                        } else {
+                                            VideoControlIconButton(
+                                                icon = VideoIcons.Speed,
+                                                contentDescription = "倍速",
+                                                enabled = state.prepared,
+                                                onClick = { panel = "speed"; interaction++ },
+                                            )
+                                        }
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.AspectRatio,
+                                            contentDescription = "画面比例",
+                                            active = aspectMode != VideoAspectMode.FIT,
+                                            accentColor = primary,
+                                            onClick = { panel = "aspect"; interaction++ },
+                                        )
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.Skip,
+                                            contentDescription = "跳过片头尾",
+                                            active = skipIntroSec > 0 || skipOutroSec > 0,
+                                            accentColor = primary,
+                                            onClick = { panel = "skip"; interaction++ },
+                                        )
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.Pip,
+                                            contentDescription = "画中画",
+                                            onClick = { onEnterPip() },
+                                        )
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.Rotate,
+                                            contentDescription = if (mode == VideoPresentation.IMMERSIVE) "窗口" else "竖屏",
+                                            active = mode == VideoPresentation.IMMERSIVE,
+                                            accentColor = primary,
                                             onClick = {
                                                 onMode(
-                                                    if (mode == VideoPresentation.FULLSCREEN) VideoPresentation.WINDOW
-                                                    else VideoPresentation.FULLSCREEN
+                                                    if (mode == VideoPresentation.IMMERSIVE) VideoPresentation.WINDOW
+                                                    else VideoPresentation.IMMERSIVE
                                                 )
                                             },
-                                            modifier = Modifier.size(38.dp),
+                                        )
+                                        VideoControlIconButton(
+                                            icon = VideoIcons.Tune,
+                                            contentDescription = "播放工具",
+                                            active = screenDisplayOverlay || state.engineType == io.legado.app.help.video.VideoEngineType.IJK,
+                                            accentColor = primary,
+                                            onClick = { panel = "tools"; interaction++ },
                                         )
                                     }
                                 }
@@ -701,6 +738,15 @@ fun VideoPlayerScreen(
                                 .fillMaxWidth()
                                 .height(2.dp),
                             color = primary,
+                        )
+                    }
+
+                    if (!windowed && !locked) {
+                        VideoScreenDisplayOverlay(
+                            state = state,
+                            netSpeedText = netSpeedText,
+                            controlsVisible = controls,
+                            screenDisplayEnabled = screenDisplayOverlay,
                         )
                     }
 
@@ -823,6 +869,11 @@ fun VideoPlayerScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                             )
+                            if (episodes.size > 1) {
+                                TextButton(onClick = { reverseEpisodes = !reverseEpisodes }) {
+                                    Text(if (reverseEpisodes) "倒序" else "正序", color = colors.muted, fontSize = 13.sp)
+                                }
+                            }
                             TextButton(onClick = { openEpisodes() }) {
                                 Text("全部", color = primary)
                             }
@@ -838,10 +889,21 @@ fun VideoPlayerScreen(
                             Spacer(Modifier.height(6.dp))
                         }
                         if (episodes.isNotEmpty()) {
+                            val displayEpisodes = remember(episodes, reverseEpisodes) {
+                                if (reverseEpisodes) episodes.asReversed() else episodes
+                            }
+                            val displaySelected = if (reverseEpisodes) {
+                                (episodes.lastIndex - VideoPlay.chapterInVolumeIndex).coerceIn(displayEpisodes.indices)
+                            } else {
+                                VideoPlay.chapterInVolumeIndex
+                            }
                             ChapterStrip(
-                                chapters = episodes,
-                                selected = VideoPlay.chapterInVolumeIndex,
-                                onSelect = { onEpisode(VideoPlay.durVolumeIndex, it) },
+                                chapters = displayEpisodes,
+                                selected = displaySelected,
+                                onSelect = { clickedIdx ->
+                                    val realIdx = if (reverseEpisodes) episodes.lastIndex - clickedIdx else clickedIdx
+                                    onEpisode(VideoPlay.durVolumeIndex, realIdx)
+                                },
                                 translateTitle = translateText,
                                 downloadStates = downloadStates,
                                 episodeCacheKey = { VideoDownloadCache.cacheKey(VideoPlay.book, it, null) },
@@ -921,6 +983,145 @@ fun VideoPlayerScreen(
             onSelectSubtitle = { VideoPlaybackBridge.selectSubtitleTrack(it) },
             onDismiss = { panel = "" },
         )
+        "tools" -> {
+            val hasDanmaku = VideoPlay.danmakuFile != null || !VideoPlay.danmakuStr.isNullOrBlank()
+            val toolItems = buildList {
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Replay,
+                        label = "重播",
+                        enabled = state.prepared,
+                        onClick = {
+                            VideoPlaybackBridge.replay()
+                            flashHud(VideoHudState.Toast("已从头重播"))
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Refresh,
+                        label = "刷新流",
+                        onClick = {
+                            VideoPlaybackBridge.refreshStream()
+                            flashHud(VideoHudState.Toast("正在刷新视频流"))
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Skip,
+                        label = if (skipIntroSec > 0 || skipOutroSec > 0) "跳${skipIntroSec}/${skipOutroSec}s" else "片头片尾",
+                        active = skipIntroSec > 0 || skipOutroSec > 0,
+                        onClick = { panel = "skip" },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.AspectRatio,
+                        label = if (aspectMode == VideoAspectMode.FIT) "画面比例" else aspectMode.label,
+                        active = aspectMode != VideoAspectMode.FIT,
+                        onClick = { panel = "aspect" },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Engine,
+                        label = "内核:${state.engineType.label}",
+                        active = state.engineType == io.legado.app.help.video.VideoEngineType.IJK,
+                        onClick = {
+                            val nextEngine = state.engineType.other()
+                            VideoPlaybackBridge.switchEngine(nextEngine, persist = true)
+                            flashHud(VideoHudState.Toast("已切换至 ${nextEngine.label} 内核"))
+                        },
+                    )
+                )
+                if (state.engineType == io.legado.app.help.video.VideoEngineType.IJK) {
+                    add(
+                        VideoToolItem(
+                            icon = VideoIcons.Decode,
+                            label = if (ijkHardwareDecode) "IJK:硬解" else "IJK:软解",
+                            active = !ijkHardwareDecode,
+                            onClick = {
+                                ijkHardwareDecode = VideoPlaybackBridge.toggleIjkDecodeMode()
+                                flashHud(VideoHudState.Toast(if (ijkHardwareDecode) "IJK 已切为硬解" else "IJK 已切为软解"))
+                            },
+                        )
+                    )
+                }
+                if (state.audioTracks.size > 1 || state.subtitleTracks.isNotEmpty()) {
+                    add(
+                        VideoToolItem(
+                            icon = VideoIcons.Tracks,
+                            label = "音轨字幕",
+                            onClick = { panel = "tracks" },
+                        )
+                    )
+                }
+                if (hasDanmaku) {
+                    add(
+                        VideoToolItem(
+                            icon = VideoIcons.Danmaku,
+                            label = if (danmaku) "关闭弹幕" else "开启弹幕",
+                            active = danmaku,
+                            onClick = {
+                                danmaku = !danmaku
+                                VideoPlay.danmakuShow = danmaku
+                            },
+                        )
+                    )
+                }
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.ScreenDisplay,
+                        label = if (screenDisplayOverlay) "屏显:开" else "屏显:关",
+                        active = screenDisplayOverlay,
+                        onClick = {
+                            screenDisplayOverlay = !screenDisplayOverlay
+                            VideoPlay.screenDisplayOverlay = screenDisplayOverlay
+                            flashHud(VideoHudState.Toast(if (screenDisplayOverlay) "已开启全屏右上角屏显" else "已关闭屏显"))
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Rotate,
+                        label = if (mode == VideoPresentation.IMMERSIVE) "返回窗口" else "竖屏沉浸",
+                        active = mode == VideoPresentation.IMMERSIVE,
+                        onClick = {
+                            onMode(
+                                if (mode == VideoPresentation.IMMERSIVE) VideoPresentation.WINDOW
+                                else VideoPresentation.IMMERSIVE
+                            )
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Pip,
+                        label = "画中画",
+                        onClick = { onEnterPip() },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.External,
+                        label = "悬浮小窗",
+                        onClick = { onAction(R.id.menu_float_window) },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.External,
+                        label = "外部播放",
+                        onClick = { onAction(R.id.menu_open_other_video_player) },
+                    )
+                )
+            }
+            VideoToolsSheet(
+                items = toolItems,
+                onDismiss = { panel = "" },
+            )
+        }
     }
 }
 
