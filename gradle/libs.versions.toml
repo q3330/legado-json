@@ -43,7 +43,7 @@ desugar = "2.1.5"
 swiperefreshlayout = "1.2.0"
 collection = "1.5.0"
 
-zxingLite = "3.3.0"
+zxingLite = "3.5.0"
 
 # 保持 5.8.22（5.8.48 在 Android R8 下触发 ProviderFactory.createBouncyCastleProvider NPE 且强制使用系统精简 BC Provider）
 #noinspection NewerVersionAvailable
