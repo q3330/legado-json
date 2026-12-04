@@ -47,7 +47,7 @@ zxingLite = "3.3.0"
 
 # 保持 5.8.22（5.8.48 在 Android R8 下触发 ProviderFactory.createBouncyCastleProvider NPE 且强制使用系统精简 BC Provider）
 #noinspection NewerVersionAvailable
-hutool = "5.8.22"
+hutool = "5.8.48"
 
 #noinspection NewerVersionAvailable
 protobufJavalite = "4.26.1"
