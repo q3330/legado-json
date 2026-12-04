@@ -28,7 +28,7 @@ class ListeningCapsulePolicyTest {
     }
 
     @Test
-    fun readerIgnoresMainPagePreferenceAndOtherPagesNeverAttach() {
+    fun readerIgnoresMainPagePreferenceAndOtherPagesAttachOnlyForAudio() {
         assertTrue(
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.READER,
@@ -53,11 +53,33 @@ class ListeningCapsulePolicyTest {
                 showOnMain = true,
             )
         )
+        assertTrue(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.OTHER,
+                showOnMain = false,
+                audioRunning = true,
+            )
+        )
+        assertTrue(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.MAIN,
+                showOnMain = false,
+                audioRunning = true,
+            )
+        )
+        assertFalse(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.AUDIO_PLAYER,
+                showOnMain = true,
+                audioRunning = true,
+            )
+        )
     }
 
     @Test
-    fun readerOnlyRepresentsTextReadAloud() {
-        assertNull(
+    fun readerPrefersPlayingSessionAndOtherPagesResolveAudioOnly() {
+        assertEquals(
+            ListeningPlayback.AUDIO,
             resolve(
                 host = ListeningCapsuleHost.READER,
                 readAloudRunning = false,
@@ -70,6 +92,32 @@ class ListeningCapsulePolicyTest {
             resolve(
                 host = ListeningCapsuleHost.READER,
                 readAloudRunning = true,
+                readAloudPlaying = true,
+                audioRunning = true,
+                audioPlaying = true,
+            )
+        )
+        assertEquals(
+            ListeningPlayback.AUDIO,
+            resolve(
+                host = ListeningCapsuleHost.OTHER,
+                readAloudRunning = true,
+                readAloudPlaying = true,
+                audioRunning = true,
+                audioPlaying = true,
+            )
+        )
+        assertNull(
+            resolve(
+                host = ListeningCapsuleHost.OTHER,
+                readAloudRunning = true,
+                readAloudPlaying = true,
+                audioRunning = false,
+            )
+        )
+        assertNull(
+            resolve(
+                host = ListeningCapsuleHost.AUDIO_PLAYER,
                 audioRunning = true,
                 audioPlaying = true,
             )

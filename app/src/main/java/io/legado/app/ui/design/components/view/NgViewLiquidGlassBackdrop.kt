@@ -145,7 +145,7 @@ internal class NgViewLiquidGlassRenderer(
                 view.width, view.height, view.scrollX, view.scrollY,
             )
         }
-        val versionedPage = pageSource as? NgBackdropSourceLayout
+        val versionedPage = pageSource
         return BackdropRecording(
             source, source.contentRevision, geometry(source),
             versionedPage, versionedPage?.contentRevision, versionedPage?.let(::geometry),
@@ -164,7 +164,7 @@ internal class NgViewLiquidGlassRenderer(
         if (prev.backgroundRevision != source.windowBackgroundRevision) return false
         val pageSource = pageBackdropSource(source)
         if (pageSource != null && pageSource !is NgBackdropSourceLayout) return false
-        val versionedPage = pageSource as? NgBackdropSourceLayout
+        val versionedPage = pageSource
         if (versionedPage !== prev.pageSource || versionedPage?.contentRevision != prev.pageRevision) return false
         owner.getLocationInWindow(ownerLocation)
         fun matchesGeometry(view: View, g: SourceGeometry): Boolean {

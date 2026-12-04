@@ -9,6 +9,7 @@ import androidx.annotation.Keep
 import androidx.collection.LruCache
 import androidx.core.graphics.drawable.toDrawable
 import com.bumptech.glide.Glide
+import com.bumptech.glide.Priority
 import com.bumptech.glide.RequestBuilder
 import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.Transformation
@@ -187,6 +188,7 @@ object BookCover {
         options = mangaCacheOptions(options, path, sourceOrigin)
         return ImageLoader.load(context, path)
             .apply(options)
+            .priority(Priority.HIGH)
             .override(context.resources.displayMetrics.widthPixels, SIZE_ORIGINAL)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
             .skipMemoryCache(true).let {
@@ -213,6 +215,7 @@ object BookCover {
         return Glide.with(context)
             .downloadOnly()
             .apply(options)
+            .priority(Priority.LOW)
             .load(path)
     }
 

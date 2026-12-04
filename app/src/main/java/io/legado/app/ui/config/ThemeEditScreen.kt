@@ -149,23 +149,11 @@ private fun ThemeBarProfileEditor(
     onProfileChanged: (NgThemeBarProfile) -> Unit
 ) {
     var bottomBarExpanded by rememberSaveable { mutableStateOf(false) }
-    var topBarExpanded by rememberSaveable { mutableStateOf(false) }
     val useFloatingBottomBar = profile.useFloatingBottomBar ?: false
     val bottomDistancePx = profile.floatingBottomBarBottomDistancePx
         ?: NgThemeBarProfile.EDITOR_DEFAULT_BOTTOM_DISTANCE_PX
     val bottomTransparency = profile.floatingBottomBarTransparency
         ?: FloatingBottomBarConfig.DEFAULT_TRANSPARENCY_PERCENT
-    val topBarStyle = BookshelfTopBarStyle.fromValue(
-        profile.bookshelfTopBarStyle ?: BookshelfTopBarStyle.DEFAULT.value
-    )
-    val topDistancePx = profile.bookshelfFloatingDockTopDistancePx
-        ?: NgThemeBarProfile.EDITOR_DEFAULT_TOP_DISTANCE_PX
-    val topTransparency = profile.bookshelfFloatingDockTransparency
-        ?: BookshelfFloatingDockConfig.DEFAULT_TRANSPARENCY_PERCENT
-    val searchPosition = BookshelfFloatingDockSearchPosition.fromValue(
-        profile.bookshelfFloatingDockSearchPosition
-            ?: BookshelfFloatingDockSearchPosition.LEFT.value
-    )
 
     ThemeCompactExpandableRow(
         title = stringResource(R.string.main_bottom_bar_style),
@@ -265,134 +253,6 @@ private fun ThemeBarProfileEditor(
                     onValueChangeFinished = {}
                 )
             }
-        }
-    }
-
-    NgFormGroupDivider()
-    ThemeCompactExpandableRow(
-        title = stringResource(R.string.bookshelf_top_bar_style),
-        summary = stringResource(
-            when (topBarStyle) {
-                BookshelfTopBarStyle.COMPACT_TOOLBAR ->
-                    R.string.bookshelf_top_bar_compact_toolbar
-                BookshelfTopBarStyle.GROUP_NAVIGATION ->
-                    R.string.bookshelf_top_bar_group_navigation
-            }
-        ),
-        expanded = topBarExpanded,
-        onExpandedChange = { topBarExpanded = it }
-    ) {
-        NgFloatingTabBar(
-            items = listOf(
-                NgFloatingTabSpec(
-                    text = stringResource(R.string.bookshelf_top_bar_compact_toolbar),
-                    iconRes = R.drawable.ic_bookshelf_top_bar_traditional
-                ),
-                NgFloatingTabSpec(
-                    text = stringResource(R.string.bookshelf_top_bar_group_navigation),
-                    iconRes = R.drawable.ic_bookshelf_top_bar_floating
-                )
-            ),
-            selectedIndex = BookshelfTopBarStyle.entries.indexOf(topBarStyle),
-            onTabSelected = { index ->
-                onProfileChanged(
-                    profile.copy(
-                        bookshelfTopBarStyle = BookshelfTopBarStyle.entries[index].value,
-                        bookshelfFloatingDockTopDistancePx =
-                            profile.bookshelfFloatingDockTopDistancePx
-                                ?: NgThemeBarProfile.EDITOR_DEFAULT_TOP_DISTANCE_PX,
-                        bookshelfFloatingDockTransparency =
-                            profile.bookshelfFloatingDockTransparency
-                                ?: BookshelfFloatingDockConfig.DEFAULT_TRANSPARENCY_PERCENT,
-                        bookshelfFloatingDockSearchPosition =
-                            profile.bookshelfFloatingDockSearchPosition
-                                ?: BookshelfFloatingDockSearchPosition.LEFT.value,
-                    )
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ThemeCompactSettingRow(
-                title = stringResource(R.string.bookshelf_floating_dock_search_position),
-                trailingContent = {
-                    NgFloatingTabBar(
-                        items = listOf(
-                            NgFloatingTabSpec(text = stringResource(R.string.left)),
-                            NgFloatingTabSpec(text = stringResource(R.string.right))
-                        ),
-                        selectedIndex =
-                            BookshelfFloatingDockSearchPosition.entries.indexOf(searchPosition),
-                        onTabSelected = { index ->
-                            onProfileChanged(
-                                profile.copy(
-                                    bookshelfFloatingDockSearchPosition =
-                                        BookshelfFloatingDockSearchPosition.entries[index].value
-                                )
-                            )
-                        },
-                        modifier = Modifier.width(132.dp)
-                    )
-                }
-            )
-            NgDockSlider(
-                title = stringResource(R.string.bookshelf_floating_dock_top_distance),
-                    valueText = stringResource(
-                        R.string.bookshelf_floating_dock_top_distance_value,
-                        topDistancePx
-                    ),
-                    minimumText = stringResource(
-                        R.string.bookshelf_floating_dock_top_distance_value,
-                        BookshelfFloatingDockConfig.MIN_TOP_DISTANCE_PX
-                    ),
-                    maximumText = stringResource(
-                        R.string.bookshelf_floating_dock_top_distance_value,
-                        BookshelfFloatingDockConfig.MAX_TOP_DISTANCE_PX
-                    ),
-                    value = topDistancePx.toFloat(),
-                    valueRange = BookshelfFloatingDockConfig.MIN_TOP_DISTANCE_PX.toFloat()..
-                        BookshelfFloatingDockConfig.MAX_TOP_DISTANCE_PX.toFloat(),
-                    steps = BookshelfFloatingDockConfig.TOP_DISTANCE_SLIDER_STEPS,
-                    showBoundLabels = false,
-                    onValueChange = { value ->
-                        onProfileChanged(
-                            profile.copy(
-                                bookshelfFloatingDockTopDistancePx = value.roundToInt()
-                            )
-                        )
-                    },
-                    onValueChangeFinished = {}
-            )
-            NgDockSlider(
-                title = stringResource(R.string.bookshelf_floating_dock_transparency),
-                    valueText = stringResource(
-                        R.string.bookshelf_floating_dock_transparency_value,
-                        topTransparency
-                    ),
-                    minimumText = stringResource(
-                        R.string.bookshelf_floating_dock_transparency_value,
-                        BookshelfFloatingDockConfig.MIN_TRANSPARENCY_PERCENT
-                    ),
-                    maximumText = stringResource(
-                        R.string.bookshelf_floating_dock_transparency_value,
-                        BookshelfFloatingDockConfig.MAX_TRANSPARENCY_PERCENT
-                    ),
-                    value = topTransparency.toFloat(),
-                    valueRange = BookshelfFloatingDockConfig.MIN_TRANSPARENCY_PERCENT.toFloat()..
-                        BookshelfFloatingDockConfig.MAX_TRANSPARENCY_PERCENT.toFloat(),
-                    showBoundLabels = false,
-                    onValueChange = { value ->
-                        onProfileChanged(
-                            profile.copy(
-                                bookshelfFloatingDockTransparency = value.roundToInt()
-                            )
-                        )
-                    },
-                    onValueChangeFinished = {}
-            )
         }
     }
 }

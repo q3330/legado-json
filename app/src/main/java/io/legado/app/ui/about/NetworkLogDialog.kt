@@ -85,8 +85,7 @@ class NetworkLogDialog : BaseComposeDialogFragment(), CodeDialog.ExportCallback 
                 width = ViewGroup.LayoutParams.MATCH_PARENT
                 height = ViewGroup.LayoutParams.MATCH_PARENT
             }
-            setBackgroundResource(R.drawable.ng_bg_dialog)
-            clipToOutline = true
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 NgAppTheme(updateSystemBars = false) {
@@ -344,10 +343,10 @@ private fun NetworkLogItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
-            .background(colorResource(R.color.ng_surface_card), shape)
+            .background(Color(NgTheme.colors.cardContainer).copy(alpha = 1f), shape)
             .border(
                 0.8.dp,
-                colorResource(R.color.ng_card_stroke),
+                Color(NgTheme.colors.outlineVariant).copy(alpha = 0.30f),
                 shape,
             )
             .clickable {

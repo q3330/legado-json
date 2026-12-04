@@ -133,6 +133,7 @@ internal class NgColorEyedropperSession internal constructor(
     }
     private val componentCallbacks = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) = cancel()
+        @Deprecated("Deprecated in Java")
         override fun onLowMemory() = cancel()
     }
     private val attachListener = object : View.OnAttachStateChangeListener {
@@ -258,17 +259,14 @@ internal class NgColorEyedropperSession internal constructor(
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
                 window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                @Suppress("DEPRECATION")
                 window.setFlags(
                     activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN,
                     WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    window.attributes = window.attributes.apply {
-                        layoutInDisplayCutoutMode = activity.window.attributes.layoutInDisplayCutoutMode
-                    }
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = activity.window.attributes.layoutInDisplayCutoutMode
                 }
-                window.statusBarColor = AndroidColor.TRANSPARENT
-                window.navigationBarColor = AndroidColor.TRANSPARENT
                 val sourceInsets = WindowCompat.getInsetsController(activity.window, source)
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = sourceInsets.isAppearanceLightStatusBars

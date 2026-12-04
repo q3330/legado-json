@@ -125,10 +125,10 @@ open class ChangeBookSourceDialog() : BaseComposeDialogFragment() {
     }
 
     protected open fun themeSnapshot(): NgThemeSnapshot =
-        if (activity is ReadMangaActivity) {
-            resolveNgMangaPanelTheme(NgThemeResolver.resolve(requireContext()))
-        } else {
-            ReadDrawerStyle.themeSnapshot(requireContext())
+        when (activity) {
+            is ReadMangaActivity -> resolveNgMangaPanelTheme(NgThemeResolver.resolve(requireContext()))
+            is ReadBookActivity, is AudioPlayActivity -> ReadDrawerStyle.themeSnapshot(requireContext())
+            else -> NgThemeResolver.resolve(requireContext())
         }
 
     protected open fun contentPresentation(): ChangeBookSourcePresentation =

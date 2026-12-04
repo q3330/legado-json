@@ -14,7 +14,7 @@ private val queryTTFMap = LruCache<String, QueryTTF>(4)
 /**
  * 最多只缓存50M的数据,防止OOM
  */
-private val memoryLruCache = object : LruCache<String, Any>(1024 * 1024 * 50) {
+private val memoryLruCache: LruCache<String, Any> = object : LruCache<String, Any>(1024 * 1024 * 50) {
 
     override fun sizeOf(key: String, value: Any): Int {
         return value.toString().memorySize()

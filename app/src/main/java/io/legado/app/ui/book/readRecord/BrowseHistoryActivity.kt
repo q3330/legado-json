@@ -1,13 +1,21 @@
 package io.legado.app.ui.book.readRecord
 
 import android.os.Bundle
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -48,14 +57,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
@@ -73,19 +84,26 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.RssReadRecord
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.BrowseHistoryEntry
 import io.legado.app.help.book.BrowseHistoryStore
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isImage
+import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isNotShelf
 import io.legado.app.help.book.isVideo
 import io.legado.app.help.book.removeType
+import io.legado.app.help.config.AppConfig
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.lib.dialogs.alert
+import io.legado.app.model.localBook.LocalBook
 import io.legado.app.ui.book.explore.ExploreContentToolbar
 import io.legado.app.ui.book.explore.ExplorePageJumpDialog
 import io.legado.app.ui.book.explore.ExploreShowLayoutMode
+import io.legado.app.ui.book.explore.NgCategoryPickerItem
+import io.legado.app.ui.book.explore.NgCategoryPickerPanel
+import io.legado.app.ui.book.explore.NgContentCardWithOverlayPanel
 import io.legado.app.ui.book.info.BookInfoActivity
 import io.legado.app.ui.book.search.SearchBookCover
 import io.legado.app.ui.book.search.SearchCoverBitmapCache
@@ -110,6 +128,8 @@ import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.rss.read.ReadRss
+import io.legado.app.ui.source.manage.SourceManageBottomDock
+import io.legado.app.utils.dpToPx
 import io.legado.app.utils.getPrefInt
 import io.legado.app.utils.putPrefInt
 import io.legado.app.utils.startActivity
@@ -130,7 +150,6 @@ private const val FILTER_CAT_BASE_ID = 0x62001000
 private const val ACTION_INVERT_SELECTION_ID = 0x62002001
 private const val ACTION_SELECT_INTERVAL_ID = 0x62002002
 private const val ACTION_ADD_TO_SHELF_ID = 0x62002003
-private const val ACTION_DELETE_SELECTED_ID = 0x62002004
 
 private enum class BrowseHistoryCategory(val label: String, val iconRes: Int) {
     ALL("全部", R.drawable.ic_select_all),
@@ -166,7 +185,7 @@ class BrowseHistoryActivity : BaseActivity<ComposeActivityBinding>() {
                     refreshTrigger = refreshTrigger,
                     onBack = ::finish,
                     onOpenItem = ::openHistoryItem,
-                    onSwipeDeleteItem = ::deleteSingleItemImmediately,
+                    onSwipeDeleteItem = ::handleSwipeDeleteSingleItem,
                     onDeleteSelected = ::confirmDeleteSelectedItems,
                     onAddSelectedToShelf = ::addSelectedItemsToShelf,
                 )
@@ -201,12 +220,24 @@ class BrowseHistoryActivity : BaseActivity<ComposeActivityBinding>() {
         toastOnUi("未找到对应书籍详情")
     }
 
-    private fun deleteHistoryItemsInDb(items: List<BrowseHistoryItem>) {
+    private fun deleteHistoryItemsInDb(
+        items: List<BrowseHistoryItem>,
+        deleteLocalOriginal: Boolean,
+    ) {
+        val shelfUrls = runCatching {
+            appDb.bookDao.all.filterNot { it.isNotShelf }.mapTo(hashSetOf()) { it.bookUrl }
+        }.getOrDefault(emptySet())
         items.forEach { item ->
             item.storeBookUrl?.let { BrowseHistoryStore.removeEntry(it) }
             item.book?.let { b ->
                 if (b.isNotShelf) {
                     runCatching { appDb.bookDao.delete(b) }
+                }
+                if (b.bookUrl !in shelfUrls) {
+                    runCatching { BookHelp.clearCache(b) }
+                    if (b.isLocal) {
+                        runCatching { LocalBook.deleteBook(b, deleteLocalOriginal) }
+                    }
                 }
             }
             item.rssRecord?.let { runCatching { appDb.rssReadRecordDao.deleteRecord(it.origin, it.record) } }
@@ -217,20 +248,67 @@ class BrowseHistoryActivity : BaseActivity<ComposeActivityBinding>() {
         }
     }
 
-    private fun deleteSingleItemImmediately(item: BrowseHistoryItem) {
+    private fun handleSwipeDeleteSingleItem(item: BrowseHistoryItem, onDeleted: () -> Unit) {
+        if (item.book?.isLocal == true) {
+            var checkBox: CheckBox? = null
+            alert("删除本地浏览记录") {
+                setMessage("确定删除「${item.title}」的浏览记录与缓存吗？取消勾选可保留本地原文件。")
+                checkBox = CheckBox(this@BrowseHistoryActivity).apply {
+                    setText(R.string.delete_book_file)
+                    isChecked = true
+                }
+                customView {
+                    LinearLayout(this@BrowseHistoryActivity).apply {
+                        setPadding(16.dpToPx(), 0, 16.dpToPx(), 0)
+                        addView(checkBox)
+                    }
+                }
+                yesButton {
+                    val deleteOriginal = checkBox.isChecked
+                    onDeleted()
+                    lifecycleScope.launch(IO) {
+                        deleteHistoryItemsInDb(listOf(item), deleteLocalOriginal = deleteOriginal)
+                    }
+                }
+                noButton()
+            }
+            return
+        }
+        onDeleted()
         lifecycleScope.launch(IO) {
-            deleteHistoryItemsInDb(listOf(item))
+            deleteHistoryItemsInDb(listOf(item), deleteLocalOriginal = false)
         }
     }
 
     private fun confirmDeleteSelectedItems(items: List<BrowseHistoryItem>, onDeleted: () -> Unit) {
         if (items.isEmpty()) return
+        val hasLocal = items.any { it.book?.isLocal == true }
+        var checkBox: CheckBox? = null
         alert("删除浏览记录") {
-            setMessage("确定删除已选中的 ${items.size} 条浏览记录吗？（书架内的书籍不受影响）")
+            setMessage(
+                if (hasLocal) {
+                    "确定删除已选中的 ${items.size} 条浏览记录与缓存吗？取消勾选可保留本地原文件。（书架内的书籍不受影响）"
+                } else {
+                    "确定删除已选中的 ${items.size} 条浏览记录与对应缓存吗？（书架内的书籍不受影响）"
+                }
+            )
+            if (hasLocal) {
+                checkBox = CheckBox(this@BrowseHistoryActivity).apply {
+                    setText(R.string.delete_book_file)
+                    isChecked = true
+                }
+                customView {
+                    LinearLayout(this@BrowseHistoryActivity).apply {
+                        setPadding(16.dpToPx(), 0, 16.dpToPx(), 0)
+                        addView(checkBox)
+                    }
+                }
+            }
             yesButton {
+                val deleteOriginal = checkBox?.isChecked == true
                 onDeleted()
                 lifecycleScope.launch(IO) {
-                    deleteHistoryItemsInDb(items)
+                    deleteHistoryItemsInDb(items, deleteLocalOriginal = deleteOriginal)
                     withContext(Main) {
                         refreshTrigger++
                         toastOnUi("已删除 ${items.size} 条浏览记录")
@@ -310,7 +388,7 @@ private fun BrowseHistoryScreen(
     refreshTrigger: Int,
     onBack: () -> Unit,
     onOpenItem: (BrowseHistoryItem) -> Unit,
-    onSwipeDeleteItem: (BrowseHistoryItem) -> Unit,
+    onSwipeDeleteItem: (BrowseHistoryItem, () -> Unit) -> Unit,
     onDeleteSelected: (List<BrowseHistoryItem>, () -> Unit) -> Unit,
     onAddSelectedToShelf: (List<BrowseHistoryItem>, () -> Unit) -> Unit,
 ) {
@@ -610,15 +688,21 @@ private fun BrowseHistoryScreen(
     }
 
     fun handleSwipeDelete(item: BrowseHistoryItem) {
-        allItems = allItems.filterNot { it.id == item.id }
-        selectedIds = selectedIds - item.id
-        scope.launch { onSwipeDeleteItem(item) }
+        onSwipeDeleteItem(item) {
+            allItems = allItems.filterNot { it.id == item.id }
+            selectedIds = selectedIds - item.id
+        }
     }
 
     val secondaryText = colorResource(R.color.secondaryText)
     val columns = layoutMode.columns
     var currentPage by remember { mutableIntStateOf(1) }
     var pagePickerPage by remember { mutableStateOf<Int?>(null) }
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
+    var categoryPanelLayoutMode by remember {
+        mutableStateOf(ExploreShowLayoutMode.from(AppConfig.exploreCategoryLayoutMode))
+    }
+    BackHandler(enabled = categoryMenuExpanded) { categoryMenuExpanded = false }
     val totalPages = remember(visibleItems.size) {
         ((visibleItems.size + BROWSE_HISTORY_PAGE_SIZE - 1) / BROWSE_HISTORY_PAGE_SIZE).coerceAtLeast(1)
     }
@@ -648,57 +732,82 @@ private fun BrowseHistoryScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // 上方工具栏：对齐书源管理 BookSourceManageTopBar（左侧返回 + 搜索框 + 右侧分类筛选按钮）
+        // 上方工具栏：左侧返回 + 搜索框（分类切换已移至内容区左上角标题）
         BrowseHistoryTopBar(
             query = query,
-            onQueryChange = { query = it },
-            selectedCategory = selectedCategory,
-            counts = counts,
-            onSelectCategory = { selectedCategory = it },
-            onBack = onBack,
+            onQueryChange = {
+                if (categoryMenuExpanded) categoryMenuExpanded = false
+                query = it
+            },
+            onBack = {
+                categoryMenuExpanded = false
+                onBack()
+            },
         )
 
-        // 中部记录列表面板：对齐新版发现页顶部「分类标题 + 分页切换 + 视图切换」，支持复选与左滑删除单条记录
-        NgGlassSurface(
+        // 中部记录列表面板：点击左上角分类标题展开同款分组面板，支持复选与左滑删除
+        NgContentCardWithOverlayPanel(
+            panelExpanded = categoryMenuExpanded,
+            onDismissPanel = { categoryMenuExpanded = false },
+            cardBottomPadding = 8.dp,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 8.dp),
-            role = NgMaterialRole.CONTENT,
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card),
-            ),
-            liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-        ) {
-            ExploreContentToolbar(
-                selectedKindLabel = selectedCategory.label,
-                page = currentPage,
-                layoutMode = layoutMode,
-                onSelectPage = { pagePickerPage = currentPage },
-                navigationAvailable = totalPages > 1,
-                gridState = gridState,
-                canGoPrevious = currentPage > 1,
-                canGoNext = currentPage < totalPages,
-                onPrevious = { if (currentPage > 1) currentPage-- },
-                onNext = { if (currentPage < totalPages) currentPage++ },
-                onRefresh = {
-                    if (!isRefreshing) {
-                        manualRefreshTick++
+                .fillMaxWidth(),
+            toolbar = {
+                ExploreContentToolbar(
+                    selectedKindLabel = selectedCategory.label,
+                    page = currentPage,
+                    layoutMode = layoutMode,
+                    onToggleCategories = { categoryMenuExpanded = !categoryMenuExpanded },
+                    onSelectPage = { pagePickerPage = currentPage },
+                    navigationAvailable = totalPages > 1,
+                    gridState = gridState,
+                    canGoPrevious = currentPage > 1,
+                    canGoNext = currentPage < totalPages,
+                    onPrevious = { if (currentPage > 1) currentPage-- },
+                    onNext = { if (currentPage < totalPages) currentPage++ },
+                    onRefresh = {
+                        if (!isRefreshing) {
+                            manualRefreshTick++
+                        }
+                    },
+                    isRefreshing = isRefreshing,
+                    onLayoutModeChange = { nextMode ->
+                        layoutMode = nextMode
+                        context.putPrefInt(PREF_BROWSE_HISTORY_LAYOUT, nextMode.value)
+                    },
+                    showPagination = true,
+                )
+            },
+            overlayContent = {
+                val categories = BrowseHistoryCategory.entries
+                val pickerItems = remember(selectedCategory, counts) {
+                    categories.mapIndexed { index, cat ->
+                        val cnt = counts[cat] ?: 0
+                        NgCategoryPickerItem(
+                            id = cat.name,
+                            label = "${cat.label} ($cnt)",
+                            glyphLabel = cat.label,
+                            colorKey = "browse_history#${cat.name}#$index",
+                            selected = cat == selectedCategory,
+                        )
                     }
-                },
-                isRefreshing = isRefreshing,
-                onLayoutModeChange = { nextMode ->
-                    layoutMode = nextMode
-                    context.putPrefInt(PREF_BROWSE_HISTORY_LAYOUT, nextMode.value)
-                },
-                showPagination = true,
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                thickness = 0.5.dp,
-                color = secondaryText.copy(alpha = 0.12f),
-            )
+                }
+                NgCategoryPickerPanel(
+                    title = "分类",
+                    items = pickerItems,
+                    layoutMode = categoryPanelLayoutMode,
+                    onLayoutModeChange = { next ->
+                        categoryPanelLayoutMode = next
+                        AppConfig.exploreCategoryLayoutMode = next.value
+                    },
+                    onSelectItem = { index ->
+                        categoryMenuExpanded = false
+                        categories.getOrNull(index)?.let { selectedCategory = it }
+                    },
+                )
+            },
+        ) {
             if (pagedItems.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
@@ -814,28 +923,8 @@ private fun BrowseHistoryScreen(
 private fun BrowseHistoryTopBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    selectedCategory: BrowseHistoryCategory,
-    counts: Map<BrowseHistoryCategory, Int>,
-    onSelectCategory: (BrowseHistoryCategory) -> Unit,
     onBack: () -> Unit,
 ) {
-    val filterMenuState = remember { NgPopupToggleState() }
-    val activeActionColor = Color(NgTheme.colors.primary)
-    val filterActive = selectedCategory != BrowseHistoryCategory.ALL
-
-    val categoryMenuItems = remember(selectedCategory, counts) {
-        BrowseHistoryCategory.entries.mapIndexed { idx, cat ->
-            val cnt = counts[cat] ?: 0
-            NgExpandableActionMenuItem(
-                itemId = FILTER_CAT_BASE_ID + idx,
-                titleRes = 0,
-                iconRes = cat.iconRes,
-                title = "${cat.label} ($cnt)",
-                checked = selectedCategory == cat,
-            )
-        }
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -857,31 +946,6 @@ private fun BrowseHistoryTopBar(
             variant = NgSearchBarVariant.TOOLBAR,
             hideHintOnFocus = true,
         )
-        Spacer(Modifier.width(6.dp))
-        Box {
-            NgSearchBarActionButton(
-                onClick = filterMenuState::onAnchorClick,
-                contentDescription = "分类筛选",
-                icon = painterResource(R.drawable.ic_screen),
-                iconSize = 15.dp,
-                tint = if (filterActive || filterMenuState.expanded) activeActionColor else null,
-            )
-            NgExpandableActionMenu(
-                expanded = filterMenuState.expanded,
-                onDismissRequest = filterMenuState::onDismissRequest,
-                items = categoryMenuItems,
-                variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
-                sideSlideEndMargin = 10.dp,
-                sideSlideAnchorGap = 8.dp,
-                menuContainerColor = colorResource(R.color.ng_surface_card),
-                properties = PopupProperties(focusable = true, clippingEnabled = false),
-                onItemClick = { menuItem ->
-                    filterMenuState.close()
-                    val idx = menuItem.itemId - FILTER_CAT_BASE_ID
-                    BrowseHistoryCategory.entries.getOrNull(idx)?.let(onSelectCategory)
-                },
-            )
-        }
     }
 }
 
@@ -1126,7 +1190,6 @@ private fun BrowseHistoryBottomDock(
     onAddSelectionToShelf: () -> Unit,
     onDeleteSelection: () -> Unit,
 ) {
-    val menuState = remember { NgPopupToggleState() }
     val moreItems = remember {
         listOf(
             NgExpandableActionMenuItem(
@@ -1146,92 +1209,32 @@ private fun BrowseHistoryBottomDock(
                 title = "放入书架",
                 dividerBefore = true,
             ),
-            NgExpandableActionMenuItem(
-                ACTION_DELETE_SELECTED_ID,
-                R.string.delete,
-                R.drawable.ic_book_info_delete,
-                dividerBefore = true,
-                danger = true,
-            ),
         )
     }
 
-    NgGlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        role = NgMaterialRole.CONTROL,
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_bookshelf_manage_control_surface),
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NgFileSelectionTriStateCheckbox(
-                state = selectAllState,
-                onClick = onToggleSelectAll,
-                enabled = totalCount > 0,
-                variant = NgFileSelectionCheckboxVariant.COMPACT,
-            )
-            Text(
-                text = stringResource(R.string.book_source_selected_count, selectedCount),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp),
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(modifier = Modifier.width(84.dp)) {
-                NgFlatActionRail(
-                    items = listOf(
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_more_horiz,
-                            label = stringResource(R.string.more),
-                            enabled = selectedCount > 0 || totalCount > 0,
-                            emphasized = menuState.expanded,
-                        ),
-                    ),
-                    onItemClick = { menuState.onAnchorClick() },
-                    variant = NgFlatActionRailVariant.INLINE_DIVIDED,
-                    trailingOverlay = {
-                        NgExpandableActionMenu(
-                            expanded = menuState.expanded,
-                            onDismissRequest = menuState::onDismissRequest,
-                            items = moreItems.map { item ->
-                                when (item.itemId) {
-                                    ACTION_SELECT_INTERVAL_ID,
-                                    ACTION_ADD_TO_SHELF_ID,
-                                    ACTION_DELETE_SELECTED_ID -> item.copy(enabled = selectedCount > 0)
-                                    ACTION_INVERT_SELECTION_ID -> item.copy(enabled = totalCount > 0)
-                                    else -> item
-                                }
-                            },
-                            onItemClick = { item ->
-                                menuState.close()
-                                when (item.itemId) {
-                                    ACTION_INVERT_SELECTION_ID -> onInvertSelection()
-                                    ACTION_SELECT_INTERVAL_ID -> onCompleteInterval()
-                                    ACTION_ADD_TO_SHELF_ID -> onAddSelectionToShelf()
-                                    ACTION_DELETE_SELECTED_ID -> onDeleteSelection()
-                                }
-                            },
-                            width = 174.dp,
-                            rowMinHeight = 36.dp,
-                            bottomPointerHeight = 8.dp,
-                            bottomPointerWidth = 18.dp,
-                            bottomPointerEndOffset = 34.dp,
-                            menuContainerColor = colorResource(R.color.ng_surface_card),
-                            offset = DpOffset(x = (-90).dp, y = (-12).dp),
-                        )
-                    },
-                )
+    SourceManageBottomDock(
+        selectedCount = selectedCount,
+        totalCount = totalCount,
+        selectAllState = selectAllState,
+        moreItems = moreItems.map { item ->
+            when (item.itemId) {
+                ACTION_SELECT_INTERVAL_ID,
+                ACTION_ADD_TO_SHELF_ID -> item.copy(enabled = selectedCount > 0)
+                ACTION_INVERT_SELECTION_ID -> item.copy(enabled = totalCount > 0)
+                else -> item
             }
-        }
-    }
+        },
+        onSelectAll = onToggleSelectAll,
+        onClearSelection = onToggleSelectAll,
+        onMoreItemClick = { item ->
+            when (item.itemId) {
+                ACTION_INVERT_SELECTION_ID -> onInvertSelection()
+                ACTION_SELECT_INTERVAL_ID -> onCompleteInterval()
+                ACTION_ADD_TO_SHELF_ID -> onAddSelectionToShelf()
+            }
+        },
+        modifier = modifier,
+        onDeleteSelection = onDeleteSelection,
+        moreEnabled = selectedCount > 0 || totalCount > 0,
+    )
 }

@@ -3,7 +3,6 @@ package io.legado.app.ui.resource
 import io.legado.app.help.resource.ResourceCategory
 import io.legado.app.help.resource.ResourceEntry
 import io.legado.app.help.resource.ResourceProtocol
-import io.legado.app.help.resource.HOME_WIDGET_SKIN_TYPE
 import io.legado.app.help.resource.LISTENING_EFFECT_RESOURCE_TYPE
 
 /** 用途只负责浏览；不改目录身份、安装类型或安装记录。 */
@@ -19,7 +18,7 @@ internal fun resourcePriorityTypes(purpose: ResourcePurpose?, type: String): Set
     return when (purpose) {
         null -> null
         ResourcePurpose.READING -> setOf("read_preset")
-        ResourcePurpose.APPEARANCE -> setOf("theme", HOME_WIDGET_SKIN_TYPE)
+        ResourcePurpose.APPEARANCE -> setOf("theme")
         ResourcePurpose.LISTENING -> setOf("tts", LISTENING_EFFECT_RESOURCE_TYPE)
         ResourcePurpose.PETS -> setOf("pet")
     }
@@ -27,7 +26,7 @@ internal fun resourcePriorityTypes(purpose: ResourcePurpose?, type: String): Set
 
 internal fun ResourceCategory.resourcePurpose(): ResourcePurpose? = when (type) {
     "font", "background", "read_preset" -> ResourcePurpose.READING
-    "theme", HOME_WIDGET_SKIN_TYPE -> ResourcePurpose.APPEARANCE
+    "theme" -> ResourcePurpose.APPEARANCE
     "tts", LISTENING_EFFECT_RESOURCE_TYPE -> ResourcePurpose.LISTENING
     "pet" -> ResourcePurpose.PETS
     else -> null
@@ -38,7 +37,6 @@ internal fun ResourceCategory.resourceTypeTitle(): String = when (type) {
     "background" -> "背景"
     "read_preset" -> "阅读预设"
     "theme" -> "主题包"
-    HOME_WIDGET_SKIN_TYPE -> "组件皮肤"
     "tts" -> "朗读引擎"
     LISTENING_EFFECT_RESOURCE_TYPE -> "听书动效"
     "pet" -> "宠物插件"

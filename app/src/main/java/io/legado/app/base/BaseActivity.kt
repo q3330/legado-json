@@ -72,14 +72,7 @@ abstract class BaseActivity<VB : ViewBinding>(
     private var ngThemeGradientBackground: NgThemeGradientHostView? = null
 
     val isInMultiWindow: Boolean
-        @SuppressLint("ObsoleteSdkInt")
-        get() {
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                isInMultiWindowMode
-            } else {
-                false
-            }
-        }
+        get() = isInMultiWindowMode
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppContextWrapper.wrap(newBase))
@@ -105,13 +98,8 @@ abstract class BaseActivity<VB : ViewBinding>(
         setupSystemBar()
         setContentView(createContentRoot(binding.root))
         upBackgroundImage()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            findViewById<TitleBar>(R.id.title_bar)
-                ?.onMultiWindowModeChanged(isInMultiWindowMode, fullScreen)
-        }
-        onBackPressedDispatcher.addCallback(this) {
-            finish()
-        }
+        findViewById<TitleBar>(R.id.title_bar)
+            ?.onMultiWindowModeChanged(isInMultiWindowMode, fullScreen)
         observeLiveBus()
         observeReadAloudMiniPlayer()
         onActivityCreated(savedInstanceState)

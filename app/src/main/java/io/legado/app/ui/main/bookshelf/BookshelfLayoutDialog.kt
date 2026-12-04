@@ -27,8 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
@@ -263,7 +263,7 @@ private fun BookshelfLayoutSheet(
         mutableStateOf(AppConfig.bookshelfShowReadingProgress)
     }
     var tab by rememberSaveable { mutableStateOf(0) }
-    val tabScrollStates = List(4) { rememberLazyListState() }
+    val tabScrollStates = List(3) { rememberLazyListState() }
     var settings by rememberSaveable(stateSaver = bookshelfSettingsSaver) { mutableStateOf(BookshelfSettingsDraft()) }
     val profile = profiles[selectedMode]
     var showGridBackground by rememberSaveable { mutableStateOf(AppConfig.bookshelfGridBackground) }
@@ -295,8 +295,8 @@ private fun BookshelfLayoutSheet(
                 centerTitle = true,
             )
             if (settingsMode) {
-                TabRow(selectedTabIndex = tab, containerColor = Color.Transparent, contentColor = Color(NgTheme.colors.primary)) {
-                    listOf(R.string.bookshelf_tab_layout, R.string.bookshelf_tab_top, R.string.bookshelf_tab_bottom, R.string.bookshelf_tab_gestures).forEachIndexed { index, title ->
+                PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent, contentColor = Color(NgTheme.colors.primary)) {
+                    listOf(R.string.bookshelf_tab_layout, R.string.bookshelf_tab_bottom, R.string.bookshelf_tab_gestures).forEachIndexed { index, title ->
                         Tab(selected = tab == index, onClick = { tab = index }, text = {
                             Text(stringResource(title), fontSize = 14.sp,
                                 color = Color(if (tab == index) NgTheme.colors.primary else NgTheme.colors.onSurface))
@@ -568,6 +568,24 @@ private val layoutProfilesSaver = listSaver<BookshelfLayoutProfiles, Any>(
 )
 
 private val bookshelfSettingsSaver = listSaver<BookshelfSettingsDraft, Any>(
-    save = { listOf(it.topStyle, it.searchPosition, it.topDistance, it.topTransparency, it.floatingBottom, it.bottomDistance, it.bottomTransparency, it.swipeMode) },
-    restore = { BookshelfSettingsDraft(it[0] as Int, it[1] as Int, it[2] as Int, it[3] as Int, it[4] as Boolean, it[5] as Int, it[6] as Int, it[7] as Int) },
+    save = {
+        listOf(
+            it.floatingBottom,
+            it.bottomDistance,
+            it.bottomTransparency,
+            it.autoHideBottomBar,
+            it.autoHideBottomBarDelaySeconds,
+            it.swipeMode,
+        )
+    },
+    restore = {
+        BookshelfSettingsDraft(
+            floatingBottom = it[0] as Boolean,
+            bottomDistance = it[1] as Int,
+            bottomTransparency = it[2] as Int,
+            autoHideBottomBar = it[3] as Boolean,
+            autoHideBottomBarDelaySeconds = it[4] as Int,
+            swipeMode = it[5] as Int,
+        )
+    },
 )

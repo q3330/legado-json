@@ -1,13 +1,10 @@
 package io.legado.app.ui.book.changesource
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,16 +14,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -35,13 +28,11 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,37 +40,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.ui.book.read.readFloatingGlassStyle
-import io.legado.app.ui.design.components.NgSurfaceVariant
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandleVariant
-import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
-import io.legado.app.ui.design.components.compose.NgLazyListFastScroller
-import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
+import io.legado.app.ui.design.components.compose.NgGlassSurface
+import io.legado.app.ui.design.components.compose.NgLazyListFastScroller
 import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgSearchBar
 import io.legado.app.ui.design.components.compose.NgSearchBarVariant
-import io.legado.app.ui.design.components.compose.NgSurface
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.design.theme.NgThemeSnapshot
@@ -193,6 +176,11 @@ internal fun ChangeBookSourceDialogContent(
                     onClose = onClose,
                 )
                 ChangeBookSourceLoadingIndicator(searching)
+                val rowStyle = if (presentation == ChangeBookSourcePresentation.DIALOG) {
+                    ChangeSourceRowStyle.BOOK_FLAT
+                } else {
+                    ChangeSourceRowStyle.BOOK_CARD
+                }
                 val resultsContent: @Composable () -> Unit = {
                     Box(
                         modifier = Modifier
@@ -209,12 +197,12 @@ internal fun ChangeBookSourceDialogContent(
                                 items = searchBooks,
                                 key = { _, item -> "${item.origin}\u0000${item.bookUrl}" },
                             ) { index, item ->
-                                ChangeBookSourceResultRow(
-                                    presentation = presentation,
+                                ChangeSourceResultRow(
                                     item = item,
                                     current = item.bookUrl == currentBookUrl,
                                     score = getScore(item),
                                     showWordCount = settings.loadWordCount,
+                                    style = rowStyle,
                                     onClick = { onSourceClick(item) },
                                     onAction = { action -> onSourceAction(action, item) },
                                     onScoreChanged = { score -> onScoreChanged(item, score) },
@@ -235,14 +223,9 @@ internal fun ChangeBookSourceDialogContent(
                             itemCount = searchBooks.size,
                             modifier = Modifier.align(Alignment.CenterEnd),
                         )
-                        if (searchBooks.isEmpty() && settings.selectedGroupUnavailable) {
-                            Text(
-                                text = stringResource(R.string.change_source_no_matching_group_hint),
-                                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                                color = Color(NgTheme.colors.onSurfaceVariant),
-                                fontSize = 13.sp,
-                            )
-                        }
+                        ChangeSourceEmptyGroupHint(
+                            visible = searchBooks.isEmpty() && settings.selectedGroupUnavailable,
+                        )
                     }
                 }
                 if (
@@ -411,231 +394,6 @@ private fun ChangeBookSourceTopBar(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ChangeBookSourceResultRow(
-    presentation: ChangeBookSourcePresentation,
-    item: SearchBook,
-    current: Boolean,
-    score: Int,
-    showWordCount: Boolean,
-    onClick: () -> Unit,
-    onAction: (ChangeChapterSourceAction) -> Unit,
-    onScoreChanged: (Int) -> Unit,
-) {
-    var actionMenuExpanded by remember(item.bookUrl) { mutableStateOf(false) }
-    var displayedScore by remember(item.bookUrl) { mutableIntStateOf(score) }
-    LaunchedEffect(score) { displayedScore = score }
-    val colors = NgTheme.colors
-    val primaryText = Color(colors.onSurface)
-    val secondaryText = Color(colors.onSurfaceVariant)
-    val primary = Color(colors.primary)
-
-    val content: @Composable () -> Unit = {
-        Box {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 60.dp)
-                    .background(
-                        if (current) primary.copy(alpha = 0.04f) else Color.Transparent
-                    )
-                    .combinedClickable(
-                        role = Role.Button,
-                        onClick = { if (!current) onClick() },
-                        onLongClick = { actionMenuExpanded = true },
-                    )
-                    .padding(start = 30.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = item.originName,
-                            modifier = Modifier.weight(1f),
-                            color = primaryText,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = item.author,
-                            modifier = Modifier.widthIn(max = 160.dp),
-                            color = secondaryText,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (current) {
-                            Spacer(Modifier.width(10.dp))
-                            val currentSourceDescription = stringResource(
-                                R.string.change_source_current
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .border(
-                                        width = 1.5.dp,
-                                        color = primary,
-                                        shape = CircleShape,
-                                    )
-                                    .semantics {
-                                        contentDescription = currentSourceDescription
-                                    },
-                            )
-                        }
-                    }
-                    Text(
-                        text = item.getDisplayLastChapterTitle(),
-                        color = secondaryText,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (showWordCount && !item.chapterWordCountText.isNullOrBlank()) {
-                        Text(
-                            text = item.chapterWordCountText.orEmpty(),
-                            color = secondaryText,
-                            fontSize = 14.sp,
-                        )
-                    }
-                    if (showWordCount && item.respondTime >= 0) {
-                        Text(
-                            text = stringResource(R.string.respondTime, item.respondTime),
-                            color = secondaryText,
-                            fontSize = 14.sp,
-                        )
-                    }
-                }
-            }
-            Box(Modifier.matchParentSize()) {
-                Column(
-                    modifier = Modifier
-                        .width(30.dp)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceEvenly,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (displayedScore >= 0) {
-                        IconButton(
-                            onClick = {
-                                displayedScore = if (displayedScore > 0) 0 else 1
-                                onScoreChanged(displayedScore)
-                            },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_praise),
-                                contentDescription = stringResource(R.string.like_source),
-                                tint = colorResource(
-                                    if (displayedScore > 0) R.color.md_red_A200
-                                    else R.color.md_red_100
-                                ),
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    if (displayedScore <= 0) {
-                        IconButton(
-                            onClick = {
-                                displayedScore = if (displayedScore < 0) 0 else -1
-                                onScoreChanged(displayedScore)
-                            },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_praise),
-                                contentDescription = stringResource(R.string.not_like_source),
-                                tint = colorResource(
-                                    if (displayedScore < 0) R.color.md_blue_A200
-                                    else R.color.md_blue_100
-                                ),
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer { rotationX = 180f },
-                            )
-                        }
-                    }
-                }
-            }
-            NgExpandableActionMenu(
-                expanded = actionMenuExpanded,
-                onDismissRequest = { actionMenuExpanded = false },
-                items = changeBookSourceActionMenuItems(),
-                onItemClick = { item ->
-                    actionMenuExpanded = false
-                    when (item.itemId) {
-                        SOURCE_ACTION_TOP -> onAction(ChangeChapterSourceAction.TOP)
-                        SOURCE_ACTION_BOTTOM -> onAction(ChangeChapterSourceAction.BOTTOM)
-                        SOURCE_ACTION_EDIT -> onAction(ChangeChapterSourceAction.EDIT)
-                        SOURCE_ACTION_DISABLE -> onAction(ChangeChapterSourceAction.DISABLE)
-                        SOURCE_ACTION_DELETE -> onAction(ChangeChapterSourceAction.DELETE)
-                    }
-                },
-                width = 144.dp,
-                menuContainerColor = Color(NgTheme.colors.cardContainer).copy(alpha = 1f),
-            )
-        }
-    }
-    if (presentation != ChangeBookSourcePresentation.DIALOG) {
-        NgSurface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            variant = NgSurfaceVariant.BORDERLESS_CARD,
-        ) { content() }
-    } else {
-        content()
-    }
-}
-
-@Composable
-private fun changeBookSourceActionMenuItems(): List<NgExpandableActionMenuItem> = listOf(
-    NgExpandableActionMenuItem(
-        SOURCE_ACTION_TOP,
-        R.string.to_top,
-        R.drawable.ic_arrow_drop_up,
-    ),
-    NgExpandableActionMenuItem(
-        SOURCE_ACTION_BOTTOM,
-        R.string.to_bottom,
-        R.drawable.ic_arrow_down,
-    ),
-    NgExpandableActionMenuItem(
-        SOURCE_ACTION_EDIT,
-        R.string.edit_source,
-        R.drawable.ic_edit,
-    ),
-    NgExpandableActionMenuItem(
-        SOURCE_ACTION_DISABLE,
-        R.string.disable_source,
-        R.drawable.ic_baseline_close,
-        dividerBefore = true,
-    ),
-    NgExpandableActionMenuItem(
-        SOURCE_ACTION_DELETE,
-        R.string.delete_source,
-        R.drawable.ic_outline_delete,
-    ),
-)
-
-@Composable
-internal fun ChangeBookSourceLoadingIndicator(searching: Boolean) {
-    if (searching) {
-        LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth().height(2.dp),
-            color = Color(NgTheme.colors.primary),
-            trackColor = Color.Transparent,
-        )
-    } else {
-        Spacer(Modifier.height(2.dp))
-    }
-}
-
 @Composable
 private fun ChangeBookSourceProgress(
     presentation: ChangeBookSourcePresentation,
@@ -705,58 +463,6 @@ private fun ChangeBookSourceDialogProgress(
     }
 }
 
-@Composable
-internal fun ChangeBookSourceDrawerProgress(
-    text: String,
-    fraction: Float,
-    onClick: (() -> Unit)? = null,
-) {
-    val colors = NgTheme.colors
-    val actionModifier = if (onClick != null) {
-        Modifier.clickable(role = Role.Button, onClick = onClick)
-    } else {
-        Modifier
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .then(actionModifier),
-    ) {
-        HorizontalDivider(
-            modifier = Modifier.align(Alignment.TopCenter),
-            thickness = 0.5.dp,
-            color = Color(colors.outlineVariant).copy(alpha = 0.42f),
-        )
-        Text(
-            text = text,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(horizontal = 16.dp),
-            color = Color(colors.onSurfaceVariant),
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .height(3.dp)
-                .background(Color(colors.outlineVariant).copy(alpha = 0.28f)),
-        ) {
-            if (fraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(fraction)
-                        .background(Color(colors.primary)),
-                )
-            }
-        }
-    }
-}
-
 private fun NgThemeSnapshot.toChangeBookSourceListSnapshot(): NgThemeSnapshot = copy(
     isDark = false,
     colors = colors.copy(
@@ -783,10 +489,3 @@ private val CHANGE_SOURCE_LIST_CONTENT = 0xFF1D1B20.toInt()
 private val CHANGE_SOURCE_LIST_SECONDARY_CONTENT = 0xFF6E6B70.toInt()
 private val CHANGE_SOURCE_LIST_OUTLINE = 0xFF79747E.toInt()
 private const val CHANGE_SOURCE_LIST_DIVIDER = 0x1F000000
-
-
-private const val SOURCE_ACTION_TOP = 0x62001001
-private const val SOURCE_ACTION_BOTTOM = 0x62001002
-private const val SOURCE_ACTION_EDIT = 0x62001003
-private const val SOURCE_ACTION_DISABLE = 0x62001004
-private const val SOURCE_ACTION_DELETE = 0x62001005

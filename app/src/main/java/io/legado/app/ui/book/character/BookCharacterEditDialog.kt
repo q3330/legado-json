@@ -44,6 +44,7 @@ class BookCharacterEditDialog() : BaseComposeDialogFragment() {
     override fun onStart() {
         super.onStart()
         applyNgDialogWindow(height = ngDialogMaxHeight(0.86f))
+        @Suppress("DEPRECATION")
         dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 

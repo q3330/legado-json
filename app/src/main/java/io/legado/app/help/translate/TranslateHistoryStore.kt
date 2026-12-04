@@ -627,11 +627,15 @@ object TranslateHistoryStore {
         engineId: String,
         newTranslatedTitle: String,
         newTranslatedIntro: String? = null,
+        newOriginalTitle: String? = null,
+        newOriginalIntro: String? = null,
     ): Boolean {
         ensureLoaded()
         val k = entryKey(engineId, bookKey)
         val cleanTitle = newTranslatedTitle.trim()
         val cleanIntro = newTranslatedIntro?.trim()
+        val cleanOrigTitle = newOriginalTitle?.trim()
+        val cleanOrigIntro = newOriginalIntro?.trim()
         val now = System.currentTimeMillis()
         var origTitle = ""
         var origIntro = ""
@@ -639,15 +643,19 @@ object TranslateHistoryStore {
         var updatedBook: TranslatedBookHistory? = null
         synchronized(lock) {
             val existing = booksByKey[k] ?: return false
-            origTitle = existing.originalTitle
-            origIntro = existing.originalIntro
+            val finalOrigTitle = cleanOrigTitle ?: existing.originalTitle
+            val finalOrigIntro = cleanOrigIntro ?: existing.originalIntro
+            origTitle = finalOrigTitle
+            origIntro = finalOrigIntro
             lang = existing.targetLang
             updatedBook = existing.copy(
+                originalTitle = finalOrigTitle,
                 translatedTitle = cleanTitle,
+                originalIntro = finalOrigIntro,
                 translatedIntro = cleanIntro ?: existing.translatedIntro,
                 updatedAt = now,
             )
-            booksByKey[k] = updatedBook!!
+            booksByKey[k] = updatedBook
             publishSnapshotLocked()
         }
         val finalBook = updatedBook ?: return false
@@ -659,6 +667,61 @@ object TranslateHistoryStore {
         }
         schedulePersist()
         return true
+    }
+
+    fun updateChapterRecord(
+        bookKey: String,
+        engineId: String,
+        chapterIndex: Int,
+        newOriginalChapterTitle: String,
+        newTranslatedChapterTitle: String,
+        newParagraphs: List<TranslatedParagraphPair>,
+    ): Boolean {
+        ensureLoaded()
+        val k = entryKey(engineId, bookKey)
+        val cleanOrigTitle = newOriginalChapterTitle.trim()
+        val cleanTransTitle = newTranslatedChapterTitle.trim()
+        val cleanParagraphs = newParagraphs.map { pair ->
+            TranslatedParagraphPair(
+                original = pair.original.trim(),
+                translated = pair.translated.trim(),
+            )
+        }
+        val now = System.currentTimeMillis()
+        var lang = TranslateConfig.targetLang
+        var updated = false
+        synchronized(lock) {
+            val existing = booksByKey[k] ?: return false
+            val chIdx = existing.chapters.indexOfFirst { it.chapterIndex == chapterIndex }
+            if (chIdx < 0) return false
+            val oldCh = existing.chapters[chIdx]
+            lang = oldCh.targetLang
+            val nextChapters = existing.chapters.toMutableList()
+            nextChapters[chIdx] = oldCh.copy(
+                originalChapterTitle = cleanOrigTitle,
+                translatedChapterTitle = cleanTransTitle,
+                paragraphs = cleanParagraphs,
+                updatedAt = now,
+            )
+            booksByKey[k] = existing.copy(
+                chapters = nextChapters,
+                updatedAt = now,
+            )
+            updated = true
+            publishSnapshotLocked()
+        }
+        if (updated) {
+            if (cleanOrigTitle.isNotBlank() && cleanTransTitle.isNotBlank()) {
+                BookTitleTranslator.updateCacheEntry(engineId, cleanOrigTitle, cleanTransTitle, lang)
+            }
+            for (pair in cleanParagraphs) {
+                if (pair.original.isNotBlank() && pair.translated.isNotBlank()) {
+                    BookTitleTranslator.updateCacheEntry(engineId, pair.original, pair.translated, lang)
+                }
+            }
+            schedulePersist()
+        }
+        return updated
     }
 
     fun updateChapterTitle(

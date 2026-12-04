@@ -114,6 +114,7 @@ class DictRuleEditDialog() : BaseComposeDialogFragment() {
         super.onStart()
         applyNgDialogWindow()
         dialog?.setCanceledOnTouchOutside(false)
+        @Suppress("DEPRECATION")
         dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 

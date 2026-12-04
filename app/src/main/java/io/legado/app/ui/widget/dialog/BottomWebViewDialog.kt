@@ -80,6 +80,8 @@ import io.legado.app.help.webView.WebViewPool.DATA_HTML
 import io.legado.app.lib.dialogs.SelectItem
 import io.legado.app.lib.dialogs.selector
 import io.legado.app.model.Download
+import io.legado.app.ui.design.theme.NgColorMath
+import io.legado.app.ui.design.theme.NgThemeResolver
 import io.legado.app.utils.SelectDirectoryContract
 import io.legado.app.utils.ACache
 import io.legado.app.utils.GSON
@@ -283,11 +285,10 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
         currentWebView = pooledWebView.realWebView
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val dialog = super.onCreateDialog(savedInstanceState)
         dialog.window?.let { window ->
-            window.decorView.systemUiVisibility = activity?.window?.decorView?.systemUiVisibility ?: 0
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
             window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         }
         return dialog
@@ -485,10 +486,14 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
                 TypedValue.COMPLEX_UNIT_DIP, it, displayMetrics
             )
             bottomSheet?.let { sheet ->
+                val containerColor = NgColorMath.opaque(
+                    NgThemeResolver.resolve(requireContext()).colors.drawerContainer
+                )
                 if (radius > 0) {
                     sheet.backgroundTintList = null
                     val shapeDrawable =
                         android.graphics.drawable.GradientDrawable().apply {
+                            setColor(containerColor)
                             cornerRadius = 0f
                             cornerRadii = floatArrayOf(
                                 radius, radius,
@@ -523,7 +528,7 @@ class BottomWebViewDialog() : BottomSheetDialogFragment(R.layout.dialog_web_view
                     }
                 } else { //取消圆角
                     sheet.backgroundTintList = null
-                    sheet.background = null
+                    sheet.setBackgroundColor(containerColor)
                     sheet.clipToOutline = false
                     if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
                         currentWebView.outlineProvider = null

@@ -113,7 +113,7 @@ internal class NgSwitchRippleHost private constructor(
         ): NgSwitchRippleHost {
             var ancestor: View? = owner
             while (ancestor != null && ancestor !is ViewGroup) ancestor = ancestor.parent as? View
-            val parent = checkNotNull(ancestor as? ViewGroup) { "Switch ripple needs a ViewGroup owner" }
+            val parent = checkNotNull(ancestor) { "Switch ripple needs a ViewGroup owner" }
             var container: NgSwitchRippleContainer? = null
             for (index in 0 until parent.childCount) {
                 val child = parent.getChildAt(index)
@@ -184,6 +184,7 @@ internal class NgSwitchRippleDrawable(val drawable: Drawable) : Drawable(), Draw
 
     override fun getColorFilter(): ColorFilter? = drawable.colorFilter
 
+    @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = drawable.opacity
 
     override fun setTint(tintColor: Int) = drawable.setTint(tintColor)

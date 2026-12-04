@@ -393,8 +393,6 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
                 clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 decorView.setPadding(0, 0, 0, 0)
                 WindowCompat.setDecorFitsSystemWindows(this, false)
-                statusBarColor = AndroidColor.TRANSPARENT
-                navigationBarColor = AndroidColor.TRANSPARENT
                 (activity as? BaseReadBookActivity)?.applySystemBarVisibility(
                     this, hideStatusBarForOverlay = true,
                 )
@@ -557,10 +555,10 @@ internal abstract class CatalogDrawerDialog : BottomSheetDialogFragment() {
         val book = catalogBook()
         val useReplace = visualStyle() != CatalogDrawerVisualStyle.LISTENING &&
             AppConfig.tocUiUseReplace && book?.getUseReplaceRule() == true
-        val rules = if (useReplace && book != null) {
+        val rules = if (useReplace) {
             ContentProcessor.get(book.name, book.origin).getTitleReplaceRules()
         } else null
-        val replaceBook = if (useReplace) book?.toReplaceBook() else null
+        val replaceBook = if (useReplace) book.toReplaceBook() else null
         return chapters.map {
             CatalogChapter(it, it.getDisplayTitle(rules, useReplace, replaceBook = replaceBook))
         }

@@ -12,7 +12,6 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.BookshelfHomeMode
 import io.legado.app.help.config.ThemeConfig
 import io.legado.app.ui.main.MainActivity
-import io.legado.app.ui.main.bookshelf.style1.books.BooksFragment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Assume.assumeFalse
@@ -103,32 +102,17 @@ class BookshelfThemeRecreationInstrumentedTest {
 
     private fun FragmentManager.snapshotBookshelf(activity: MainActivity): BookshelfSnapshot? {
         val bookshelf = findBookshelfFragment() ?: return null
-        val booksFragment = bookshelf.childFragmentManager.fragments
-            .filterIsInstance<BooksFragment>()
-            .firstOrNull { it.isAdded && !it.isDetached }
-            ?: return null
-        val container = activity.findViewById<View>(R.id.bookshelf_page_container)
-            ?: return null
-        val fragmentView = booksFragment.view
-        val composeContent = fragmentView
-            ?.findViewById<View>(R.id.compose_view)
-            ?.let { composeView ->
-                composeView.isShown &&
-                    composeView.width > 0 &&
-                    composeView.height > 0 &&
-                    (composeView as? android.view.ViewGroup)?.childCount?.let { it > 0 } == true
-            } == true
+        val rootView = bookshelf.view
+        val composeReady = rootView != null &&
+            rootView.isShown &&
+            rootView.width > 0 &&
+            rootView.height > 0 &&
+            (rootView as? android.view.ViewGroup)?.childCount?.let { it > 0 } == true
         return BookshelfSnapshot(
             activityIdentity = System.identityHashCode(activity),
-            groupId = booksFragment.configuredGroupId,
-            bookCount = booksFragment.getBooksCount(),
-            ready = fragmentView != null &&
-                fragmentView.parent === container &&
-                container.isShown &&
-                container.width > 0 &&
-                container.height > 0 &&
-                fragmentView.isShown &&
-                composeContent,
+            groupId = bookshelf.groupId,
+            bookCount = bookshelf.books.size,
+            ready = bookshelf.isAdded && !bookshelf.isDetached && composeReady,
         )
     }
 

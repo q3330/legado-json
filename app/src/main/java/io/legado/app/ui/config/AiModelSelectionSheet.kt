@@ -238,7 +238,7 @@ internal fun AiModelSelectionSheet(
     val includeFollowAssistant = state.followAssistantLabel != null && onFollowAssistant != null
     val showFollowAssistant = includeFollowAssistant &&
         (normalizedQuery.isBlank() ||
-            state.followAssistantLabel?.contains(normalizedQuery, ignoreCase = true) == true)
+            state.followAssistantLabel.contains(normalizedQuery, ignoreCase = true))
     val automaticLabel = stringResource(R.string.ai_model_automatic_group)
     val pages = remember(state.providers, includeFollowAssistant, automaticLabel) {
         buildList {

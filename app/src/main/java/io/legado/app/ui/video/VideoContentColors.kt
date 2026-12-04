@@ -18,20 +18,40 @@ internal data class VideoContentColors(
     val onAccent: Color,
 )
 
-/** Neutral video surfaces follow the app's mode without inheriting a tinted theme background. */
+/** Video surfaces follow the active NG theme roles (and E-Ink) while keeping opaque contrast for playback overlays. */
 @Composable
 internal fun videoContentColors(): VideoContentColors {
     val theme = NgTheme.snapshot
     return remember(theme) {
-        VideoContentColors(
-            surface = if (theme.isDark) Color(0xFF111315) else Color.White,
-            cell = if (theme.isDark) Color(0xFF1C1F23) else Color(0xFFF6F6F6),
-            content = if (theme.isDark) Color(0xFFF4F4F5) else Color(0xFF1D1D1F),
-            muted = if (theme.isDark) Color(0xFFADB1BC) else Color(0xFF6E6E73),
-            accent = Color(theme.colors.primary),
-            selectedContainer = Color(videoSelectedContainer(theme.colors.primary)),
-            onAccent = Color.White,
-        )
+        if (theme.isEInk) {
+            VideoContentColors(
+                surface = Color(theme.colors.dialogContainer),
+                cell = Color(theme.colors.surfaceContainerLow),
+                content = Color(theme.colors.onSurface),
+                muted = Color(theme.colors.onSurfaceVariant),
+                accent = Color(theme.colors.primary),
+                selectedContainer = Color(theme.colors.inverseSurface),
+                onAccent = Color(theme.colors.inverseOnSurface),
+            )
+        } else {
+            val surfaceInt = NgColorMath.opaque(theme.colors.surface)
+            val rawCell = NgColorMath.opaque(theme.colors.surfaceContainer)
+            val cellInt = if (NgColorMath.contrastRatio(surfaceInt, rawCell) >= 1.07) {
+                rawCell
+            } else {
+                val target = if (theme.isDark) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                NgColorMath.blend(surfaceInt, target, if (theme.isDark) 0.08f else 0.045f)
+            }
+            VideoContentColors(
+                surface = Color(surfaceInt),
+                cell = Color(cellInt),
+                content = Color(theme.colors.onSurface),
+                muted = Color(theme.colors.onSurfaceVariant),
+                accent = Color(theme.colors.primary),
+                selectedContainer = Color(videoSelectedContainer(theme.colors.primary)),
+                onAccent = Color.White,
+            )
+        }
     }
 }
 

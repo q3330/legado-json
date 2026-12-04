@@ -1,9 +1,19 @@
 package io.legado.app.ui.main.bookshelf.style1.books
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -19,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,8 +50,11 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -64,6 +81,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.ConfigurationCompat
@@ -71,12 +89,15 @@ import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isUpError
+import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.BookshelfLayoutMode
 import io.legado.app.help.config.BookshelfCardStyle
 import io.legado.app.help.config.BookshelfCardAppearanceStore
 import io.legado.app.ui.book.explore.ExploreContentToolbar
-import io.legado.app.ui.book.explore.ExplorePageJumpDialog
 import io.legado.app.ui.book.explore.ExploreShowLayoutMode
+import io.legado.app.ui.book.explore.NgCategoryPickerItem
+import io.legado.app.ui.book.explore.NgCategoryPickerPanel
+import io.legado.app.ui.book.explore.NgContentCardWithOverlayPanel
 import io.legado.app.ui.design.components.compose.NgBookshelfCardSurface
 import io.legado.app.ui.design.components.compose.NgBookCover
 import io.legado.app.ui.design.components.compose.NgBookshelfUnreadBadge
@@ -87,6 +108,7 @@ import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.NgPullRefreshBox
 import io.legado.app.ui.design.components.compose.NgPullRefreshIndicatorVariant
 import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.ui.main.bookshelf.BookshelfDockGroup
 import io.legado.app.ui.main.bookshelf.BookshelfGridBackground
 import io.legado.app.ui.main.bookshelf.bookshelfAuthorText
 import io.legado.app.ui.main.bookshelf.bookshelfReadingProgress
@@ -95,6 +117,7 @@ import io.legado.app.ui.main.bookshelf.style1.rememberBookshelfBookDisplayNames
 import io.legado.app.utils.toTimeAgo
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val BOOKSHELF_PAGE_SIZE = 30
 private val BookshelfGridOuterEdge = 10.dp
@@ -104,7 +127,10 @@ private val BookshelfSummaryIconPadding = 2.dp
 
 @Composable
 internal fun BookshelfBooksScreen(
+    groupId: Long = -1L,
     groupName: String,
+    availableGroups: List<BookshelfDockGroup> = emptyList(),
+    onSelectGroup: (Long) -> Unit = {},
     books: List<Book>,
     layoutMode: BookshelfLayoutMode,
     columns: Int,
@@ -130,6 +156,7 @@ internal fun BookshelfBooksScreen(
     onOpenBook: (Book) -> Unit,
     onOpenBookInfo: (Book) -> Unit,
     onOpenBookActions: (Book) -> Unit,
+    onSwipeRemoveBook: (Book) -> Unit = {},
 ) {
     val gridBackgroundEnabled = layoutMode == BookshelfLayoutMode.GRID && showGridBackground
     val showLayoutMode = remember(layoutMode, columns) {
@@ -141,58 +168,67 @@ internal fun BookshelfBooksScreen(
     }
     val cardBottomPadding = (bottomInset + 4.dp).coerceAtLeast(8.dp)
     val resolveDisplayName = rememberBookshelfBookDisplayNames(books)
-    var currentPage by remember(groupName) { mutableIntStateOf(1) }
-    var pagePickerPage by remember { mutableStateOf<Int?>(null) }
-    val totalPages = remember(books.size) {
-        ((books.size + BOOKSHELF_PAGE_SIZE - 1) / BOOKSHELF_PAGE_SIZE).coerceAtLeast(1)
+    var localScrollToTopToken by remember(groupName, layoutMode) { mutableLongStateOf(0L) }
+    var canScrollToTop by remember(groupName, layoutMode) { mutableStateOf(false) }
+    var groupMenuExpanded by remember(groupId, groupName) { mutableStateOf(false) }
+    var groupPanelLayoutMode by remember {
+        mutableStateOf(ExploreShowLayoutMode.from(AppConfig.exploreCategoryLayoutMode))
     }
-    LaunchedEffect(totalPages) {
-        if (currentPage > totalPages) {
-            currentPage = totalPages
-        }
-    }
-    val pagedBooks = remember(books, currentPage) {
-        val start = ((currentPage - 1) * BOOKSHELF_PAGE_SIZE).coerceAtLeast(0)
-        if (start >= books.size) {
-            emptyList()
-        } else {
-            books.subList(start, minOf(start + BOOKSHELF_PAGE_SIZE, books.size))
-        }
-    }
-    val effectiveScrollToTopToken = scrollToTopToken * 1000L + currentPage
+    val effectiveScrollToTopToken = scrollToTopToken + localScrollToTopToken
+    BackHandler(enabled = groupMenuExpanded) { groupMenuExpanded = false }
 
-    NgGlassSurface(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = cardBottomPadding),
-        role = NgMaterialRole.CONTENT,
-        liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_surface_card),
-        ),
+    NgContentCardWithOverlayPanel(
+        panelExpanded = groupMenuExpanded && availableGroups.size > 1,
+        onDismissPanel = { groupMenuExpanded = false },
+        cardBottomPadding = cardBottomPadding,
+        modifier = Modifier.fillMaxSize(),
+        toolbar = {
+            ExploreContentToolbar(
+                selectedKindLabel = groupName.ifBlank { stringResource(R.string.bookshelf) },
+                layoutMode = showLayoutMode,
+                onToggleCategories = if (availableGroups.size > 1) {
+                    { groupMenuExpanded = !groupMenuExpanded }
+                } else {
+                    null
+                },
+                canScrollToTop = canScrollToTop,
+                onScrollToTop = { localScrollToTopToken++ },
+                onRefresh = onManualRefresh,
+                isRefreshing = isRefreshing,
+                onLayoutModeChange = onLayoutModeChange,
+                showPagination = true,
+                trailingSummary = null,
+            )
+        },
+        overlayContent = {
+            val pickerItems = remember(availableGroups, groupId) {
+                availableGroups.mapIndexed { index, group ->
+                    NgCategoryPickerItem(
+                        id = group.groupId.toString(),
+                        label = group.name,
+                        colorKey = "bookshelf#${group.groupId}#${group.name}#$index",
+                        selected = group.groupId == groupId,
+                    )
+                }
+            }
+            NgCategoryPickerPanel(
+                title = stringResource(R.string.group),
+                items = pickerItems,
+                layoutMode = groupPanelLayoutMode,
+                onLayoutModeChange = { next ->
+                    groupPanelLayoutMode = next
+                    AppConfig.exploreCategoryLayoutMode = next.value
+                },
+                onSelectItem = { index ->
+                    groupMenuExpanded = false
+                    val targetGroupId = availableGroups.getOrNull(index)?.groupId ?: return@NgCategoryPickerPanel
+                    if (targetGroupId != groupId) {
+                        onSelectGroup(targetGroupId)
+                    }
+                },
+            )
+        },
     ) {
-        ExploreContentToolbar(
-            selectedKindLabel = groupName.ifBlank { stringResource(R.string.bookshelf) },
-            page = currentPage,
-            layoutMode = showLayoutMode,
-            onSelectPage = { pagePickerPage = currentPage },
-            navigationAvailable = totalPages > 1,
-            canGoPrevious = currentPage > 1,
-            canGoNext = currentPage < totalPages,
-            onPrevious = { if (currentPage > 1) currentPage-- },
-            onNext = { if (currentPage < totalPages) currentPage++ },
-            onRefresh = onManualRefresh,
-            isRefreshing = isRefreshing,
-            onLayoutModeChange = onLayoutModeChange,
-            showPagination = true,
-            trailingSummary = null,
-        )
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            thickness = 0.5.dp,
-            color = colorResource(R.color.secondaryText).copy(alpha = 0.12f),
-        )
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -210,7 +246,7 @@ internal fun BookshelfBooksScreen(
                     showIndicator = refreshEnabled,
                     indicatorVariant = NgPullRefreshIndicatorVariant.SINGLE_SPINNER,
                 ) {
-                    if (pagedBooks.isEmpty()) {
+                    if (books.isEmpty()) {
                         Text(
                             text = stringResource(R.string.bookshelf_empty),
                             modifier = Modifier
@@ -224,7 +260,7 @@ internal fun BookshelfBooksScreen(
                         when (layoutMode) {
                             BookshelfLayoutMode.LIST,
                             BookshelfLayoutMode.COMPACT -> BookshelfBookList(
-                                books = pagedBooks,
+                                books = books,
                                 displayNameOf = resolveDisplayName,
                                 compact = layoutMode == BookshelfLayoutMode.COMPACT,
                                 highlightUnread = showUnread && highlightUnread,
@@ -233,6 +269,7 @@ internal fun BookshelfBooksScreen(
                                 showLastUpdateTime = showLastUpdateTime,
                                 showReadingProgress = showReadingProgress,
                                 scrollToTopToken = effectiveScrollToTopToken,
+                                onCanScrollToTopChange = { canScrollToTop = it },
                                 coverRevision = coverRevision,
                                 lastUpdateTick = lastUpdateTick,
                                 isEInk = isEInk,
@@ -240,10 +277,11 @@ internal fun BookshelfBooksScreen(
                                 onOpenBook = onOpenBook,
                                 onOpenBookInfo = onOpenBookInfo,
                                 onOpenBookActions = onOpenBookActions,
+                                onSwipeRemoveBook = onSwipeRemoveBook,
                             )
 
                             BookshelfLayoutMode.GRID -> BookshelfBookGrid(
-                                books = pagedBooks,
+                                books = books,
                                 displayNameOf = resolveDisplayName,
                                 columns = columns,
                                 spacing = spacing,
@@ -252,6 +290,7 @@ internal fun BookshelfBooksScreen(
                                 showUnread = showUnread,
                                 bottomInset = if (gridBackgroundEnabled) 0.dp else 12.dp,
                                 scrollToTopToken = effectiveScrollToTopToken,
+                                onCanScrollToTopChange = { canScrollToTop = it },
                                 coverRevision = coverRevision,
                                 isEInk = isEInk,
                                 updatingBookUrls = updatingBookUrls,
@@ -265,17 +304,6 @@ internal fun BookshelfBooksScreen(
                 }
             }
         }
-    }
-
-    pagePickerPage?.let { curPage ->
-        ExplorePageJumpDialog(
-            currentPage = curPage,
-            onDismiss = { pagePickerPage = null },
-            onJump = { target ->
-                pagePickerPage = null
-                currentPage = target.coerceIn(1, totalPages)
-            },
-        )
     }
 }
 
@@ -291,6 +319,7 @@ private fun BookshelfBookList(
     showLastUpdateTime: Boolean,
     showReadingProgress: Boolean,
     scrollToTopToken: Long,
+    onCanScrollToTopChange: (Boolean) -> Unit,
     coverRevision: Int,
     lastUpdateTick: Long,
     isEInk: Boolean,
@@ -298,6 +327,7 @@ private fun BookshelfBookList(
     onOpenBook: (Book) -> Unit,
     onOpenBookInfo: (Book) -> Unit,
     onOpenBookActions: (Book) -> Unit,
+    onSwipeRemoveBook: (Book) -> Unit,
 ) {
     val state = rememberLazyListState()
     val isDark = NgTheme.snapshot.isDark
@@ -324,9 +354,15 @@ private fun BookshelfBookList(
     } else {
         null
     }
+    val canScrollToTop by remember(state) {
+        derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0 }
+    }
+    LaunchedEffect(canScrollToTop) {
+        onCanScrollToTopChange(canScrollToTop)
+    }
     LaunchedEffect(scrollToTopToken) {
         if (scrollToTopToken > 0L) {
-            if (isEInk) state.scrollToItem(0) else state.animateScrollToItem(0)
+            if (isEInk || state.firstVisibleItemIndex > 20) state.scrollToItem(0) else state.animateScrollToItem(0)
         }
     }
     LazyColumn(
@@ -337,30 +373,88 @@ private fun BookshelfBookList(
         modifier = Modifier.fillMaxSize(),
     ) {
         itemsIndexed(books, key = { _, book -> book.bookUrl }) { index, book ->
+            var rowWidthPx by remember { mutableIntStateOf(0) }
+            var swipeOffsetPx by remember(book.bookUrl) { mutableFloatStateOf(0f) }
+            val swipeThreshold = rowWidthPx / 3f
+            val reachedRemoveThreshold = rowWidthPx > 0 && swipeOffsetPx >= swipeThreshold
+            val dragState = rememberDraggableState { delta ->
+                val maxSwipe = if (rowWidthPx > 0) rowWidthPx * 0.55f else 320f
+                swipeOffsetPx = (swipeOffsetPx + delta).coerceIn(0f, maxSwipe)
+            }
             Box(
                 modifier = Modifier
                     .animateItem()
+                    .fillMaxWidth()
                     .padding(
                         top = itemSpacing + 2.dp + if (index == 0) firstItemExtra else 0.dp,
                         bottom = itemSpacing + 2.dp +
                                 if (index == books.lastIndex) lastItemExtra else 0.dp,
                     )
+                    .onSizeChanged { rowWidthPx = it.width }
+                    .draggable(
+                        state = dragState,
+                        orientation = Orientation.Horizontal,
+                        onDragStopped = {
+                            if (rowWidthPx > 0 && swipeOffsetPx >= swipeThreshold) {
+                                swipeOffsetPx = 0f
+                                onSwipeRemoveBook(book)
+                            } else {
+                                swipeOffsetPx = 0f
+                            }
+                        },
+                    ),
             ) {
-                BookshelfListBookItem(
-                    book = book,
-                    displayName = displayNameOf(book),
-                    appearance = appearance,
-                    compact = compact,
-                    highlightUnread = highlightUnread,
-                    updating = !book.isLocal && book.bookUrl in updatingBookUrls,
-                    showLastUpdateTime = showLastUpdateTime && !compact,
-                    progressLabels = progressLabels,
-                    coverRevision = coverRevision,
-                    lastUpdateTick = lastUpdateTick,
-                    onClick = { onOpenBook(book) },
-                    onLongClick = { onOpenBookInfo(book) },
-                    onMoreClick = { onOpenBookActions(book) },
-                )
+                if (swipeOffsetPx > 1f) {
+                    Row(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .padding(horizontal = 10.dp)
+                            .clip(RoundedCornerShape(NgTheme.shapes.mediumDp.dp))
+                            .background(
+                                colorResource(R.color.ng_error).copy(
+                                    alpha = if (reachedRemoveThreshold) 1f else 0.78f,
+                                ),
+                            )
+                            .padding(start = 18.dp),
+                        horizontalArrangement = Arrangement.Start,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_book_info_delete),
+                            contentDescription = "移出书架",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (reachedRemoveThreshold) "松开移入浏览历史" else "右滑移出书架",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(swipeOffsetPx.roundToInt(), 0) }
+                        .fillMaxWidth(),
+                ) {
+                    BookshelfListBookItem(
+                        book = book,
+                        displayName = displayNameOf(book),
+                        appearance = appearance,
+                        compact = compact,
+                        highlightUnread = highlightUnread,
+                        updating = !book.isLocal && book.bookUrl in updatingBookUrls,
+                        showLastUpdateTime = showLastUpdateTime && !compact,
+                        progressLabels = progressLabels,
+                        coverRevision = coverRevision,
+                        lastUpdateTick = lastUpdateTick,
+                        onClick = { onOpenBook(book) },
+                        onLongClick = { onOpenBookInfo(book) },
+                        onMoreClick = { onOpenBookActions(book) },
+                    )
+                }
             }
         }
     }
@@ -733,6 +827,7 @@ private fun BookshelfBookGrid(
     showUnread: Boolean,
     bottomInset: Dp,
     scrollToTopToken: Long,
+    onCanScrollToTopChange: (Boolean) -> Unit,
     coverRevision: Int,
     isEInk: Boolean,
     updatingBookUrls: Set<String>,
@@ -748,9 +843,15 @@ private fun BookshelfBookGrid(
     ).coerceAtLeast(0.dp)
     val spanCount = columns.coerceIn(2, 6)
     val lastRowIndex = books.lastIndex / spanCount
+    val canScrollToTop by remember(state) {
+        derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0 }
+    }
+    LaunchedEffect(canScrollToTop) {
+        onCanScrollToTopChange(canScrollToTop)
+    }
     LaunchedEffect(scrollToTopToken) {
         if (scrollToTopToken > 0L) {
-            if (isEInk) state.scrollToItem(0) else state.animateScrollToItem(0)
+            if (isEInk || state.firstVisibleItemIndex > 20) state.scrollToItem(0) else state.animateScrollToItem(0)
         }
     }
     LazyVerticalGrid(

@@ -118,7 +118,8 @@ class AnalyzeUrl(
     private var encodedQuery: String? = null
     private var charset: String? = null
     private var method = RequestMethod.GET
-    private var proxy: String? = null
+    var proxy: String? = null
+        private set
     private var retry: Int = 0
     private var useWebView: Boolean = false
     private var webJs: String? = null
@@ -630,9 +631,6 @@ class AnalyzeUrl(
         val client = getProxyClient(proxy)
         if (readTimeout == null && callTimeout == null && dnsIp == null) {
             return client
-        }
-        if (AppConfig.isCronet && dnsIp != null) {
-            customIp[urlNoQuery] = dnsIp!!
         }
         return client.newBuilder().run {
             if (readTimeout != null) {

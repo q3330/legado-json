@@ -349,8 +349,8 @@ class BookSourceActivity :
                                 list.map {
                                     if (it.bookSourceUrl in targetUrls) {
                                         it.copy(
-                                            enabled = (searchEnabled ?: it.enabled) && it.hasSearchUrl,
-                                            enabledExplore = (exploreEnabled ?: it.enabledExplore) && it.hasExploreUrl,
+                                            enabled = searchEnabled && it.hasSearchUrl,
+                                            enabledExplore = exploreEnabled && it.hasExploreUrl,
                                         )
                                     } else {
                                         it

@@ -1,5 +1,9 @@
 package io.legado.app.ui.design.components.compose
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.view.View
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
@@ -23,11 +27,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.TextUnit
@@ -35,9 +40,6 @@ import io.legado.app.R
 import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.theme.NgButtonTextPalette
 import io.legado.app.ui.design.theme.NgTheme
-import io.legado.app.ui.design.theme.NgAppTheme
-import io.legado.app.ui.design.theme.resolveNgDialogTheme
-import io.legado.app.utils.isNightMode
 
 enum class NgDialogColorMode {
     STANDARD,
@@ -49,51 +51,102 @@ val LocalNgDialogColorMode = staticCompositionLocalOf { NgDialogColorMode.STANDA
 internal val LocalNgDialogContainerColor = staticCompositionLocalOf<Color?> { null }
 
 @Composable
-internal fun ngDialogSurfaceColor(): Color = if (LocalNgDialogColorMode.current == NgDialogColorMode.INHERIT_HOST) {
-    (LocalNgDialogContainerColor.current ?: Color(NgTheme.colors.dialogContainer)).copy(alpha = 1f)
-} else {
-    colorResource(R.color.ng_surface_card)
+internal fun ngDialogSurfaceColor(): Color {
+    val snapshot = NgTheme.snapshot
+    val alpha = if (snapshot.isEInk) 1f else snapshot.effects.dialogAlpha
+    return (LocalNgDialogContainerColor.current ?: Color(snapshot.colors.dialogContainer))
+        .copy(alpha = alpha)
 }
 
 @Composable
-internal fun ngDialogContentCardColor(): Color = if (LocalNgDialogColorMode.current == NgDialogColorMode.INHERIT_HOST) {
-    (LocalNgDialogContainerColor.current ?: Color(NgTheme.colors.cardContainer)).copy(alpha = 1f)
-} else {
-    colorResource(R.color.ng_surface_card)
+internal fun ngDialogContentCardColor(): Color {
+    val snapshot = NgTheme.snapshot
+    val alpha = if (snapshot.isEInk) 1f else snapshot.effects.containerAlpha
+    return (LocalNgDialogContainerColor.current ?: Color(snapshot.colors.cardContainer))
+        .copy(alpha = alpha)
+}
+
+@Composable
+internal fun ngDialogBorder(): BorderStroke = BorderStroke(
+    width = if (NgTheme.snapshot.isEInk) 1.dp else 0.7.dp,
+    color = Color(
+        if (NgTheme.snapshot.isEInk) NgTheme.colors.outline else NgTheme.colors.outlineVariant
+    ).copy(alpha = if (NgTheme.snapshot.isEInk) 1f else 0.28f),
+)
+
+@Composable
+internal fun rememberNgDialogBackdropSource(): View? {
+    val context = LocalContext.current
+    val currentView = LocalView.current
+    return remember(context, currentView) {
+        val activityRoot = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+            ?.window
+            ?.decorView
+        activityRoot?.findViewById<View>(R.id.ng_liquid_glass_backdrop_source)
+            ?: activityRoot
+            ?: currentView.rootView.findViewById(R.id.ng_liquid_glass_backdrop_source)
+            ?: currentView.rootView
+    }
+}
+
+@Composable
+internal fun ngDialogGlassStyle(): NgGlassStyle {
+    val snapshot = NgTheme.snapshot
+    val containerOverride = LocalNgDialogContainerColor.current
+    val dialogAlpha = if (snapshot.isEInk) 1f else snapshot.effects.drawerAlpha
+    val base = NgGlassDefaults.style(containerAlpha = dialogAlpha)
+    return remember(snapshot, containerOverride, base, dialogAlpha) {
+        if (containerOverride == null || snapshot.isEInk) {
+            base.copy(shadowElevation = snapshot.effects.overlayElevationDp.dp)
+        } else {
+            val topAlpha = (dialogAlpha + 0.04f).coerceAtMost(1f)
+            base.copy(
+                containerTop = containerOverride.copy(alpha = topAlpha),
+                containerBottom = containerOverride.copy(alpha = dialogAlpha),
+                shadowElevation = snapshot.effects.overlayElevationDp.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NgDialogGlassShell(
+    cornerRadius: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    NgVisualSurface(
+        modifier = modifier.fillMaxWidth(),
+        role = NgMaterialRole.OVERLAY,
+        cornerRadius = cornerRadius,
+        shape = shape,
+        style = ngDialogGlassStyle(),
+        viewBackdropSource = rememberNgDialogBackdropSource(),
+        content = content,
+    )
 }
 
 @Composable
 private fun NgDialogTheme(content: @Composable () -> Unit) {
-    if (LocalNgDialogColorMode.current == NgDialogColorMode.INHERIT_HOST) {
-        content()
-        return
-    }
-    val source = NgTheme.snapshot
-    val isDark = LocalConfiguration.current.isNightMode
-    val surface = colorResource(R.color.ng_surface_card).toArgb()
-    val snapshot = remember(source, isDark, surface) {
-        resolveNgDialogTheme(source, isDark, surface)
-    }
-    if (snapshot === source) {
-        content()
-    } else {
-        NgAppTheme(snapshot = snapshot, updateSystemBars = false, content = content)
-    }
+    content()
 }
 
-/** 常规弹窗的实色外壳，供自行组织标题栏和底栏的管理弹窗复用。 */
+/** 常规弹窗的玻璃态外壳，自动跟随「外观 → 组件材质」（透明玻璃 / 液态玻璃）与全局主题。 */
 @Composable
 fun NgDialogSurface(
     modifier: Modifier = Modifier,
+    cornerRadius: Dp = NgTheme.shapes.extraLargeDp.dp,
     content: @Composable () -> Unit,
 ) = NgDialogTheme {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = ngDialogSurfaceColor(),
-        shape = RoundedCornerShape(NgTheme.shapes.extraLargeDp.dp),
-        shadowElevation = NgTheme.effects.overlayElevationDp.dp,
-        content = content,
-    )
+    NgDialogGlassShell(
+        cornerRadius = cornerRadius,
+        modifier = modifier,
+    ) {
+        content()
+    }
 }
 
 /** Compose NG 居中弹窗内容外壳；窗口尺寸与遮罩仍由 applyNgDialogWindow 统一处理。 */
@@ -116,11 +169,9 @@ fun NgDialog(
         NgDialogVariant.FORM_EDITOR -> NgTheme.shapes.dialogDp
         else -> NgTheme.shapes.extraLargeDp
     }
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = ngDialogSurfaceColor(),
-        shape = RoundedCornerShape(cornerRadius.dp),
-        shadowElevation = NgTheme.effects.overlayElevationDp.dp,
+    NgDialogGlassShell(
+        cornerRadius = cornerRadius.dp,
+        modifier = modifier,
     ) {
         Column(
             modifier = Modifier.padding(
@@ -219,11 +270,9 @@ fun NgCompactEditorDialog(
     titleAction: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) = NgDialogTheme {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = colorResource(R.color.ng_surface_card),
-        shape = RoundedCornerShape(NgTheme.shapes.extraLargeDp.dp),
-        shadowElevation = NgTheme.effects.overlayElevationDp.dp,
+    NgDialogGlassShell(
+        cornerRadius = NgTheme.shapes.extraLargeDp.dp,
+        modifier = modifier,
     ) {
         Column {
             Row(
@@ -260,6 +309,7 @@ fun NgDialogValueRow(
     value: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -277,9 +327,10 @@ fun NgDialogValueRow(
             Text(
                 text = title,
                 modifier = Modifier.weight(1f),
-                color = Color(NgTheme.colors.onSurface),
+                color = Color(if (selected) NgTheme.colors.primary else NgTheme.colors.onSurface),
                 fontSize = 17.sp,
                 lineHeight = 21.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 textAlign = TextAlign.Start,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

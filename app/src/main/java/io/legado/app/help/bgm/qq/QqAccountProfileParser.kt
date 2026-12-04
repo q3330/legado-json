@@ -49,7 +49,7 @@ internal object QqAccountProfileParser {
         return MusicAccountExtras(
             membership = membership,
             musicLevel = musicLevel,
-            musicLevelIconUrl = if (musicLevel != null) imageUrl(soundPower?.text("icon").orEmpty()) else "",
+            musicLevelIconUrl = if (musicLevel != null) imageUrl(soundPower.text("icon").orEmpty()) else "",
             membershipLoaded = membershipLoaded,
             musicLevelLoaded = musicLevel != null,
         )

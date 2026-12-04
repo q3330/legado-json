@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
+import io.legado.app.ui.design.components.compose.NgDialogSurface
 import io.legado.app.ui.design.theme.NgTheme
 
 @Composable
@@ -53,38 +54,45 @@ internal fun LegacyLogDialogLayout(
     actions: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .padding(start = 16.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                modifier = Modifier.weight(1f),
-                style = legacyLogTextStyle(
-                    color = colorResource(R.color.ng_on_surface),
-                    fontSize = 20.sp,
-                ),
-                maxLines = 1,
-            )
-            actions()
-        }
-        val sectionShape = RoundedCornerShape(dimensionResource(R.dimen.ng_radius_l))
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(
-                    start = dimensionResource(R.dimen.ng_dialog_padding),
-                    end = dimensionResource(R.dimen.ng_dialog_padding),
-                    bottom = dimensionResource(R.dimen.ng_dialog_padding),
+    NgDialogSurface(modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f),
+                    style = legacyLogTextStyle(
+                        color = Color(NgTheme.colors.onSurface),
+                        fontSize = 20.sp,
+                    ),
+                    maxLines = 1,
                 )
-                .background(colorResource(R.color.ng_surface_panel), sectionShape),
-            content = content,
-        )
+                actions()
+            }
+            val sectionShape = RoundedCornerShape(dimensionResource(R.dimen.ng_radius_l))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(
+                        start = dimensionResource(R.dimen.ng_dialog_padding),
+                        end = dimensionResource(R.dimen.ng_dialog_padding),
+                        bottom = dimensionResource(R.dimen.ng_dialog_padding),
+                    )
+                    .background(
+                        Color(NgTheme.colors.surfaceContainerLow).copy(
+                            alpha = if (NgTheme.snapshot.isEInk) 1f else 0.45f
+                        ),
+                        sectionShape,
+                    ),
+                content = content,
+            )
+        }
     }
 }
 

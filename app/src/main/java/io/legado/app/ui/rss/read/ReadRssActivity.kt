@@ -725,13 +725,12 @@ class ReadRssActivity : VMBaseActivity<RssComposeBinding, ReadRssViewModel>(),
         }
 
         private fun handleCommonSchemes(url: Uri): Boolean {
-            return when (url.scheme) {
-                "http", "https" -> false
-                "legado", "yuedu" -> {
-                    startActivity<OnLineImportActivity> { data = url }
-                    true
-                }
-
+            OnLineImportActivity.resolveImportUri(url)?.let { importUri ->
+                startActivity<OnLineImportActivity> { data = importUri }
+                return true
+            }
+            return when (url.scheme?.lowercase()) {
+                "http", "https", "about" -> false
                 else -> {
                     binding.root.longSnackbar(R.string.jump_to_another_app, R.string.confirm) {
                         openUrl(url)

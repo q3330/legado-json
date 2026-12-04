@@ -23,11 +23,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import io.legado.app.ui.design.components.NgDialogVariant
+import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -405,15 +407,21 @@ internal fun RssSourceExitDialog(
     onDismiss: () -> Unit,
     onDiscard: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.exit)) },
-        text = { Text(stringResource(R.string.exit_no_save)) },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.yes)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDiscard) { Text(stringResource(R.string.no)) }
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = stringResource(R.string.exit),
+            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+            actions = {
+                NgDialogTextActionButton(stringResource(R.string.no), onDiscard, danger = true)
+                NgDialogTextActionButton(stringResource(R.string.yes), onDismiss)
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.exit_no_save),
+                color = Color(NgTheme.colors.onSurfaceVariant),
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+            )
         }
-    )
+    }
 }

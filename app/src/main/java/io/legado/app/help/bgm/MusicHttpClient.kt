@@ -27,14 +27,14 @@ internal class MusicHttpClient(
         // BridgeInterceptor would replace an explicit Cookie header. Merge it below instead.
         override fun loadForRequest(url: HttpUrl): List<Cookie> = emptyList()
 
-        override fun saveFromResponse(url: HttpUrl, received: List<Cookie>) {
-            synchronized(cookies) {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            synchronized(this@MusicHttpClient.cookies) {
                 if (cleanup.isClosed) return
-                received.forEach { next ->
-                    cookies.removeAll {
+                cookies.forEach { next ->
+                    this@MusicHttpClient.cookies.removeAll {
                         it.name == next.name && it.domain == next.domain && it.path == next.path
                     }
-                    if (next.expiresAt > System.currentTimeMillis()) cookies.add(next)
+                    if (next.expiresAt > System.currentTimeMillis()) this@MusicHttpClient.cookies.add(next)
                 }
             }
         }

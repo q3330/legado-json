@@ -79,6 +79,7 @@ object SharedJsScope {
             enabled = bookSourceClassPolicy,
             sourceLabel = bookSourceLabel,
         ) {
+            @Suppress("DEPRECATION")
             val key = "${if (bookSourceClassPolicy) "bookSource" else "default"}:" +
                 "$scopeNamespace:${Thread.currentThread().id}"
             synchronized(cryptoScopeLock) {

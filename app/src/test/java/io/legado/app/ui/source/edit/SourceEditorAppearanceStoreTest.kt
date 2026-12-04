@@ -25,6 +25,7 @@ class SourceEditorAppearanceStoreTest {
     fun replacingInvalidAndHidingBackgroundKeepUserImageAndTheme() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SourceEditorAppearanceStore
+        assertEquals(SourceEditorTheme.FOLLOW_APP, store.read(context).theme)
         val picture = File(context.cacheDir, "chosen.png").apply {
             val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
             outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

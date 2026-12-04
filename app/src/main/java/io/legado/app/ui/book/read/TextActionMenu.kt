@@ -258,6 +258,7 @@ class TextActionMenu(private val context: ComponentActivity, private val callBac
         isOutsideTouchable = false
         isFocusable = false
         inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+        @Suppress("DEPRECATION")
         softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         setOnDismissListener {
             highlightMenuGeneration++

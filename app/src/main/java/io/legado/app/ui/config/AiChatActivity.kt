@@ -158,10 +158,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.colorResource
@@ -177,6 +178,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -248,7 +251,11 @@ import io.legado.app.ui.widget.compose.NgListBadge
 import io.legado.app.ui.widget.compose.toggleNgExpandedKey
 import io.legado.app.ui.widget.dialog.applyNgWindow
 import io.legado.app.ui.widget.dialog.PhotoDialog
+import io.legado.app.base.AppContextWrapper
+import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
 import io.legado.app.ui.design.components.compose.NgSearchBar
 import io.legado.app.ui.design.components.compose.NgSideDrawerSurface
@@ -261,6 +268,7 @@ import io.legado.app.ui.design.theme.NgThemeGradientBackground
 import io.legado.app.ui.design.theme.NgEffectThemeBackground
 import io.legado.app.utils.GSON
 import io.legado.app.utils.dpToPx
+import io.legado.app.utils.observeEvent
 import io.legado.app.utils.openUrl
 import io.legado.app.web.mcp.McpInternalToolCatalog
 import io.legado.app.web.mcp.McpInternalToolCapability
@@ -316,13 +324,17 @@ class AiChatActivity : AppCompatActivity() {
     private var requestedSessionId by mutableStateOf<String?>(null)
     private var bgConfigRevision by mutableIntStateOf(0)
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppContextWrapper.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedSessionId = intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         applyPopupWindowBlur()
         setContent {
-            NgAppTheme(updateSystemBars = false) {
+            NgAppTheme {
                 AiChatRoute(
                     requestedSessionId = requestedSessionId,
                     bgConfigRevision = bgConfigRevision,
@@ -331,12 +343,21 @@ class AiChatActivity : AppCompatActivity() {
                 )
             }
         }
+        observeEvent<Int>(io.legado.app.constant.EventBus.AUDIO_STATE) { state ->
+            io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer.onAudioStateChanged(this, state)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         applyPopupWindowBlur()
         bgConfigRevision++
+        io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer.attach(this)
+    }
+
+    override fun onDestroy() {
+        io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer.detach(this)
+        super.onDestroy()
     }
 
     private fun applyPopupWindowBlur() {
@@ -706,27 +727,6 @@ private fun AiChatRoute(
     var pendingDeleteHistoryIds by remember { mutableStateOf<List<String>>(emptyList()) }
     val selectedExportMessageIds = remember { mutableStateListOf<String>() }
     val selectedHistoryIds = remember { mutableStateListOf<String>() }
-    val selectedAssistantOption = remember(configVersion) {
-        AiAssistantConfigUi.selectedModel()
-    }
-    val isLocalGgufSelected = selectedAssistantOption?.provider?.type == io.legado.app.help.ai.AiProviderType.LOCAL_GGUF
-    val selectedLocalModelId = selectedAssistantOption?.model?.id.orEmpty()
-    val selectedLocalModelName = selectedAssistantOption?.model?.displayName().orEmpty()
-    val localRuntimeState by io.legado.app.help.translate.LocalHyMtTranslator.runtimeStateFlow.collectAsState()
-    val localModelPhase = when {
-        !isLocalGgufSelected -> io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED
-        localRuntimeState.phase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADING ->
-            io.legado.app.help.translate.LocalModelRuntimePhase.LOADING
-        localRuntimeState.phase == io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING ->
-            io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING
-        localRuntimeState.phase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADED &&
-            localRuntimeState.modelId == selectedLocalModelId ->
-            io.legado.app.help.translate.LocalModelRuntimePhase.LOADED
-        else -> io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED
-    }
-    val localModelReadyForSend = !isLocalGgufSelected ||
-        localModelPhase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADED
-
     val selectedModelLabel = remember(configVersion) {
         AiAssistantConfigUi.selectedModelLabel()
     }
@@ -737,15 +737,11 @@ private fun AiChatRoute(
         AiAssistantConfigUi.selectedReasoningEnabled()
     }
     val selectedModelSupportsToolCalls = remember(configVersion) {
-        val opt = AiAssistantConfigUi.selectedModel()
-        if (opt?.provider?.type == io.legado.app.help.ai.AiProviderType.LOCAL_GGUF) {
-            opt.model.abilities.contains(AiModelAbility.TOOL)
-        } else {
-            opt?.model
-                ?.let(AiModelRegistry::enrich)
-                ?.abilities
-                ?.contains(AiModelAbility.TOOL) == true
-        }
+        AiAssistantConfigUi.selectedModel()
+            ?.model
+            ?.let(AiModelRegistry::enrich)
+            ?.abilities
+            ?.contains(AiModelAbility.TOOL) == true
     }
     val internalMcpEnabled = remember(configVersion) {
         AiConfig.internalMcpEnabled
@@ -1356,60 +1352,6 @@ private fun AiChatRoute(
         }
     }
 
-    suspend fun confirmToolCalls(toolCalls: List<AiPendingToolCall>): Boolean {
-        if (toolCalls.isEmpty()) return true
-        return withContext(Dispatchers.Main) {
-            suspendCancellableCoroutine { continuation ->
-                val activity = context as? AiChatActivity
-                if (activity == null || activity.isFinishing) {
-                    continuation.resume(false)
-                    return@suspendCancellableCoroutine
-                }
-                val summaries = toolCalls.map { it.toWriteOperationSummary() }
-                val containsDestructiveOperation = toolCalls.any {
-                    it.sideEffect == McpToolSideEffect.DESTRUCTIVE
-                }
-                var resumed = false
-                fun resumeOnce(value: Boolean) {
-                    if (resumed) return
-                    resumed = true
-                    continuation.resume(value)
-                }
-                val dialog = ComponentDialog(activity)
-                val composeView = ComposeView(activity).apply {
-                    setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-                    setContent {
-                        NgAppTheme(updateSystemBars = false) {
-                            AiToolWriteConfirmationContent(
-                                summaries = summaries,
-                                destructive = containsDestructiveOperation,
-                                onCancel = {
-                                    dialog.dismiss()
-                                    resumeOnce(false)
-                                },
-                                onConfirm = {
-                                    dialog.dismiss()
-                                    resumeOnce(true)
-                                },
-                            )
-                        }
-                    }
-                }
-                dialog.setContentView(composeView)
-                dialog.setOnCancelListener {
-                    resumeOnce(false)
-                }
-                continuation.invokeOnCancellation {
-                    resumed = true
-                    dialog.setOnCancelListener(null)
-                    dialog.dismiss()
-                }
-                dialog.show()
-                dialog.applyNgWindow(height = (activity.resources.displayMetrics.heightPixels * 0.62f).toInt())
-            }
-        }
-    }
-
     LaunchedEffect(requestedSessionId, historyLoaded) {
         val targetId = requestedSessionId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         if (!historyLoaded) return@LaunchedEffect
@@ -1475,7 +1417,7 @@ private fun AiChatRoute(
     LaunchedEffect(activeSessionId, liveRuns[activeSessionId]?.pendingConfirmation) {
         val sid = activeSessionId ?: return@LaunchedEffect
         val pending = liveRuns[sid]?.pendingConfirmation ?: return@LaunchedEffect
-        val approved = confirmToolCalls(pending.toolCalls)
+        val approved = confirmAiToolCalls(context, pending.toolCalls)
         AiChatSessionRunner.resolveConfirmation(sid, approved)
     }
     LaunchedEffect(completedSessionEvent) {
@@ -1724,9 +1666,6 @@ private fun AiChatRoute(
 
     fun stopSending() {
         if (!sending) return
-        if (isLocalGgufSelected) {
-            io.legado.app.help.translate.HyMtNative.requestAbort()
-        }
         if (AiChatSessionRunner.isRunning(activeSessionId)) {
             AiChatSessionRunner.cancelRun(activeSessionId)
         } else {
@@ -1842,10 +1781,6 @@ private fun AiChatRoute(
         messageOverride: String? = null,
         uploadOverride: String? = null
     ) {
-        if (isLocalGgufSelected && !localModelReadyForSend) {
-            Toast.makeText(context, "请先点击上方悬浮按钮加载本地模型", Toast.LENGTH_SHORT).show()
-            return
-        }
         if (!ensureSkillToolSupport()) return
         val content = (messageOverride ?: input).trim()
         if (content.isBlank()) {
@@ -2421,27 +2356,35 @@ private fun AiChatRoute(
     }
     if (pendingDeleteHistoryIds.isNotEmpty()) {
         val deleteCount = pendingDeleteHistoryIds.size
-        AlertDialog(
-            onDismissRequest = { pendingDeleteHistoryIds = emptyList() },
-            title = { Text("删除聊天记录") },
-            text = { Text("确定删除 $deleteCount 条聊天记录？删除后不可恢复。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val ids = pendingDeleteHistoryIds
-                        pendingDeleteHistoryIds = emptyList()
-                        deleteSessions(ids)
-                    }
-                ) {
-                    Text("删除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteHistoryIds = emptyList() }) {
-                    Text("取消")
-                }
+        Dialog(onDismissRequest = { pendingDeleteHistoryIds = emptyList() }) {
+            NgDialog(
+                title = "删除聊天记录",
+                variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+                actions = {
+                    NgDialogTextActionButton(
+                        text = "取消",
+                        onClick = { pendingDeleteHistoryIds = emptyList() },
+                        secondary = true,
+                    )
+                    NgDialogTextActionButton(
+                        text = "删除",
+                        danger = true,
+                        onClick = {
+                            val ids = pendingDeleteHistoryIds
+                            pendingDeleteHistoryIds = emptyList()
+                            deleteSessions(ids)
+                        },
+                    )
+                },
+            ) {
+                Text(
+                    text = "确定删除 $deleteCount 条聊天记录？删除后不可恢复。",
+                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                )
             }
-        )
+        }
     }
     var isExpandedFullScreen by remember { mutableStateOf(false) }
     var showMenuDialog by remember { mutableStateOf(false) }
@@ -2640,7 +2583,7 @@ private fun AiChatRoute(
                                 onValueChange = { input = it },
                                 messageInputEnabled = modeEntryConfirmation == null &&
                                     skillToolErrorText == null,
-                                sendAllowed = localModelReadyForSend,
+                                sendAllowed = true,
                                 sending = sending,
                                 modelIconRes = selectedModelIconRes,
                                 reasoningEnabled = selectedReasoningEnabled,
@@ -2740,16 +2683,7 @@ private fun AiChatRoute(
                 ) { padding ->
                     Box(modifier = Modifier.fillMaxSize()) {
                         RikkaChatList(
-                            padding = if (isLocalGgufSelected) {
-                                PaddingValues(
-                                    start = padding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
-                                    top = padding.calculateTopPadding() + 46.dp,
-                                    end = padding.calculateRightPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
-                                    bottom = padding.calculateBottomPadding(),
-                                )
-                            } else {
-                                padding
-                            },
+                            padding = padding,
                             state = listState,
                             messages = messages,
                             entryInteraction = modeEntryConfirmation,
@@ -2791,50 +2725,6 @@ private fun AiChatRoute(
                                 }
                             }
                         )
-                        if (isLocalGgufSelected) {
-                            LocalModelFloatingStatusPill(
-                                modelName = selectedLocalModelName.ifBlank { selectedModelLabel },
-                                phase = localModelPhase,
-                                onClick = {
-                                    when (localModelPhase) {
-                                        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED -> {
-                                            if (selectedLocalModelId.isNotBlank()) {
-                                                scope.launch {
-                                                    val res = withContext(Dispatchers.IO) {
-                                                        io.legado.app.help.translate.LocalHyMtTranslator
-                                                            .preloadChatModel(selectedLocalModelId)
-                                                    }
-                                                    res.onFailure { err ->
-                                                        Toast.makeText(
-                                                            context,
-                                                            "模型加载失败：${err.localizedMessage ?: err.javaClass.simpleName}",
-                                                            Toast.LENGTH_LONG
-                                                        ).show()
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        io.legado.app.help.translate.LocalModelRuntimePhase.LOADED -> {
-                                            // 卸载优先级高于会话：立即终止当前进行中的会话并抢占中断原生推理
-                                            stopSending()
-                                            scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    io.legado.app.help.translate.LocalHyMtTranslator.unloadChatModel()
-                                                }
-                                            }
-                                        }
-                                        else -> Unit
-                                    }
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(
-                                        top = padding.calculateTopPadding() + 6.dp,
-                                        start = 16.dp,
-                                        end = 16.dp,
-                                    ),
-                            )
-                        }
                         FloatingSkillSuggestionPanel(
                             suggestions = skillSuggestions,
                             expanded = suggestionsExpanded,
@@ -3014,46 +2904,53 @@ private fun AiChatRoute(
         val requestedCapabilities = attachment.skillRuntime.mcpCapabilities.mapNotNull { id ->
             McpInternalToolCatalog.capability(id)
         }
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
                 pendingSkillCapabilityAuthorization = null
                 inputAttachments.removeAll { it.id == attachment.id }
-            },
-            title = { Text("授权技能能力") },
-            text = {
+            }
+        ) {
+            NgDialog(
+                title = "授权技能能力",
+                variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+                actions = {
+                    NgDialogTextActionButton(
+                        text = "取消",
+                        secondary = true,
+                        onClick = {
+                            pendingSkillCapabilityAuthorization = null
+                            inputAttachments.removeAll { it.id == attachment.id }
+                        },
+                    )
+                    NgDialogTextActionButton(
+                        text = "授权并加载",
+                        onClick = {
+                            AiSkillCapabilityGrantStore.grant(
+                                attachment.skillRuntimeRevision,
+                                attachment.skillRuntime.mcpCapabilities
+                            )
+                            pendingSkillCapabilityAuthorization = null
+                            activateSkillAttachment(attachment)
+                        },
+                    )
+                },
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("“${attachment.title}”申请以下 MCP 能力。授权只绑定当前 Skill 内容版本；编辑后需要重新授权。")
+                    Text(
+                        text = "“${attachment.title}”申请以下 MCP 能力。授权只绑定当前 Skill 内容版本；编辑后需要重新授权。",
+                        color = Color(NgTheme.colors.onSurfaceVariant),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     requestedCapabilities.forEach { capability ->
                         Text(
                             text = "${capability.title}：${capability.description}",
-                            style = MaterialTheme.typography.bodyMedium
+                            color = Color(NgTheme.colors.onSurface),
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        AiSkillCapabilityGrantStore.grant(
-                            attachment.skillRuntimeRevision,
-                            attachment.skillRuntime.mcpCapabilities
-                        )
-                        pendingSkillCapabilityAuthorization = null
-                        activateSkillAttachment(attachment)
-                    }
-                ) {
-                    Text("授权并加载")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    pendingSkillCapabilityAuthorization = null
-                    inputAttachments.removeAll { it.id == attachment.id }
-                }) {
-                    Text("取消")
                 }
             }
-        )
+        }
     }
     if (showMcpCapabilitySheet && activeAgentMode.allowsManualMcpCapabilities) {
         AiChatMcpCapabilitySheet(
@@ -4611,11 +4508,14 @@ private fun MessagePreviewRow(
     val snippet = remember(item.message.content, searchQuery) {
         extractMatchingSnippet(item.message.content.trim().ifBlank { "[...]" }, searchQuery)
     }
-    val highlightedText = remember(snippet, searchQuery) {
+    val highlightColor = Color(NgTheme.colors.primary).copy(
+        alpha = if (NgTheme.snapshot.isDark) 0.34f else 0.22f
+    )
+    val highlightedText = remember(snippet, searchQuery, highlightColor) {
         buildHighlightedText(
             text = snippet,
             query = searchQuery,
-            highlightColor = Color(0xFFE8DDFF)
+            highlightColor = highlightColor
         )
     }
     Row(
@@ -4661,7 +4561,7 @@ private fun RikkaMessageItem(
         )
         return
     }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val isUser = message.role == ChatRole.USER
     var confirmAction by remember { mutableStateOf<PendingMessageAction?>(null) }
     Column(
@@ -5483,11 +5383,14 @@ private fun ThinkingDots() {
         ),
         label = "thinking_dots_progress"
     )
-    val colors = listOf(
-        Color(0xFF8F83F7),
-        Color(0xFFA394FF),
-        Color(0xFFC8BCFF)
-    )
+    val baseDotColor = Color(NgTheme.colors.primary)
+    val colors = remember(baseDotColor) {
+        listOf(
+            baseDotColor,
+            baseDotColor.copy(alpha = 0.82f),
+            baseDotColor.copy(alpha = 0.64f)
+        )
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         colors.forEachIndexed { index, color ->
             val phase = (progress - index * 0.16f + 1f) % 1f
@@ -5701,7 +5604,8 @@ private fun MarkdownCodeBlock(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -5725,7 +5629,11 @@ private fun MarkdownCodeBlock(
                 )
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(code))
+                        coroutineScope.launch {
+                            clipboard.setClipEntry(
+                                android.content.ClipData.newPlainText("", code).toClipEntry()
+                            )
+                        }
                         Toast.makeText(context, "已复制代码", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.size(32.dp)
@@ -7089,7 +6997,7 @@ private fun InlineDetailEntry(
 @Composable
 private fun MessageActions(
     message: ChatUiMessage,
-    clipboard: ClipboardManager,
+    clipboard: Clipboard,
     showShareButton: Boolean,
     onRegenerate: () -> Unit,
     onDelete: () -> Unit,
@@ -7098,9 +7006,16 @@ private fun MessageActions(
     onExport: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var showActionsMenu by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MessageActionButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }) {
+        MessageActionButton(onClick = {
+            coroutineScope.launch {
+                clipboard.setClipEntry(
+                    android.content.ClipData.newPlainText("", message.content).toClipEntry()
+                )
+            }
+        }) {
             Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
         }
         MessageActionButton(onClick = onRegenerate) {
@@ -7186,35 +7101,33 @@ private fun MessageConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = when (action) {
-                    PendingMessageAction.REGENERATE -> "重新生成"
-                    PendingMessageAction.DELETE -> "删除"
-                }
-            )
-        },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = when (action) {
+                PendingMessageAction.REGENERATE -> "重新生成"
+                PendingMessageAction.DELETE -> "删除"
+            },
+            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+            actions = {
+                NgDialogTextActionButton("取消", onDismiss, secondary = true)
+                NgDialogTextActionButton(
+                    text = "确认",
+                    danger = action == PendingMessageAction.DELETE,
+                    onClick = onConfirm,
+                )
+            },
+        ) {
             Text(
                 text = when (action) {
                     PendingMessageAction.REGENERATE -> "确定要重新生成此消息吗？"
                     PendingMessageAction.DELETE -> "确定要删除这条消息吗？"
-                }
+                },
+                color = Color(NgTheme.colors.onSurfaceVariant),
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
             )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text("确认")
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -7280,10 +7193,14 @@ private fun ChatExportFormatDialog(
     onDismiss: () -> Unit,
     onExport: (ChatExportFormat) -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("导出格式") },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = "导出格式",
+            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+            actions = {
+                NgDialogTextActionButton("取消", onDismiss, secondary = true)
+            },
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExportFormatOption(
                     icon = Icons.Rounded.Description,
@@ -7304,14 +7221,8 @@ private fun ChatExportFormatDialog(
                     }
                 )
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -7455,13 +7366,26 @@ private fun ContextUsageDialog(
         else -> MaterialTheme.colorScheme.primary
     }
     val dominantTokens = categories.maxOfOrNull { it.tokens } ?: 0
-    AlertDialog(
-        modifier = Modifier
-            .fillMaxWidth(0.92f)
-            .widthIn(max = 360.dp),
+    Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        title = {
+    ) {
+        NgDialog(
+            title = null,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 360.dp),
+            variant = NgDialogVariant.LONG_CONTENT,
+            actions = {
+                NgDialogTextActionButton(
+                    text = if (manualCompacting) "正在压缩" else "手动压缩",
+                    onClick = onManualCompress,
+                    enabled = manualCompressionAvailable && !manualCompacting,
+                    secondary = true,
+                )
+                NgDialogTextActionButton("确定", onDismiss)
+            },
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -7470,7 +7394,8 @@ private fun ContextUsageDialog(
                 Text(
                     text = "上下文用量",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(NgTheme.colors.onSurface),
                 )
                 Text(
                     text = "已压缩 $compactionCount 次",
@@ -7478,9 +7403,13 @@ private fun ContextUsageDialog(
                     style = MaterialTheme.typography.labelMedium
                 )
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     text = "实时用量",
                     style = MaterialTheme.typography.titleSmall,
@@ -7607,21 +7536,8 @@ private fun ContextUsageDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onManualCompress,
-                enabled = manualCompressionAvailable && !manualCompacting
-            ) {
-                Text(if (manualCompacting) "正在压缩" else "手动压缩")
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -7877,72 +7793,6 @@ private fun RikkaChatInput(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LocalModelFloatingStatusPill(
-    modelName: String,
-    phase: io.legado.app.help.translate.LocalModelRuntimePhase,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val accentColor = when (phase) {
-        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED -> Color(0xFF8E95A3)
-        io.legado.app.help.translate.LocalModelRuntimePhase.LOADING -> Color(0xFFF5B700)
-        io.legado.app.help.translate.LocalModelRuntimePhase.LOADED -> Color(0xFF22C55E)
-        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING -> Color(0xFFEF4444)
-    }
-    val statusText = when (phase) {
-        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADED -> "未加载"
-        io.legado.app.help.translate.LocalModelRuntimePhase.LOADING -> "加载中"
-        io.legado.app.help.translate.LocalModelRuntimePhase.LOADED -> "已加载"
-        io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING -> "卸载中"
-    }
-    val busy = phase == io.legado.app.help.translate.LocalModelRuntimePhase.LOADING ||
-        phase == io.legado.app.help.translate.LocalModelRuntimePhase.UNLOADING
-    val pillShape = RoundedCornerShape(999.dp)
-
-    io.legado.app.ui.design.components.compose.NgGlassSurface(
-        modifier = modifier
-            .clip(pillShape)
-            .border(width = 1.25.dp, color = accentColor.copy(alpha = 0.85f), shape = pillShape)
-            .clickable(enabled = !busy, onClick = onClick),
-        role = io.legado.app.ui.design.components.compose.NgMaterialRole.CONTROL,
-        shape = pillShape,
-        style = io.legado.app.ui.design.components.compose.NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface),
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 2.dp,
-                    color = accentColor,
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(accentColor)
-                )
-            }
-            Text(
-                text = statusText,
-                color = colorResource(R.color.ng_search_content),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -9959,5 +9809,62 @@ private fun formatContextTokenValue(tokens: Int): String {
         "${value.toInt()}$suffix"
     } else {
         String.format(java.util.Locale.US, "%.1f$suffix", value)
+    }
+}
+
+private suspend fun confirmAiToolCalls(
+    context: Context,
+    toolCalls: List<AiPendingToolCall>,
+): Boolean {
+    if (toolCalls.isEmpty()) return true
+    return withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { continuation ->
+            val activity = context as? AiChatActivity
+            if (activity == null || activity.isFinishing) {
+                continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val summaries = toolCalls.map { it.toWriteOperationSummary() }
+            val containsDestructiveOperation = toolCalls.any {
+                it.sideEffect == McpToolSideEffect.DESTRUCTIVE
+            }
+            var resumed = false
+            fun resumeOnce(value: Boolean) {
+                if (resumed) return
+                resumed = true
+                continuation.resume(value)
+            }
+            val dialog = ComponentDialog(activity)
+            val composeView = ComposeView(activity).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                setContent {
+                    NgAppTheme(updateSystemBars = false) {
+                        AiToolWriteConfirmationContent(
+                            summaries = summaries,
+                            destructive = containsDestructiveOperation,
+                            onCancel = {
+                                dialog.dismiss()
+                                resumeOnce(false)
+                            },
+                            onConfirm = {
+                                dialog.dismiss()
+                                resumeOnce(true)
+                            },
+                        )
+                    }
+                }
+            }
+            dialog.setContentView(composeView)
+            dialog.setOnCancelListener {
+                resumeOnce(false)
+            }
+            continuation.invokeOnCancellation {
+                resumed = true
+                dialog.setOnCancelListener(null)
+                dialog.dismiss()
+            }
+            dialog.show()
+            dialog.applyNgWindow(height = (activity.resources.displayMetrics.heightPixels * 0.62f).toInt())
+        }
     }
 }

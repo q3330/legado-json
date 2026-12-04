@@ -213,8 +213,6 @@ internal fun showReadBackgroundColorPicker(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        window.statusBarColor = AndroidColor.TRANSPARENT
-        window.navigationBarColor = AndroidColor.TRANSPARENT
         val topColor = ReadBackgroundColorSampler.samplePatch(
             width = background.width,
             height = background.height,

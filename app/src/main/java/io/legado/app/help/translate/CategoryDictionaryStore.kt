@@ -599,6 +599,22 @@ object CategoryDictionaryStore {
         }
     }
 
+    fun deleteEntries(keys: Collection<String>): Int {
+        if (keys.isEmpty()) return 0
+        ensureLoaded()
+        var removed = 0
+        for (key in keys) {
+            if (entryMap.remove(key) != null) {
+                removed++
+            }
+        }
+        if (removed > 0) {
+            publishState()
+            schedulePersist()
+        }
+        return removed
+    }
+
     fun restorePresets(): Int {
         ensureLoaded()
         val now = System.currentTimeMillis()

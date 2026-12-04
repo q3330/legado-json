@@ -1,9 +1,6 @@
 package io.legado.app.help.resource
 
 import android.graphics.Bitmap
-import io.legado.app.help.home.HomeWidgetSkinPackage
-import io.legado.app.help.home.HomeWidgetSkinStore
-import io.legado.app.help.home.HomeWidgetSkinRecord
 import io.legado.app.help.config.NgListeningEffectLibraryStore
 import io.legado.app.help.pet.PetPluginStore
 import io.legado.app.help.pet.PetLocalManager
@@ -105,7 +102,6 @@ internal object ResourceRepository {
 
     init {
         scope.launch { PetPluginStore.revision.collect { reconcile() } }
-        scope.launch { HomeWidgetSkinStore.revision.collect { reconcile() } }
         scope.launch { NgListeningEffectLibraryStore.observe(appCtx).drop(1).collect { reconcile() } }
     }
 
@@ -209,11 +205,6 @@ internal object ResourceRepository {
             ) return@withLock null
             ResourceInstaller.fileFor(record)?.takeIf { it.isFile }?.absolutePath
         }
-    }
-
-    suspend fun homeWidgetSkinPreview(id: String, detail: Boolean): Bitmap? = withContext(Dispatchers.IO) {
-        val file = HomeWidgetSkinStore.file(id) ?: return@withContext null
-        runCatching { HomeWidgetSkinPackage.previewBitmap(file, if (detail) 1 else 4) }.getOrNull()
     }
 
     /** Installed receipts are local data; this projection never opens a catalog session. */
@@ -327,8 +318,6 @@ internal object ResourceRepository {
             val locals = records.associate { it.entry.item.id to ResourceInstaller.localState(it) }
             val pets = localPetRecordsLocked(records).associateBy { it.id }
             mutableState.update { it.withLocalInstallations(records, locals, checkedTasks).copy(petInstallations = pets) }
-            HomeWidgetSkinStore.refresh()
-            mutableState.update { it.copy(widgetSkins = HomeWidgetSkinStore.installed.value.associateBy { skin -> skin.id }) }
             runCatching { cleanupFontPayloadsLocked(records) }
         } catch (error: Exception) {
             mutableState.update { it.copy(storageError = "无法读取安装记录：${error.message}") }
@@ -466,9 +455,6 @@ internal object ResourceRepository {
         scope.launch {
             installMutex.withLock {
                 if (type == "font") queueFontPayloadCleanupLocked(listOf(hash))
-                if (type == HOME_WIDGET_SKIN_TYPE) synchronized(payloadLeaseLock) {
-                    if (hash !in payloadLeases) File(cacheDir, hash).delete()
-                }
                 // Cache failures never turn a successful install into a failed resource operation.
                 runCatching { cleanupFontPayloadsLocked(ResourceInstallStore.load()) }
             }
@@ -750,13 +736,12 @@ internal object ResourceRepository {
         confirmedThemeConflict: ThemeResourceConflict? = null,
         confirmedReadPresetConflict: io.legado.app.help.config.ReadPresetResourceConflict? = null,
         readPresetReplacement: io.legado.app.help.config.ReadPresetResourceCandidate? = null,
-        confirmedWidgetSkinReplacement: HomeWidgetSkinRecord? = null,
         confirmedTtsConflict: TtsResourceConflict? = null,
     ) {
         val current = state.value.confirmedEntry(entry) ?: return
         startInstall(current, mode, confirmedThemeConflict = confirmedThemeConflict,
             confirmedReadPresetConflict = confirmedReadPresetConflict, readPresetReplacement = readPresetReplacement,
-            confirmedWidgetSkinReplacement = confirmedWidgetSkinReplacement, confirmedTtsConflict = confirmedTtsConflict)
+            confirmedTtsConflict = confirmedTtsConflict)
     }
 
     fun updateAll() {
@@ -789,7 +774,6 @@ internal object ResourceRepository {
         confirmedThemeConflict: ThemeResourceConflict? = null,
         confirmedReadPresetConflict: io.legado.app.help.config.ReadPresetResourceConflict? = null,
         readPresetReplacement: io.legado.app.help.config.ReadPresetResourceCandidate? = null,
-        confirmedWidgetSkinReplacement: HomeWidgetSkinRecord? = null,
         confirmedTtsConflict: TtsResourceConflict? = null,
     ): Job {
         val id = entry.item.id
@@ -810,7 +794,6 @@ internal object ResourceRepository {
                 check(!state.value.accessDenied) { "资源库暂不可访问，请重试" }
                 ResourceProtocol.incompatibility(entry, BuildConfig.VERSION_CODE.toLong())?.let { error(it) }
                 if (entry.isOfflineTts) MicrosoftOfflineSupport.currentUnavailableReason()?.let { error(it) }
-                val widgetSkinBefore = if (entry.category.type == HOME_WIDGET_SKIN_TYPE) HomeWidgetSkinStore.current(id) else null
                 val previous = state.value.installed(id)
                 if (previous != null && entry.category.type != "pet") {
                     val version = ResourceProtocol.versionState(entry, previous)
@@ -852,8 +835,7 @@ internal object ResourceRepository {
                             .mapTo(hashSetOf()) { it.target }
                     } else emptySet()
                     val candidate = ResourceInstaller.prepare(entry, file, old, mode, confirmedThemeConflict, otherThemeTargets,
-                        confirmedReadPresetConflict, readPresetReplacement, confirmedWidgetSkinReplacement, widgetSkinBefore,
-                        confirmedTtsConflict)
+                        confirmedReadPresetConflict, readPresetReplacement, confirmedTtsConflict)
                     prepared = candidate
                     currentCoroutineContext().ensureActive()
                     task(id, ResourceTask(message = "正在入库"))
@@ -873,8 +855,7 @@ internal object ResourceRepository {
                         } else emptyMap()
                         mutableState.update {
                             it.copy(installations = updated, localStates = it.localStates + invalidatedPresets + (id to ResourceLocalState.PRESENT),
-                                petInstallations = installedPets ?: it.petInstallations,
-                                widgetSkins = HomeWidgetSkinStore.installed.value.associateBy { skin -> skin.id })
+                                petInstallations = installedPets ?: it.petInstallations)
                         }
                         if (entry.category.type == "font") {
                             queueFontPayloadCleanupLocked(listOfNotNull(
@@ -893,7 +874,7 @@ internal object ResourceRepository {
             } catch (conflict: ResourceConflict) {
                 task(id, ResourceTask(message = conflict.message ?: "本地资源冲突", running = false, conflict = true,
                     themeConflict = conflict.themeConflict, ttsConflict = conflict.ttsConflict,
-                    readPresetConflict = conflict.readPresetConflict, widgetSkinConflict = conflict.widgetSkinConflict))
+                    readPresetConflict = conflict.readPresetConflict))
             } catch (cancelled: CancellationException) {
                 task(id, ResourceTask(message = if (committed) "已加入资源库" else "已取消", running = false))
                 throw cancelled

@@ -379,6 +379,7 @@ object HttpCaptureHelper {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun initWebView(webView: WebView, config: Config) {
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.onResume()

@@ -27,19 +27,23 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -68,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.legado.app.ui.design.components.compose.NgDialogSurface
+import io.legado.app.R
 import io.legado.app.help.gsyVideo.VideoPlaybackBridge
 import io.legado.app.help.gsyVideo.VideoPlaybackState
 import io.legado.app.help.video.VideoTrackOption
@@ -716,51 +722,51 @@ internal fun VideoTrackSheet(
     onSelectSubtitle: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = videoContentColors()
     Dialog(onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surface)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "音轨与字幕",
-                color = colors.content,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (audioTracks.isNotEmpty()) {
-                Text("音轨", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                audioTracks.forEach { track ->
-                    TrackOptionRow(
-                        label = track.label,
-                        selected = track.selected,
-                        onClick = { onSelectAudio(track.id); onDismiss() },
-                    )
-                }
-            }
-            if (subtitleTracks.isNotEmpty()) {
-                Text("字幕", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                val noneSelected = subtitleTracks.none { it.selected }
-                TrackOptionRow(
-                    label = "关闭字幕",
-                    selected = noneSelected,
-                    onClick = { onSelectSubtitle(null); onDismiss() },
+        NgDialogSurface {
+            val colors = videoContentColors()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "音轨与字幕",
+                    color = colors.content,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                subtitleTracks.forEach { track ->
-                    TrackOptionRow(
-                        label = track.label,
-                        selected = track.selected,
-                        onClick = { onSelectSubtitle(track.id); onDismiss() },
-                    )
+                if (audioTracks.isNotEmpty()) {
+                    Text("音轨", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    audioTracks.forEach { track ->
+                        TrackOptionRow(
+                            label = track.label,
+                            selected = track.selected,
+                            onClick = { onSelectAudio(track.id); onDismiss() },
+                        )
+                    }
                 }
-            }
-            if (audioTracks.isEmpty() && subtitleTracks.isEmpty()) {
-                Text("当前视频无可选多音轨或内封字幕", color = colors.muted, fontSize = 13.sp)
+                if (subtitleTracks.isNotEmpty()) {
+                    Text("字幕", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    val noneSelected = subtitleTracks.none { it.selected }
+                    TrackOptionRow(
+                        label = "关闭字幕",
+                        selected = noneSelected,
+                        onClick = { onSelectSubtitle(null); onDismiss() },
+                    )
+                    subtitleTracks.forEach { track ->
+                        TrackOptionRow(
+                            label = track.label,
+                            selected = track.selected,
+                            onClick = { onSelectSubtitle(track.id); onDismiss() },
+                        )
+                    }
+                }
+                if (audioTracks.isEmpty() && subtitleTracks.isEmpty()) {
+                    Text("当前视频无可选多音轨或内封字幕", color = colors.muted, fontSize = 13.sp)
+                }
             }
         }
     }
@@ -841,65 +847,79 @@ internal fun VideoActionPill(
 }
 
 /**
- * 复刻 TVBoxOS 全屏右上角「屏显」常驻徽章（实时网速 · 进度 · 系统时间 HH:mm）。
+ * 顶部左右独立悬浮徽章：
+ * - 左上角：系统时间（HH:mm），由 [showTime] 独立控制
+ * - 右上角：实时网速（及全屏控制栏展开时的分辨率），由 [showNetSpeed] 独立控制
  */
 @Composable
 internal fun BoxScope.VideoScreenDisplayOverlay(
     state: VideoPlaybackState,
     netSpeedText: String,
+    windowed: Boolean,
     controlsVisible: Boolean,
-    screenDisplayEnabled: Boolean,
+    showNetSpeed: Boolean,
+    showTime: Boolean,
 ) {
-    if (!screenDisplayEnabled && !controlsVisible) return
-    val clockText by produceState(initialValue = formatSystemClock()) {
-        while (true) {
-            value = formatSystemClock()
-            delay(5_000L)
+    val showResolution = !windowed && controlsVisible && state.width > 0 && state.height > 0
+    if (!showTime && !showNetSpeed && !showResolution) return
+
+    val topPadding = if (!windowed && controlsVisible) 48.dp else 10.dp
+
+    if (showTime) {
+        val clockText by produceState(initialValue = formatSystemClock()) {
+            while (true) {
+                value = formatSystemClock()
+                delay(5_000L)
+            }
         }
-    }
-    val topPadding = if (controlsVisible) 48.dp else 10.dp
-    Row(
-        modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(top = topPadding, end = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.56f))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (state.width > 0 && state.height > 0 && controlsVisible) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = topPadding, start = 12.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.56f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
             Text(
-                text = "${state.width}×${state.height}",
-                color = Color.White.copy(alpha = 0.88f),
+                text = clockText,
+                color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
         }
-        if (screenDisplayEnabled) {
-            Text(
-                text = netSpeedText,
-                color = Color.White.copy(alpha = 0.90f),
-                fontSize = 11.sp,
-                maxLines = 1,
-            )
-            if (state.duration > 0L) {
+    }
+
+    if (showNetSpeed || showResolution) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = topPadding, end = 12.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.56f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (showResolution) {
                 Text(
-                    text = "${videoTime(state.position)}/${videoTime(state.duration)}",
-                    color = Color.White.copy(alpha = 0.90f),
+                    text = "${state.width}×${state.height}",
+                    color = Color.White.copy(alpha = 0.88f),
                     fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+            if (showNetSpeed) {
+                Text(
+                    text = netSpeedText,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }
         }
-        Text(
-            text = clockText,
-            color = Color.White,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
     }
 }
 
@@ -1024,79 +1044,80 @@ internal data class VideoToolItem(
     val label: String,
     val active: Boolean = false,
     val enabled: Boolean = true,
+    val dismissOnClick: Boolean = true,
     val onClick: () -> Unit,
 )
 
 /**
- * 整合播放工具面板：将重播、刷新、片头尾、比例、内核、硬软解、音轨字幕、弹幕、屏显、小窗、外部播放器等统一收纳。
+ * 整合播放工具面板：将重播、刷新、片头尾、比例、内核、硬软解、音轨字幕、弹幕、屏显、小窗、外部播放器以及播放配置统一以按钮卡片收纳。
  */
 @Composable
 internal fun VideoToolsSheet(
     items: List<VideoToolItem>,
     onDismiss: () -> Unit,
 ) {
-    val colors = videoContentColors()
     Dialog(onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surface)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "播放工具",
-                color = colors.content,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            items.chunked(3).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowItems.forEach { item ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (item.active) colors.selectedContainer else colors.cell)
-                                .clickable(enabled = item.enabled, role = Role.Button) {
-                                    onDismiss()
-                                    item.onClick()
-                                }
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = when {
-                                    !item.enabled -> colors.muted.copy(alpha = 0.45f)
-                                    item.active -> colors.onAccent
-                                    else -> colors.content
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = item.label,
-                                color = when {
-                                    !item.enabled -> colors.muted.copy(alpha = 0.45f)
-                                    item.active -> colors.onAccent
-                                    else -> colors.content
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+        NgDialogSurface {
+            val colors = videoContentColors()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "播放工具",
+                    color = colors.content,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                items.chunked(3).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { item ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (item.active) colors.selectedContainer else colors.cell)
+                                    .clickable(enabled = item.enabled, role = Role.Button) {
+                                        if (item.dismissOnClick) onDismiss()
+                                        item.onClick()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = when {
+                                        !item.enabled -> colors.muted.copy(alpha = 0.45f)
+                                        item.active -> colors.onAccent
+                                        else -> colors.content
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = item.label,
+                                    color = when {
+                                        !item.enabled -> colors.muted.copy(alpha = 0.45f)
+                                        item.active -> colors.onAccent
+                                        else -> colors.content
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    }
-                    repeat(3 - rowItems.size) {
-                        Spacer(Modifier.weight(1f))
+                        repeat(3 - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -1106,13 +1127,18 @@ internal fun VideoToolsSheet(
 
 internal object VideoIcons {
     val AspectRatio = Icons.Rounded.AspectRatio
+    val AutoPlay = Icons.Rounded.PlayArrow
+    val BottomProgress = Icons.Rounded.LinearScale
     val Danmaku = Icons.Rounded.Subtitles
     val Decode = Icons.Rounded.ViewInAr
     val Engine = Icons.Rounded.Memory
     val Episodes = Icons.Rounded.VideoLibrary
     val External = Icons.AutoMirrored.Rounded.OpenInNew
+    val FallbackEngine = Icons.Rounded.SwapHoriz
     val Fullscreen = Icons.Rounded.Fullscreen
     val FullscreenExit = Icons.Rounded.FullscreenExit
+    val HoldSpeed = Icons.Rounded.FastForward
+    val NetSpeed = Icons.Rounded.NetworkCheck
     val Pip = Icons.Rounded.PictureInPictureAlt
     val Refresh = Icons.Rounded.Refresh
     val Replay = Icons.Rounded.Replay
@@ -1120,6 +1146,7 @@ internal object VideoIcons {
     val ScreenDisplay = Icons.Rounded.Visibility
     val Skip = Icons.Rounded.Timer
     val Speed = Icons.Rounded.Speed
+    val Time = Icons.Rounded.Schedule
     val Tracks = Icons.Rounded.ClosedCaption
     val Tune = Icons.Rounded.Tune
 }

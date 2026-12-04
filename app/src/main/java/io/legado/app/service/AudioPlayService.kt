@@ -16,7 +16,9 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.annotation.OptIn
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.lifecycleScope
 import androidx.media.AudioFocusRequestCompat
 import androidx.media3.common.PlaybackException
@@ -109,7 +111,7 @@ class AudioPlayService : BaseService(),
     }
     private val wifiLock by lazy {
         @Suppress("DEPRECATION")
-        wifiManager?.createWifiLock(WIFI_MODE_FULL_HIGH_PERF, "legado:AudioPlayService")?.apply {
+        wifiManager.createWifiLock(WIFI_MODE_FULL_HIGH_PERF, "legado:AudioPlayService")?.apply {
             setReferenceCounted(false)
         }
     }
@@ -133,7 +135,9 @@ class AudioPlayService : BaseService(),
     private var historyChapterIndex = -1
     private var historyPlaybackConfirmed = false
     private var cover: Bitmap =
-        BitmapFactory.decodeResource(appCtx.resources, R.drawable.icon_read_book)
+        AppCompatResources.getDrawable(appCtx, R.drawable.icon_read_book)
+            ?.toBitmap(192, 192)
+            ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
 
     override fun onCreate() {
         super.onCreate()
@@ -675,7 +679,7 @@ class AudioPlayService : BaseService(),
             }
         }
         val intentFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        registerReceiver(broadcastReceiver, intentFilter)
+        registerReceiver(broadcastReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED)
     }
 
     /**
@@ -803,7 +807,11 @@ class AudioPlayService : BaseService(),
         execute {
             try {
                 val notification = createNotification()
-                startForeground(NotificationId.AudioPlayService, notification.build())
+                startForeground(
+                    NotificationId.AudioPlayService,
+                    notification.build(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
             } catch (e: Exception) {
                 AppLog.put("创建音频播放通知出错,${e.localizedMessage}", e, true)
                 //创建通知出错不结束服务就会崩溃,服务必须绑定通知

@@ -72,6 +72,7 @@
     <string name="source_editor_import_share">导入与分享</string>
     <string name="source_editor_appearance">外观</string>
     <string name="source_editor_theme">编辑器主题</string>
+    <string name="source_editor_follow_app">跟随应用</string>
     <string name="source_editor_editing">编辑</string>
     <string name="source_editor_show_image">显示背景图</string>
     <string name="source_editor_image_failed">无法应用背景图</string>
@@ -332,7 +333,7 @@
     <string name="appearance_setting">外观</string>
     <string name="appearance_setting_summary">主题、颜色、字体和背景</string>
     <string name="interface_layout_setting">界面布局</string>
-    <string name="interface_layout_setting_summary">主界面、底栏、书架顶栏和抽屉</string>
+    <string name="interface_layout_setting_summary">主界面、底栏和抽屉</string>
     <string name="general_setting">通用设置</string>
     <string name="general_setting_summary">语言、首页、更新和应用行为</string>
     <string name="storage_cache_setting">存储与缓存</string>
@@ -948,6 +949,11 @@
     <string name="traditional_bottom_bar">传统底栏</string>
     <string name="floating_bottom_bar_bottom_distance">距屏幕底部</string>
     <string name="floating_bottom_bar_transparency">Dock 透明度</string>
+    <string name="auto_hide_main_bottom_bar">自动隐藏主界面底栏</string>
+    <string name="auto_hide_main_bottom_bar_summary">默认隐藏底栏，左右滑动切换主界面时临时显示</string>
+    <string name="auto_hide_main_bottom_bar_delay">显示时长</string>
+    <string name="auto_hide_main_bottom_bar_delay_value">%1$d秒</string>
+    <string name="auto_hide_main_bottom_bar_summary_tag">自动隐藏 %1$d秒</string>
     <string name="bookshelf_top_bar_style">书架顶栏样式</string>
     <string name="bookshelf_top_bar_compact_toolbar">紧凑工具栏</string>
     <string name="bookshelf_top_bar_group_navigation">分组导航栏</string>

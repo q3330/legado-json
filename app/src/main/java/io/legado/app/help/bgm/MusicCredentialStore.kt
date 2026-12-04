@@ -1,6 +1,5 @@
 package io.legado.app.help.bgm
 
-import android.security.KeyPairGeneratorSpec
 import android.util.Base64
 import org.json.JSONObject
 import splitties.init.appCtx
@@ -51,7 +50,7 @@ object MusicCredentialStore {
             val start = Calendar.getInstance()
             val end = Calendar.getInstance().apply { add(Calendar.YEAR, 30) }
             val generator = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore")
-            generator.initialize(KeyPairGeneratorSpec.Builder(appCtx)
+            generator.initialize(android.security.KeyPairGeneratorSpec.Builder(appCtx)
                 .setAlias(ALIAS).setKeySize(2048)
                 .setSubject(X500Principal("CN=Reading NG music accounts"))
                 .setSerialNumber(BigInteger.ONE).setStartDate(start.time).setEndDate(end.time).build())

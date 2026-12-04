@@ -11,9 +11,10 @@ import io.legado.app.ui.design.theme.NgThemeSnapshot
 internal enum class SourceEditorTheme(
     val key: String,
     @StringRes val label: Int,
-    val snapshot: NgThemeSnapshot,
+    val snapshot: NgThemeSnapshot?,
     val syntax: NgCodePalette?,
 ) {
+    FOLLOW_APP("follow_app", R.string.source_editor_follow_app, null, null),
     WHITE("white", R.string.text_default,
         editorColors(background = 0xFFF5F5F5, panel = 0xFFFFFFFF, accent = 0xFF008577,
             text = 0xFF1D1B20, muted = 0xFF585960, outline = 0xFF919196, dark = false), null),

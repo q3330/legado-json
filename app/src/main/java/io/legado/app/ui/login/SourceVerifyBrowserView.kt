@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -127,21 +129,25 @@ internal fun captureSourceCookiesFromWebView(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun SourceVerifyBrowserPanel(
-    source: BookSource,
+    source: BookSource?,
     modifier: Modifier = Modifier,
+    initialUrl: String? = null,
     onCurrentUrlChange: ((String) -> Unit)? = null,
     onSaveAndClose: ((Boolean) -> Unit)? = null,
+    onWebViewReady: ((WebView?) -> Unit)? = null,
+    onCanGoBackChange: ((Boolean) -> Unit)? = null,
 ) {
-    val startUrl = remember(source.bookSourceUrl) {
-        val raw = source.bookSourceUrl.trim()
+    val startUrl = remember(initialUrl, source?.bookSourceUrl) {
+        val raw = initialUrl?.trim()?.takeIf { it.isNotBlank() }
+            ?: source?.bookSourceUrl?.trim().orEmpty()
         if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
     }
     var currentUrl by remember(startUrl) { mutableStateOf(startUrl) }
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    val customHeaders = remember(source.bookSourceUrl, source.header) {
-        runCatching { source.getHeaderMap() }.getOrDefault(emptyMap())
+    val customHeaders = remember(source?.bookSourceUrl, source?.header) {
+        source?.let { runCatching { it.getHeaderMap() }.getOrDefault(emptyMap()) }.orEmpty()
     }
     val resolvedUa = remember(customHeaders) {
         customHeaders[AppConst.UA_NAME]?.takeIf { it.isNotBlank() }
@@ -152,15 +158,17 @@ internal fun SourceVerifyBrowserPanel(
         customHeaders.filterKeys { !it.equals(AppConst.UA_NAME, ignoreCase = true) }
     }
 
-    DisposableEffect(source.bookSourceUrl) {
+    DisposableEffect(startUrl, source?.bookSourceUrl) {
         onDispose {
-            captureSourceCookiesFromWebView(source, currentUrl)
+            source?.let { captureSourceCookiesFromWebView(it, currentUrl) }
             webViewRef?.apply {
                 stopLoading()
                 onPause()
                 destroy()
             }
             webViewRef = null
+            onWebViewReady?.invoke(null)
+            onCanGoBackChange?.invoke(false)
         }
     }
 
@@ -216,7 +224,7 @@ internal fun SourceVerifyBrowserPanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (onSaveAndClose != null) {
+            if (onSaveAndClose != null && source != null) {
                 Surface(
                     onClick = {
                         val saved = captureSourceCookiesFromWebView(source, currentUrl)
@@ -269,13 +277,13 @@ internal fun SourceVerifyBrowserPanel(
             factory = { ctx ->
                 WebView(ctx).apply {
                     webViewRef = this
+                    onWebViewReady?.invoke(this)
                     val cm = CookieManager.getInstance()
                     cm.setAcceptCookie(true)
                     cm.setAcceptThirdPartyCookies(this, true)
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
-                        databaseEnabled = true
                         useWideViewPort = true
                         loadWithOverviewMode = true
                         builtInZoomControls = true
@@ -288,19 +296,21 @@ internal fun SourceVerifyBrowserPanel(
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             super.onPageStarted(view, url, favicon)
+                            onCanGoBackChange?.invoke(view?.canGoBack() == true)
                             if (!url.isNullOrBlank()) {
                                 currentUrl = url
                                 onCurrentUrlChange?.invoke(url)
-                                captureSourceCookiesFromWebView(source, url)
+                                source?.let { captureSourceCookiesFromWebView(it, url) }
                             }
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
+                            onCanGoBackChange?.invoke(view?.canGoBack() == true)
                             if (!url.isNullOrBlank()) {
                                 currentUrl = url
                                 onCurrentUrlChange?.invoke(url)
-                                captureSourceCookiesFromWebView(source, url)
+                                source?.let { captureSourceCookiesFromWebView(it, url) }
                             }
                         }
 
@@ -394,6 +404,116 @@ internal fun SourceVerifyBrowserDialog(
                             .fillMaxWidth(),
                         onCurrentUrlChange = { latestUrl = it },
                         onSaveAndClose = { saved -> onDismiss(saved) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BookWebPageDialog(
+    title: String,
+    url: String,
+    source: BookSource?,
+    onOpenExternal: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var latestUrl by remember(url) { mutableStateOf(url) }
+    val dialogShape = RoundedCornerShape(20.dp)
+    Dialog(
+        onDismissRequest = {
+            source?.let { captureSourceCookiesFromWebView(it, latestUrl) }
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.84f)
+                .clip(dialogShape)
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            NgGlassSurface(
+                modifier = Modifier.fillMaxSize(),
+                role = NgMaterialRole.CONTENT,
+                shape = dialogShape,
+                style = NgGlassDefaults.bookDetailStyle(
+                    containerColor = colorResource(R.color.ng_surface_card),
+                ),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = title.ifBlank { latestUrl },
+                            modifier = Modifier.weight(1f),
+                            color = colorResource(R.color.primaryText),
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            onClick = { onOpenExternal(latestUrl) },
+                            color = Color(NgTheme.colors.primary).copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "外部浏览器打开",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color(NgTheme.colors.primary),
+                                )
+                                Text(
+                                    text = "外部浏览器",
+                                    color = Color(NgTheme.colors.primary),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    source?.let { captureSourceCookiesFromWebView(it, latestUrl) }
+                                    onDismiss()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭",
+                                modifier = Modifier.size(18.dp),
+                                tint = colorResource(R.color.secondaryText),
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = colorResource(R.color.secondaryText).copy(alpha = 0.14f),
+                    )
+                    SourceVerifyBrowserPanel(
+                        source = source,
+                        initialUrl = url,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        onCurrentUrlChange = { latestUrl = it },
                     )
                 }
             }

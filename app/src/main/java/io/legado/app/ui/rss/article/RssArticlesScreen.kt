@@ -71,14 +71,14 @@ import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.help.translate.CategoryDictionaryStore
 import io.legado.app.help.translate.TranslateHistoryStore
 import io.legado.app.ui.book.explore.ExploreCategoryBubbleShape
-import io.legado.app.ui.book.explore.ExploreCategoryGlyph
-import io.legado.app.ui.book.explore.ExploreLayoutButton
-import io.legado.app.ui.book.explore.ExploreLayoutModePopupButton
-import io.legado.app.ui.book.explore.ExplorePageButton
+import io.legado.app.ui.book.explore.ExploreContentToolbar
 import io.legado.app.ui.book.explore.ExplorePageJumpDialog
 import io.legado.app.ui.book.explore.ExploreShowLayoutMode
 import io.legado.app.ui.book.explore.ExploreStatusRow
 import io.legado.app.ui.book.explore.ExploreToolbarButton
+import io.legado.app.ui.book.explore.NgCategoryPickerItem
+import io.legado.app.ui.book.explore.NgCategoryPickerPanel
+import io.legado.app.ui.book.explore.NgContentCardWithOverlayPanel
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
@@ -358,25 +358,6 @@ private fun RssArticlesTopBar(
                 )
                 Spacer(Modifier.width(2.dp))
             }
-            ExploreToolbarButton(
-                iconRes = R.drawable.ic_grid_menu,
-                description = stringResource(
-                    if (categoriesExpanded) R.string.explore_hide_categories
-                    else R.string.explore_show_categories
-                ),
-                tint = if (categoriesExpanded) Color(NgTheme.colors.primary) else contentColor,
-                onClick = onToggleCategories,
-                modifier = Modifier
-                    .onGloballyPositioned {
-                        onCategoryAnchorPosition(it.boundsInRoot().center.x)
-                    }
-                    .background(
-                        if (categoriesExpanded) Color(NgTheme.colors.primary).copy(alpha = 0.13f)
-                        else Color.Transparent,
-                        RoundedCornerShape(10.dp),
-                    ),
-            )
-            Spacer(Modifier.width(2.dp))
             Box {
                 ExploreToolbarButton(
                     iconRes = R.drawable.ic_more,
@@ -421,6 +402,8 @@ internal fun RssShowContentCard(
     categoryAnchorX: Float?,
     onSortSelected: (Int) -> Unit,
     onRefresh: (() -> Unit)? = null,
+    canNavigateBack: Boolean = false,
+    onNavigateBack: (() -> Unit)? = null,
     onLoadMore: () -> Unit,
     onJumpToPage: (Int) -> Unit = {},
     onRetry: () -> Unit,
@@ -439,17 +422,25 @@ internal fun RssShowContentCard(
     val categoryShape = remember(categoryAnchorX, categoryPanelLeft, categoryCorner) {
         ExploreCategoryBubbleShape(categoryCorner, categoryAnchorX?.minus(categoryPanelLeft))
     }
-    val categoryVisibility = remember { MutableTransitionState(false) }
-    categoryVisibility.targetState = categoriesExpanded
-    val categoryPanelVisible = categoryVisibility.currentState || categoryVisibility.targetState
     BackHandler(enabled = categoriesExpanded) { onCategoriesExpandedChange(false) }
 
     val dictRevision by CategoryDictionaryStore.revisionFlow.collectAsState()
     val enabledDictSources by CategoryDictionaryStore.enabledSourcesFlow.collectAsState()
+    val cacheRevision by BookTitleTranslator.cacheRevision.collectAsState()
     LaunchedEffect(Unit) {
         CategoryDictionaryStore.ensureLoaded()
     }
     val effectiveSourceKey = sourceUrl?.takeIf { it.isNotBlank() } ?: sourceKey
+    var isTranslatingArticles by remember(effectiveSourceKey) { mutableStateOf(false) }
+    var translateArticlesJob by remember(effectiveSourceKey) { mutableStateOf<Job?>(null) }
+    val translatedTitles = remember(effectiveSourceKey) { mutableStateMapOf<String, String>() }
+    DisposableEffect(effectiveSourceKey) {
+        onDispose {
+            translateArticlesJob?.cancel()
+            translateArticlesJob = null
+            isTranslatingArticles = false
+        }
+    }
     val categoryTranslateEnabled = remember(effectiveSourceKey, enabledDictSources) {
         effectiveSourceKey.isNotBlank() &&
             CategoryDictionaryStore.sourceToggleKey("rss", effectiveSourceKey) in enabledDictSources
@@ -490,144 +481,178 @@ internal fun RssShowContentCard(
     val selectedSortLabel = headerLabelOverride ?: translateSortLabel(rawSortLabel)
     val layoutMode = remember(articleStyle) { rssArticleStyleToLayoutMode(articleStyle) }
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val onTranslateArticles: () -> Unit = {
+        if (translateArticlesJob?.isActive == true) {
+            translateArticlesJob?.cancel()
+            translateArticlesJob = null
+            isTranslatingArticles = false
+        } else {
+            val pending = articles
+                .asSequence()
+                .map { it.title.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .filter { raw ->
+                    val cached = BookTitleTranslator.getCached(raw)
+                    if (cached != null) {
+                        translatedTitles[raw] = cached
+                        false
+                    } else {
+                        BookTitleTranslator.needsTranslation(raw)
+                    }
+                }
+                .toList()
+            if (pending.isNotEmpty()) {
+                isTranslatingArticles = true
+                translateArticlesJob = scope.launch(IO) {
+                    try {
+                        BookTitleTranslator.withTranslationSession {
+                            BookTitleTranslator.translateBatch(pending) { raw, translated ->
+                                scope.launch {
+                                    translatedTitles[raw] = translated
+                                }
+                            }
+                        }
+                    } finally {
+                        withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                            isTranslatingArticles = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val displayTitleOf: (RssArticle) -> String = remember(cacheRevision, translatedTitles.size) {
+        { article: RssArticle ->
+            val raw = article.title.trim()
+            translatedTitles[raw]
+                ?: BookTitleTranslator.getCached(raw)
+                ?: article.title
+        }
+    }
+    val canScrollToTop by remember(gridState) {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+        }
+    }
     var pagePickerPage by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    Box(modifier = modifier) {
-        NgGlassSurface(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (useNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = cardBottomPadding),
-            role = NgMaterialRole.CONTENT,
-            liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card)
-            ),
-        ) {
-            if (categoryPanelVisible) {
-                Spacer(Modifier.fillMaxWidth().height(44.5.dp))
-            } else {
-                RssContentToolbar(
-                    selectedSortLabel = selectedSortLabel,
-                    page = currentPage.coerceAtLeast(1),
-                    layoutMode = layoutMode,
-                    isWebMode = customContent != null,
-                    navigationAvailable = !refreshing && !loadingMore && !gridState.isScrollInProgress,
-                    canGoPrevious = currentPage > 1,
-                    canGoNext = hasMore,
-                    onToggleCategories = { onCategoriesExpandedChange(!categoriesExpanded) },
-                    onSelectPage = { pagePickerPage = currentPage.coerceAtLeast(1) },
-                    onPrevious = {
-                        if (currentPage > 1) onJumpToPage(currentPage - 1)
-                    },
-                    onNext = {
-                        if (hasMore) onLoadMore()
-                    },
-                    onRefresh = onRefresh,
-                    isRefreshing = refreshing,
-                    onOpenFullscreen = onOpenFullscreen,
-                    onLayoutModeChange = if (onSelectLayoutStyle != null) {
-                        { mode -> onSelectLayoutStyle(layoutModeToRssArticleStyle(mode)) }
-                    } else {
-                        null
-                    },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    thickness = 0.5.dp,
-                    color = colorResource(R.color.secondaryText).copy(alpha = 0.12f),
-                )
-            }
-
-            if (customContent != null) {
-                Box(modifier = Modifier.weight(1f)) {
-                    customContent()
-                }
-            } else {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (articles.isEmpty() && !refreshing) {
-                        when {
-                            loadingMore -> Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                ExploreStatusRow(
-                                    text = stringResource(R.string.is_loading),
-                                    loading = true,
-                                )
-                            }
-
-                            loadError != null -> Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                RssRetryFooter(enabled = true, onRetry = onRetry)
-                            }
-
-                            else -> RssEmptyState(stringResource(R.string.empty))
+    NgContentCardWithOverlayPanel(
+        panelExpanded = categoriesExpanded,
+        onDismissPanel = { onCategoriesExpandedChange(false) },
+        cardBottomPadding = cardBottomPadding,
+        modifier = modifier,
+        useNavigationBarsPadding = useNavigationBarsPadding,
+        overlayTopPadding = 0.dp,
+        overlayShape = categoryShape,
+        onOverlayLeftPositioned = { categoryPanelLeft = it },
+        toolbar = {
+            ExploreContentToolbar(
+                selectedKindLabel = selectedSortLabel.ifBlank { stringResource(R.string.all) },
+                page = currentPage.coerceAtLeast(1),
+                layoutMode = layoutMode,
+                onToggleCategories = { onCategoriesExpandedChange(!categoriesExpanded) },
+                onSelectPage = { pagePickerPage = currentPage.coerceAtLeast(1) },
+                navigationAvailable = !refreshing && !loadingMore && !gridState.isScrollInProgress,
+                gridState = gridState,
+                canGoPrevious = currentPage > 1,
+                canGoNext = hasMore,
+                onPrevious = {
+                    if (currentPage > 1) onJumpToPage(currentPage - 1)
+                },
+                onNext = {
+                    if (hasMore) onLoadMore()
+                },
+                canScrollToTop = canScrollToTop,
+                onScrollToTop = {
+                    scope.launch {
+                        if (gridState.firstVisibleItemIndex > 20) {
+                            gridState.scrollToItem(0)
+                        } else {
+                            gridState.animateScrollToItem(0)
                         }
-                    } else {
-                        RssArticleCollection(
-                            articles = articles,
-                            style = articleStyle,
-                            hasMore = hasMore,
-                            loading = loadingMore,
-                            refreshing = refreshing,
-                            loadError = loadError,
-                            onLoadMore = onLoadMore,
-                            onRetry = onRetry,
-                            onOpenArticle = onOpenArticle,
-                            bottomPadding = bottomContentPadding,
-                            gridState = gridState,
-                        )
                     }
-                }
-            }
-        }
-
-        if (categoryPanelVisible) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures { onCategoriesExpandedChange(false) }
-                    }
+                },
+                onRefresh = onRefresh,
+                isRefreshing = refreshing,
+                isTranslating = isTranslatingArticles,
+                onTranslateBooks = if (customContent == null) onTranslateArticles else null,
+                translateContentDescription = "翻译当前列表标题",
+                canNavigateBack = canNavigateBack,
+                onNavigateBack = if (customContent != null) onNavigateBack else null,
+                browserMode = customContent != null,
+                onOpenFullscreen = onOpenFullscreen,
+                onLayoutModeChange = if (onSelectLayoutStyle != null) {
+                    { mode -> onSelectLayoutStyle(layoutModeToRssArticleStyle(mode)) }
+                } else {
+                    null
+                },
             )
-        }
-        AnimatedVisibility(visibleState = categoryVisibility) {
-            NgGlassSurface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (useNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                    .padding(start = 14.dp, end = 14.dp, bottom = cardBottomPadding)
-                    .onGloballyPositioned { categoryPanelLeft = it.boundsInRoot().left }
-                    .pointerInput(Unit) { detectTapGestures { } },
-                role = NgMaterialRole.CONTROL,
-                liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-                shape = categoryShape,
-                contentPadding = PaddingValues(top = 4.dp),
-                style = NgGlassDefaults.bookDetailStyle(
-                    containerColor = colorResource(R.color.ng_surface_card)
-                ),
-            ) {
-                RssCategoryPanel(
-                    sourceKey = sourceKey,
-                    sorts = sorts,
-                    selectedSort = selectedSort,
-                    categoryLayoutMode = categoryLayoutMode,
-                    onCategoryLayoutModeChange = { next ->
-                        categoryLayoutMode = next
-                        AppConfig.exploreCategoryLayoutMode = next.value
-                    },
-                    isCategoryTranslateEnabled = categoryTranslateEnabled,
-                    onToggleCategoryTranslate = onToggleCategoryTranslate,
-                    translateSortLabel = translateSortLabel,
-                    onSelectSort = { index ->
-                        onSortSelected(index)
-                        onCategoriesExpandedChange(false)
-                    },
-                )
+        },
+        overlayContent = {
+            RssCategoryPanel(
+                sourceKey = sourceKey,
+                sorts = sorts,
+                selectedSort = selectedSort,
+                categoryLayoutMode = categoryLayoutMode,
+                onCategoryLayoutModeChange = { next ->
+                    categoryLayoutMode = next
+                    AppConfig.exploreCategoryLayoutMode = next.value
+                },
+                isCategoryTranslateEnabled = categoryTranslateEnabled,
+                onToggleCategoryTranslate = onToggleCategoryTranslate,
+                translateSortLabel = translateSortLabel,
+                onSelectSort = { index ->
+                    onSortSelected(index)
+                    onCategoriesExpandedChange(false)
+                },
+            )
+        },
+    ) {
+        if (customContent != null) {
+            Box(modifier = Modifier.weight(1f)) {
+                customContent()
+            }
+        } else {
+            Box(modifier = Modifier.weight(1f)) {
+                if (articles.isEmpty() && !refreshing) {
+                    when {
+                        loadingMore -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ExploreStatusRow(
+                                text = stringResource(R.string.is_loading),
+                                loading = true,
+                            )
+                        }
+
+                        loadError != null -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            RssRetryFooter(enabled = true, onRetry = onRetry)
+                        }
+
+                        else -> RssEmptyState(stringResource(R.string.empty))
+                    }
+                } else {
+                    RssArticleCollection(
+                        articles = articles,
+                        displayTitleOf = displayTitleOf,
+                        style = articleStyle,
+                        hasMore = hasMore,
+                        loading = loadingMore,
+                        refreshing = refreshing,
+                        loadError = loadError,
+                        onLoadMore = onLoadMore,
+                        onRetry = onRetry,
+                        onOpenArticle = onOpenArticle,
+                        bottomPadding = bottomContentPadding,
+                        gridState = gridState,
+                    )
+                }
             }
         }
     }
@@ -647,105 +672,6 @@ internal fun RssShowContentCard(
 }
 
 @Composable
-private fun RssContentToolbar(
-    selectedSortLabel: String,
-    page: Int,
-    layoutMode: ExploreShowLayoutMode,
-    isWebMode: Boolean,
-    navigationAvailable: Boolean,
-    canGoPrevious: Boolean,
-    canGoNext: Boolean,
-    onToggleCategories: () -> Unit,
-    onSelectPage: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onRefresh: (() -> Unit)? = null,
-    isRefreshing: Boolean = false,
-    onOpenFullscreen: (() -> Unit)? = null,
-    onLayoutModeChange: ((ExploreShowLayoutMode) -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = selectedSortLabel.ifBlank { stringResource(R.string.all) },
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onToggleCategories)
-                .padding(vertical = 4.dp),
-            color = colorResource(R.color.primaryText),
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (!isWebMode) {
-            ExplorePageButton(
-                iconRes = R.drawable.ic_chevron_left_20,
-                description = stringResource(R.string.prev_page),
-                enabled = navigationAvailable && canGoPrevious,
-                onClick = onPrevious,
-            )
-            Text(
-                text = stringResource(R.string.menu_page, page),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = navigationAvailable, onClick = onSelectPage)
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                color = colorResource(R.color.secondaryText),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            ExplorePageButton(
-                iconRes = R.drawable.ic_chevron_right_20,
-                description = stringResource(R.string.next_page),
-                enabled = navigationAvailable && canGoNext,
-                onClick = onNext,
-            )
-        }
-        if (onRefresh != null) {
-            if (isRefreshing) {
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = colorResource(R.color.secondaryText),
-                    )
-                }
-            } else {
-                ExploreLayoutButton(
-                    selected = false,
-                    iconRes = R.drawable.ic_refresh_black_24dp,
-                    description = stringResource(R.string.refresh),
-                    onClick = onRefresh,
-                )
-            }
-            Spacer(Modifier.width(2.dp))
-        }
-        if (isWebMode && onOpenFullscreen != null) {
-            ExploreLayoutButton(
-                selected = false,
-                iconRes = R.drawable.ic_web_outline,
-                description = "全屏打开",
-                onClick = onOpenFullscreen,
-            )
-        }
-        if (onLayoutModeChange != null) {
-            ExploreLayoutModePopupButton(
-                layoutMode = layoutMode,
-                onLayoutModeChange = onLayoutModeChange,
-            )
-        }
-    }
-}
-
-@Composable
 internal fun RssCategoryPanel(
     sourceKey: String,
     sorts: List<Pair<String, String>>,
@@ -758,30 +684,25 @@ internal fun RssCategoryPanel(
     onSelectSort: (Int) -> Unit,
 ) {
     val defaultLabel = stringResource(R.string.all)
-    val scrollState = rememberScrollState()
-    val columns = categoryLayoutMode.columns
-    val isList = categoryLayoutMode == ExploreShowLayoutMode.LIST
-    val primary = Color(NgTheme.colors.primary)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, top = 6.dp, end = 8.dp, bottom = 10.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.explore_show_categories),
-                modifier = Modifier.weight(1f).padding(start = 4.dp),
-                color = colorResource(R.color.secondaryText),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
+    val pickerItems = remember(sourceKey, sorts, selectedSort, defaultLabel, translateSortLabel) {
+        sorts.mapIndexed { index, sort ->
+            val label = translateSortLabel(sort.first).ifBlank { defaultLabel }
+            NgCategoryPickerItem(
+                id = "$index#${sort.first}",
+                label = label,
+                colorKey = "$sourceKey#${sort.first}#$index",
+                selected = index == selectedSort,
             )
+        }
+    }
+    NgCategoryPickerPanel(
+        title = stringResource(R.string.explore_show_categories),
+        items = pickerItems,
+        layoutMode = categoryLayoutMode,
+        onLayoutModeChange = onCategoryLayoutModeChange,
+        onSelectItem = onSelectSort,
+        emptyText = stringResource(R.string.explore_category_empty),
+        headerExtraActions = {
             NgToolbarTranslateButton(
                 isTranslating = false,
                 isActive = isCategoryTranslateEnabled,
@@ -794,156 +715,14 @@ internal fun RssCategoryPanel(
                 borderColor = colorResource(R.color.primaryText),
             )
             Spacer(Modifier.width(2.dp))
-            ExploreLayoutModePopupButton(
-                layoutMode = categoryLayoutMode,
-                onLayoutModeChange = onCategoryLayoutModeChange,
-            )
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 360.dp)
-                .verticalScroll(scrollState)
-                .padding(end = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (sorts.isEmpty()) {
-                ExploreStatusRow(text = stringResource(R.string.explore_category_empty))
-            } else if (isList || columns == 1) {
-                sorts.indices.forEach { index ->
-                    val sort = sorts[index]
-                    val label = translateSortLabel(sort.first).ifBlank { defaultLabel }
-                    val selected = index == selectedSort
-                    val tileColorInt = remember(sourceKey, sort.first, index) {
-                        sourceTileColor("$sourceKey#${sort.first}#$index")
-                    }
-                    val tileColor = Color(tileColorInt)
-                    val tileContentColor = remember(tileColorInt) {
-                        sourceTileContentColor(tileColorInt)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) primary.copy(alpha = 0.10f) else Color.Transparent)
-                            .clickable { onSelectSort(index) }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ExploreCategoryGlyph(
-                            label = label,
-                            background = tileColor,
-                            foreground = tileContentColor,
-                            size = 32.dp,
-                        )
-                        Text(
-                            text = label,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 10.dp, end = 4.dp),
-                            color = if (selected) primary else colorResource(R.color.primaryText),
-                            fontSize = 14.sp,
-                            lineHeight = 17.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            } else {
-                sorts.indices.chunked(columns).forEach { rowIndices ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        rowIndices.forEach { index ->
-                            val sort = sorts[index]
-                            val label = translateSortLabel(sort.first).ifBlank { defaultLabel }
-                            val selected = index == selectedSort
-                            val tileColorInt = remember(sourceKey, sort.first, index) {
-                                sourceTileColor("$sourceKey#${sort.first}#$index")
-                            }
-                            val tileColor = Color(tileColorInt)
-                            val tileContentColor = remember(tileColorInt) {
-                                sourceTileContentColor(tileColorInt)
-                            }
-                            if (columns <= 2) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) primary.copy(alpha = 0.10f) else Color.Transparent)
-                                        .clickable { onSelectSort(index) }
-                                        .padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    ExploreCategoryGlyph(
-                                        label = label,
-                                        background = tileColor,
-                                        foreground = tileContentColor,
-                                        size = 30.dp,
-                                    )
-                                    Text(
-                                        text = label,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(start = 8.dp, end = 2.dp),
-                                        color = if (selected) primary else colorResource(R.color.primaryText),
-                                        fontSize = 13.sp,
-                                        lineHeight = 16.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            } else {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(68.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) primary.copy(alpha = 0.10f) else Color.Transparent)
-                                        .clickable { onSelectSort(index) }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    ExploreCategoryGlyph(
-                                        label = label,
-                                        background = tileColor,
-                                        foreground = tileContentColor,
-                                        size = if (columns == 3) 34.dp else 32.dp,
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = label,
-                                        color = if (selected) primary else colorResource(R.color.primaryText),
-                                        fontSize = if (columns == 3) 12.sp else 11.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        lineHeight = 13.sp,
-                                    )
-                                }
-                            }
-                        }
-                        if (rowIndices.size < columns) {
-                            Spacer(Modifier.weight((columns - rowIndices.size).toFloat()))
-                        }
-                    }
-                }
-            }
-        }
-    }
+        },
+    )
 }
 
 @Composable
 internal fun RssArticleCollection(
     articles: List<RssArticle>,
+    displayTitleOf: (RssArticle) -> String = { it.title },
     style: Int,
     hasMore: Boolean,
     loading: Boolean,
@@ -988,6 +767,7 @@ internal fun RssArticleCollection(
                 Column {
                     RssArticleListRow(
                         article = article,
+                        displayTitle = displayTitleOf(article),
                         style = style,
                         onOpenArticle = onOpenArticle,
                     )
@@ -1007,6 +787,7 @@ internal fun RssArticleCollection(
             ) { article ->
                 RssArticleGridCard(
                     article = article,
+                    displayTitle = displayTitleOf(article),
                     columns = columns,
                     onOpenArticle = onOpenArticle,
                 )
@@ -1031,6 +812,7 @@ internal fun RssArticleCollection(
 @Composable
 private fun RssArticleListRow(
     article: RssArticle,
+    displayTitle: String,
     style: Int,
     onOpenArticle: (RssArticle) -> Unit,
 ) {
@@ -1046,14 +828,14 @@ private fun RssArticleListRow(
                 imageUrl = article.image,
                 sourceOrigin = article.origin,
                 placeholder = R.drawable.image_rss_article,
-                contentDescription = article.title,
+                contentDescription = displayTitle,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.55f)
                     .clip(RoundedCornerShape(8.dp)),
             )
             Spacer(Modifier.height(8.dp))
-            ArticleText(article)
+            ArticleText(article, displayTitle)
         }
     } else {
         Row(
@@ -1064,14 +846,14 @@ private fun RssArticleListRow(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArticleText(article, Modifier.weight(1f))
+            ArticleText(article, displayTitle, Modifier.weight(1f))
             if (!article.image.isNullOrBlank()) {
                 Spacer(Modifier.width(12.dp))
                 RssRemoteImage(
                     imageUrl = article.image,
                     sourceOrigin = article.origin,
                     placeholder = R.drawable.image_rss_article,
-                    contentDescription = article.title,
+                    contentDescription = displayTitle,
                     modifier = Modifier
                         .size(width = 108.dp, height = 72.dp)
                         .clip(RoundedCornerShape(8.dp)),
@@ -1084,6 +866,7 @@ private fun RssArticleListRow(
 @Composable
 private fun RssArticleGridCard(
     article: RssArticle,
+    displayTitle: String,
     columns: Int,
     onOpenArticle: (RssArticle) -> Unit,
 ) {
@@ -1097,7 +880,7 @@ private fun RssArticleGridCard(
             imageUrl = article.image,
             sourceOrigin = article.origin,
             placeholder = R.drawable.image_rss_article,
-            contentDescription = article.title,
+            contentDescription = displayTitle,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(
@@ -1112,7 +895,7 @@ private fun RssArticleGridCard(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = article.title,
+            text = displayTitle,
             color = if (article.read) {
                 colorResource(R.color.secondaryText)
             } else {
@@ -1138,10 +921,14 @@ private fun RssArticleGridCard(
 }
 
 @Composable
-private fun ArticleText(article: RssArticle, modifier: Modifier = Modifier) {
+private fun ArticleText(
+    article: RssArticle,
+    displayTitle: String,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier = modifier) {
         Text(
-            text = article.title,
+            text = displayTitle,
             color = if (article.read) {
                 colorResource(R.color.secondaryText)
             } else {

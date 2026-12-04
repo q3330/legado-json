@@ -490,6 +490,8 @@ data class Book(
         var mangaSkipHead: Int = 0, // 漫画/图片每话跳过开头广告图数量
         @SerializedName("mangaSkipTail")
         var mangaSkipTail: Int = 0, // 漫画/图片每话跳过末尾广告图数量
+        @SerializedName("mangaImageRotation")
+        var mangaImageRotation: Int = 0, // 漫画/图片显示旋转角度（0/90/180/270）
         @SerializedName("savedIndependentReadStyle")
         var savedIndependentReadStyle: String? = null,
     ) : Parcelable

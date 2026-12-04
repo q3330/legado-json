@@ -759,10 +759,10 @@ internal class BgmViewModel : ViewModel() {
                 when (dialog.action) {
                     BgmPlaylistAction.CREATE -> {
                         created = provider.createPlaylist(dialog.name)
-                        value.rootPlaylists = listOf(created!!) + value.rootPlaylists.filterNot { it.key == created!!.key }
+                        value.rootPlaylists = listOf(created) + value.rootPlaylists.filterNot { it.key == created.key }
                         if (dialog.tracks.isNotEmpty()) {
                             // Keep the newly created target if the following add fails; retry must not create twice.
-                            provider.addTracks(created!!, dialog.tracks)
+                            provider.addTracks(created, dialog.tracks)
                         }
                     }
                     BgmPlaylistAction.EDIT -> {
@@ -805,7 +805,7 @@ internal class BgmViewModel : ViewModel() {
                         ?: "未能确认修改结果，请先刷新歌单核对"
                     mutablePlaylistDialog.value = if (created != null) BgmPlaylistDialogState(
                         BgmPlaylistAction.PICK, tracks = dialog.tracks,
-                        choices = listOf(created!!) + dialog.choices.filterNot { it.key == created!!.key },
+                        choices = listOf(created) + dialog.choices.filterNot { it.key == created.key },
                         error = "歌单已创建，歌曲未能添加。$message")
                     else dialog.copy(error = message)
                 }
@@ -890,7 +890,7 @@ internal class BgmViewModel : ViewModel() {
             var pages = 0
             while (cursor != null) {
                 if (++pages > 500) throw MusicProviderException("歌单过大，请分批选择")
-                val current = cursor ?: break
+                val current = cursor
                 val page = withContext(Dispatchers.IO) { provider.playlistTracks(playlist, current) }
                 page.items.forEach { result[it.key] = it }
                 cursor = advancingOffset(current, page.nextOffset)

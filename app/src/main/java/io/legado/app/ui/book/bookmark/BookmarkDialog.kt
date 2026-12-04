@@ -34,6 +34,7 @@ class BookmarkDialog() : BaseComposeDialogFragment() {
     override fun onStart() {
         super.onStart()
         applyNgDialogWindow(marginDp = 24, dimAmount = 0.42f)
+        @Suppress("DEPRECATION")
         dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 

@@ -154,7 +154,26 @@ class ImportBookSourceViewModel(app: Application) : BaseViewModel(app) {
     }
 
     private suspend fun importSourceText(text: String, allowSourceUrls: Boolean) {
-        val content = text.trim()
+        val rawContent = text.trim()
+        val content = if (
+            allowSourceUrls &&
+            (rawContent.startsWith("yuedu://", ignoreCase = true) ||
+                rawContent.startsWith("legado://", ignoreCase = true))
+        ) {
+            val srcIndex = rawContent.indexOf("src=", ignoreCase = true)
+            if (srcIndex >= 0) {
+                val extracted = rawContent.substring(srcIndex + 4).trim()
+                if (extracted.startsWith("http%3A", true) || extracted.startsWith("https%3A", true)) {
+                    runCatching { java.net.URLDecoder.decode(extracted, "UTF-8") }.getOrDefault(extracted)
+                } else {
+                    extracted
+                }
+            } else {
+                rawContent
+            }
+        } else {
+            rawContent
+        }
         when {
             allowSourceUrls && !content.startsWith("[") && !content.startsWith("{") && content.isAbsUrl() ->
                 importSourceUrl(content)

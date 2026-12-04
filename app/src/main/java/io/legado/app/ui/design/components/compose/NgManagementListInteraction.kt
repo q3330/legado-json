@@ -17,7 +17,6 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.pullToRefreshIndicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -251,18 +250,11 @@ fun NgSwipeToDelete(
     val currentDelete by rememberUpdatedState(onDeleteRequested)
     val currentDeletable by rememberUpdatedState(deletable)
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { target ->
-            when (target) {
-                SwipeToDismissBoxValue.StartToEnd -> currentDeletable
-                SwipeToDismissBoxValue.EndToStart -> false
-                SwipeToDismissBoxValue.Settled -> true
-            }
-        },
         positionalThreshold = { distance -> distance * 0.25f }
     )
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd) {
-            currentDelete()
+            if (currentDeletable) currentDelete()
             dismissState.reset()
         }
     }
@@ -317,16 +309,13 @@ fun NgPullRefreshBox(
                     }
 
                     NgPullRefreshIndicatorVariant.SINGLE_SPINNER -> {
-                        Box(
+                        PullToRefreshDefaults.IndicatorBox(
+                            state = state,
+                            isRefreshing = isRefreshing,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .size(40.dp)
-                                .pullToRefreshIndicator(
-                                    state = state,
-                                    isRefreshing = isRefreshing,
-                                    containerColor = Color(NgTheme.colors.cardContainer),
-                                ),
-                            contentAlignment = Alignment.Center,
+                                .size(40.dp),
+                            containerColor = Color(NgTheme.colors.cardContainer),
                         ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(24.dp),

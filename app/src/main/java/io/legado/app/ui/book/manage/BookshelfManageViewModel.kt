@@ -148,7 +148,7 @@ class BookshelfManageViewModel(
         }
         requestCacheRefresh(books.filter { book ->
             val previous = previousBooks[book.bookUrl]
-            groupChanged || previous?.origin != book.origin || previous?.type != book.type ||
+            groupChanged || previous?.origin != book.origin || previous.type != book.type ||
                 (book.bookUrl !in cacheState.value.books &&
                     book.bookUrl !in cacheState.value.failedBookUrls &&
                     book.bookUrl !in pendingCacheUrls && book.bookUrl !in loadingCacheUrls)

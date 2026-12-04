@@ -1,73 +1,37 @@
 package io.legado.app.ui.rss.source.manage
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.Dialog
 import io.legado.app.R
-import io.legado.app.constant.AppPattern
 import io.legado.app.data.entities.RssSource
 import io.legado.app.help.source.RssCheckTaskState
 import io.legado.app.help.source.RssCheckTaskStatus
@@ -76,32 +40,30 @@ import io.legado.app.help.source.RssSourceDedupeMode
 import io.legado.app.help.source.RssSourceDedupeNode
 import io.legado.app.help.source.RssSourceReachability
 import io.legado.app.help.source.RssSourceReachabilityStore
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
+import io.legado.app.ui.design.components.NgDialogVariant
+import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckboxVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionTriStateCheckbox
-import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
 import io.legado.app.ui.design.components.compose.NgFormField
 import io.legado.app.ui.design.components.compose.NgFormFieldVariant
-import io.legado.app.ui.design.components.compose.NgGlassDefaults
-import io.legado.app.ui.design.components.compose.NgGlassSurface
-import io.legado.app.ui.design.components.compose.NgMaterialRole
-import io.legado.app.ui.design.components.compose.NgPopupToggleState
-import io.legado.app.ui.design.components.compose.NgSearchBar
-import io.legado.app.ui.design.components.compose.NgSearchBarActionButton
-import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.NgSwitchControl
 import io.legado.app.ui.design.components.compose.NgSwitchControlVariant
-import io.legado.app.ui.design.components.compose.NgVisualSurface
-import io.legado.app.ui.design.components.compose.ngSlideSelect
-import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
 import io.legado.app.ui.design.theme.NgTheme
-import io.legado.app.utils.splitNotBlank
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
-import kotlin.math.roundToInt
+import io.legado.app.ui.source.manage.SourceCheckTaskDismissButton
+import io.legado.app.ui.source.manage.SourceCheckTaskEntryBanner
+import io.legado.app.ui.source.manage.SourceDedupeTreeList
+import io.legado.app.ui.source.manage.SourceDedupeUiNode
+import io.legado.app.ui.source.manage.SourceFlatReorderableList
+import io.legado.app.ui.source.manage.SourceGroupedList
+import io.legado.app.ui.source.manage.SourceManagePanelContainer
+import io.legado.app.ui.source.manage.SourceManageRowSkeleton
+import io.legado.app.ui.source.manage.SourceManageRowSlotState
+import io.legado.app.ui.source.manage.SourceManageTopBar
+import io.legado.app.ui.source.manage.SourceMiniTag
+import io.legado.app.ui.source.manage.SourceReachabilityState
+import io.legado.app.ui.source.manage.buildSourceSections
+import io.legado.app.ui.source.manage.sourceSelectionStateOf
+import io.legado.app.ui.source.manage.visibleSelectableSources
 
 private const val FILTER_ALL_ITEM_ID = 0x55000001
 private const val FILTER_TYPE_PARENT_ITEM_ID = 0x55000080
@@ -116,7 +78,6 @@ private const val FILTER_LOGIN_ITEM_ID = 0x55000103
 private const val FILTER_GROUP_PARENT_ITEM_ID = 0x55000200
 private const val FILTER_NO_GROUP_ITEM_ID = 0x55000201
 private const val GROUP_ITEM_ID_BASE = 0x55001000
-private const val IMPORT_PARENT_ITEM_ID = 0x55002000
 private const val DEDUPE_PARENT_ITEM_ID = 0x55003000
 private const val DEDUPE_NONE_ITEM_ID = 0x55003001
 private const val DEDUPE_URL_ITEM_ID = 0x55003002
@@ -239,6 +200,7 @@ internal fun RssSourceManageScreen(
     val dedupeTree = remember(sources, dedupeMode, preferredPrimaries) {
         if (dedupeMode == RssSourceDedupeMode.NONE) emptyList()
         else RssSourceDedupe.buildTree(sources, dedupeMode, preferredPrimaries)
+            .map(RssSourceDedupeNode::toUiNode)
     }
 
     Column(
@@ -287,23 +249,21 @@ internal fun RssSourceManageScreen(
         val allDedupeExpanded = expandableDedupeKeys.isNotEmpty() &&
             expandableDedupeKeys.all { it in expandedDedupeKeys }
         val selectableVisibleSources = remember(sources, dedupeMode, dedupeTree, expandedDedupeKeys) {
-            if (dedupeMode == RssSourceDedupeMode.NONE) {
-                sources.distinctBy(RssSource::sourceUrl)
-            } else {
-                buildList(sources.size) {
-                    dedupeTree.forEach { node ->
-                        if (node.hasDuplicates && node.groupKey in expandedDedupeKeys) {
-                            addAll(node.allSources)
-                        } else {
-                            add(node.primary)
-                        }
-                    }
-                }
-            }
+            visibleSelectableSources(
+                sources = sources,
+                dedupeEnabled = dedupeMode != RssSourceDedupeMode.NONE,
+                dedupeTree = dedupeTree,
+                expandedDedupeKeys = expandedDedupeKeys,
+                keySelector = RssSource::sourceUrl,
+            )
         }
         val totalCount = selectableVisibleSources.size
         val selectAllState = remember(selectableVisibleSources, selectedUrls) {
-            rssSelectionStateOf(selectableVisibleSources, selectedUrls)
+            sourceSelectionStateOf(
+                sources = selectableVisibleSources,
+                selectedKeys = selectedUrls,
+                keySelector = RssSource::sourceUrl,
+            )
         }
         val selectedAllEnabled = remember(sources, selectedUrls) {
             if (selectedUrls.isEmpty()) false
@@ -337,82 +297,26 @@ private fun RssSourceCheckTaskEntry(
     } else {
         "校验完成：通过 ${state.passedCount} · 失效 ${state.failedCount}"
     }
-    NgGlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, top = 6.dp, end = 14.dp, bottom = 2.dp),
-        role = NgMaterialRole.CONTROL,
-        shape = RoundedCornerShape(12.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_surface_card),
-        ),
+    SourceCheckTaskEntryBanner(
+        text = text,
+        running = running,
+        progressFraction = state.progressFraction,
+        onOpen = onOpen,
+        endPadding = 6.dp,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onOpen),
-        ) {
-            if (running) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(state.progressFraction.coerceIn(0f, 1f))
-                        .background(Color(NgTheme.colors.primary).copy(alpha = 0.16f)),
-                )
-            }
-            Row(
+        if (running) {
+            Text(
+                text = stringResource(R.string.stop),
+                color = colorResource(R.color.ng_error),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_check_source),
-                    contentDescription = null,
-                    tint = Color(NgTheme.colors.primary),
-                    modifier = Modifier.size(19.dp),
-                )
-                Text(
-                    text = text,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
-                    color = Color(NgTheme.colors.onSurface),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (running) {
-                    Text(
-                        text = stringResource(R.string.stop),
-                        color = colorResource(R.color.ng_error),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onStop)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_baseline_close),
-                            contentDescription = stringResource(R.string.close),
-                            tint = Color(NgTheme.colors.onSurfaceVariant),
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-            }
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onStop)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        } else {
+            SourceCheckTaskDismissButton(onDismiss = onDismiss)
         }
     }
 }
@@ -430,8 +334,6 @@ private fun RssSourceManageTopBar(
     onBack: () -> Unit,
     onAction: (RssSourceManageAction) -> Unit,
 ) {
-    val filterMenuState = remember { NgPopupToggleState() }
-    val mainMenuState = remember { NgPopupToggleState() }
     val enabledFilter = stringResource(R.string.enabled)
     val disabledFilter = stringResource(R.string.disabled)
     val loginFilter = stringResource(R.string.need_login)
@@ -672,156 +574,64 @@ private fun RssSourceManageTopBar(
         activeQuery == RSS_SINGLE_URL_QUERY ||
         activeQuery.startsWith(RSS_GROUP_QUERY_PREFIX) ||
         activeQuery.startsWith(RSS_TYPE_QUERY_PREFIX)
-    val activeActionColor = Color(NgTheme.colors.primary)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        NgSearchBarActionButton(
-            onClick = onBack,
-            contentDescription = stringResource(R.string.back),
-            icon = painterResource(R.drawable.ic_arrow_back),
-        )
-        Spacer(Modifier.width(6.dp))
-        NgSearchBar(
-            query = query,
-            onQueryChange = onQueryChange,
-            hint = stringResource(R.string.search_rss_source),
-            modifier = Modifier.weight(1f),
-            variant = NgSearchBarVariant.TOOLBAR,
-            hideHintOnFocus = true,
-        )
-        Spacer(Modifier.width(6.dp))
-        RssTopBarPopupButton(
-            iconRes = R.drawable.ic_screen,
-            iconSize = 15.dp,
-            contentDescription = stringResource(R.string.screen),
-            tint = if (filterActive || filterMenuState.expanded) activeActionColor else null,
-            state = filterMenuState,
-            items = filterItems,
-            defaultExpandedItemIds = filterDefaultExpandedItemIds,
-            onItemClick = { item ->
-                when (item.itemId) {
-                    FILTER_ALL_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(""))
-                    FILTER_TYPE_WEB_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}0"))
-                    FILTER_TYPE_IMAGE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}1"))
-                    FILTER_TYPE_VIDEO_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}2"))
-                    FILTER_TYPE_SINGLE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(RSS_SINGLE_URL_QUERY))
-                    FILTER_ENABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(enabledFilter))
-                    FILTER_DISABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(disabledFilter))
-                    FILTER_LOGIN_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(loginFilter))
-                    FILTER_NO_GROUP_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(noGroupFilter))
-                    else -> groups.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let {
-                        onAction(RssSourceManageAction.QueryChanged("$RSS_GROUP_QUERY_PREFIX$it"))
-                    }
-                }
-            },
-        )
-        Spacer(Modifier.width(6.dp))
-        RssViewModeButton(
-            viewMode = viewMode,
-            onAction = onAction,
-        )
-        Spacer(Modifier.width(6.dp))
-        RssTopBarPopupButton(
-            iconRes = R.drawable.ic_bookshelf_dock_more,
-            contentDescription = stringResource(R.string.menu),
-            tint = if (dedupeMode != RssSourceDedupeMode.NONE || mainMenuState.expanded) activeActionColor else null,
-            state = mainMenuState,
-            items = mainMenuItems,
-            defaultExpandedItemIds = if (dedupeMode != RssSourceDedupeMode.NONE) {
-                setOf(DEDUPE_PARENT_ITEM_ID)
-            } else {
-                emptySet()
-            },
-            onItemClick = { item ->
-                when (item.itemId) {
-                    R.id.menu_add -> onAction(RssSourceManageAction.Add)
-                    R.id.menu_import_local -> onAction(RssSourceManageAction.ImportLocal)
-                    R.id.menu_import_onLine -> onAction(RssSourceManageAction.ImportOnline)
-                    R.id.menu_import_qr -> onAction(RssSourceManageAction.ImportQr)
-                    R.id.menu_import_default -> onAction(RssSourceManageAction.ImportDefault)
-                    R.id.menu_group_manage -> onAction(RssSourceManageAction.ManageGroups)
-                    R.id.menu_help -> onAction(RssSourceManageAction.Help)
-                    SORT_DIRECTION_ITEM_ID -> onAction(RssSourceManageAction.ToggleSortDirection)
-                    R.id.menu_sort_manual -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Default))
-                    R.id.menu_sort_name -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Name))
-                    R.id.menu_sort_url -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Url))
-                    R.id.menu_sort_time -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Update))
-                    R.id.menu_sort_enable -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Enable))
-                    DEDUPE_NONE_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.NONE))
-                    DEDUPE_URL_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_URL))
-                    DEDUPE_NAME_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_NAME))
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun RssTopBarPopupButton(
-    iconRes: Int,
-    iconSize: Dp = 20.dp,
-    contentDescription: String,
-    tint: Color?,
-    state: NgPopupToggleState,
-    items: List<NgExpandableActionMenuItem>,
-    defaultExpandedItemIds: Set<Int> = emptySet(),
-    onItemClick: (NgExpandableActionMenuItem) -> Unit,
-) {
-    Box {
-        NgSearchBarActionButton(
-            onClick = state::onAnchorClick,
-            contentDescription = contentDescription,
-            icon = painterResource(iconRes),
-            iconSize = iconSize,
-            tint = tint,
-        )
-        NgExpandableActionMenu(
-            expanded = state.expanded,
-            onDismissRequest = state::onDismissRequest,
-            items = items,
-            defaultExpandedItemIds = defaultExpandedItemIds,
-            variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
-            sideSlideEndMargin = 10.dp,
-            sideSlideAnchorGap = 8.dp,
-            menuContainerColor = colorResource(R.color.ng_surface_card),
-            properties = PopupProperties(focusable = true, clippingEnabled = false),
-            onItemClick = { item ->
-                state.close()
-                onItemClick(item)
-            },
-        )
-    }
-}
-
-@Composable
-private fun RssViewModeButton(
-    viewMode: RssSourceViewMode,
-    onAction: (RssSourceManageAction) -> Unit,
-) {
-    val nextMode = when (viewMode) {
+    val nextViewMode = when (viewMode) {
         RssSourceViewMode.LIST -> RssSourceViewMode.GROUP
         RssSourceViewMode.GROUP -> RssSourceViewMode.LIST
     }
-    NgSearchBarActionButton(
-        onClick = { onAction(RssSourceManageAction.ViewModeChanged(nextMode)) },
-        contentDescription = stringResource(
-            when (nextMode) {
-                RssSourceViewMode.LIST -> R.string.book_source_view_list_title
-                RssSourceViewMode.GROUP -> R.string.book_source_view_group_title
+
+    SourceManageTopBar(
+        query = query,
+        searchHint = stringResource(R.string.search_rss_source),
+        filterActive = filterActive,
+        filterItems = filterItems,
+        filterDefaultExpandedItemIds = filterDefaultExpandedItemIds,
+        isGroupView = viewMode == RssSourceViewMode.GROUP,
+        mainMenuActive = dedupeMode != RssSourceDedupeMode.NONE,
+        mainMenuItems = mainMenuItems,
+        mainMenuDefaultExpandedItemIds = if (dedupeMode != RssSourceDedupeMode.NONE) {
+            setOf(DEDUPE_PARENT_ITEM_ID)
+        } else {
+            emptySet()
+        },
+        onBack = onBack,
+        onQueryChange = onQueryChange,
+        onFilterItemClick = { item ->
+            when (item.itemId) {
+                FILTER_ALL_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(""))
+                FILTER_TYPE_WEB_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}0"))
+                FILTER_TYPE_IMAGE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}1"))
+                FILTER_TYPE_VIDEO_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged("${RSS_TYPE_QUERY_PREFIX}2"))
+                FILTER_TYPE_SINGLE_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(RSS_SINGLE_URL_QUERY))
+                FILTER_ENABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(enabledFilter))
+                FILTER_DISABLED_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(disabledFilter))
+                FILTER_LOGIN_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(loginFilter))
+                FILTER_NO_GROUP_ITEM_ID -> onAction(RssSourceManageAction.QueryChanged(noGroupFilter))
+                else -> groups.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let {
+                    onAction(RssSourceManageAction.QueryChanged("$RSS_GROUP_QUERY_PREFIX$it"))
+                }
             }
-        ),
-        icon = painterResource(
-            when (viewMode) {
-                RssSourceViewMode.LIST -> R.drawable.ic_chapter_list
-                RssSourceViewMode.GROUP -> R.drawable.ic_groups
+        },
+        onToggleViewMode = { onAction(RssSourceManageAction.ViewModeChanged(nextViewMode)) },
+        onMainMenuItemClick = { item ->
+            when (item.itemId) {
+                R.id.menu_add -> onAction(RssSourceManageAction.Add)
+                R.id.menu_import_local -> onAction(RssSourceManageAction.ImportLocal)
+                R.id.menu_import_onLine -> onAction(RssSourceManageAction.ImportOnline)
+                R.id.menu_import_qr -> onAction(RssSourceManageAction.ImportQr)
+                R.id.menu_import_default -> onAction(RssSourceManageAction.ImportDefault)
+                R.id.menu_group_manage -> onAction(RssSourceManageAction.ManageGroups)
+                R.id.menu_help -> onAction(RssSourceManageAction.Help)
+                SORT_DIRECTION_ITEM_ID -> onAction(RssSourceManageAction.ToggleSortDirection)
+                R.id.menu_sort_manual -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Default))
+                R.id.menu_sort_name -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Name))
+                R.id.menu_sort_url -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Url))
+                R.id.menu_sort_time -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Update))
+                R.id.menu_sort_enable -> onAction(RssSourceManageAction.SortChanged(RssSourceSort.Enable))
+                DEDUPE_NONE_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.NONE))
+                DEDUPE_URL_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_URL))
+                DEDUPE_NAME_ITEM_ID -> onAction(RssSourceManageAction.DedupeModeChanged(RssSourceDedupeMode.BY_NAME))
             }
-        ),
+        },
     )
 }
 
@@ -834,895 +644,175 @@ private fun RssSourceManagePanel(
     sort: RssSourceSort,
     expandedSections: Set<String>,
     dedupeMode: RssSourceDedupeMode,
-    dedupeTree: List<RssSourceDedupeNode>,
+    dedupeTree: List<SourceDedupeUiNode<RssSource>>,
     preferredPrimaries: Map<String, String>,
     expandedDedupeKeys: Set<String>,
     onAction: (RssSourceManageAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val panelShape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp)
-    val panelStyle = NgGlassDefaults.bookDetailStyle(
-        containerColor = colorResource(R.color.ng_surface_card)
-    )
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 8.dp),
-    ) {
-        when {
-            sources.isEmpty() -> NgGlassSurface(
-                modifier = Modifier.fillMaxSize(),
-                role = NgMaterialRole.CONTENT,
-                shape = panelShape,
-                style = panelStyle,
-                liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(R.string.empty),
-                        color = Color(NgTheme.colors.onSurfaceVariant),
-                        fontSize = 14.sp,
-                    )
-                }
-            }
-
-            viewMode == RssSourceViewMode.GROUP -> RssSourceGroupedList(
-                sources = sources,
-                selectedUrls = selectedUrls,
-                expandedSections = expandedSections,
-                dedupeMode = dedupeMode,
-                preferredPrimaries = preferredPrimaries,
-                expandedDedupeKeys = expandedDedupeKeys,
-                onAction = onAction,
-            )
-
-            else -> NgGlassSurface(
-                modifier = Modifier.fillMaxSize(),
-                role = NgMaterialRole.CONTENT,
-                shape = panelShape,
-                style = panelStyle,
-                liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-            ) {
-                if (dedupeMode == RssSourceDedupeMode.NONE) {
-                    RssSourceFlatList(
-                        sources = sources,
-                        selectedUrls = selectedUrls,
-                        canReorder = query.isBlank() &&
-                            viewMode == RssSourceViewMode.LIST &&
-                            sort == RssSourceSort.Default,
-                        onAction = onAction,
-                    )
-                } else {
-                    RssSourceDedupeTreeList(
-                        nodes = dedupeTree,
-                        selectedUrls = selectedUrls,
-                        expandedDedupeKeys = expandedDedupeKeys,
-                        onAction = onAction,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RssSourceFlatList(
-    sources: List<RssSource>,
-    selectedUrls: Set<String>,
-    canReorder: Boolean,
-    onAction: (RssSourceManageAction) -> Unit,
-) {
-    val sourceVersions = sources.map { System.identityHashCode(it) }
-    var orderedSources by remember(sourceVersions) { mutableStateOf(sources) }
-    val listState = rememberLazyListState()
-    var isReordering by remember { mutableStateOf(false) }
-    val currentOnDragStopped by rememberUpdatedState {
-        isReordering = false
-        onAction(RssSourceManageAction.Reorder(orderedSources))
-    }
-    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-        if (canReorder && from.index in orderedSources.indices &&
-            to.index in orderedSources.indices
-        ) {
-            orderedSources = orderedSources.toMutableList().apply {
-                add(to.index, removeAt(from.index))
-            }
-        }
-    }
-    val slideSelectState = rememberNgLazySlideSelectState(
-        listState = listState,
-        isSelected = { index ->
-            orderedSources.getOrNull(index)?.sourceUrl?.let(selectedUrls::contains) == true
-        },
-        onSelectionChange = { index, selected ->
-            orderedSources.getOrNull(index)?.let {
-                onAction(RssSourceManageAction.SelectionChanged(it, selected))
-            }
-        },
-    )
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .ngSlideSelect(
-                state = slideSelectState,
-                enabled = orderedSources.isNotEmpty() && !isReordering,
-                slideAreaStart = 0.dp,
-                slideAreaEnd = 36.dp,
-            ),
-        state = listState,
-    ) {
-        itemsIndexed(
-            items = orderedSources,
-            key = { _, source -> source.sourceUrl },
-        ) { index, source ->
-            ReorderableItem(
-                state = reorderState,
-                key = source.sourceUrl,
-            ) { _ ->
-                val sortDescription = stringResource(R.string.sort)
-                RssSourceManageRow(
-                    source = source,
-                    selected = source.sourceUrl in selectedUrls,
-                    showDivider = index < orderedSources.lastIndex,
-                    manualSort = canReorder,
-                    onAction = onAction,
-                    modifier = Modifier,
-                    bodyDragModifier = if (canReorder) {
-                        Modifier
-                            .longPressDraggableHandle(
-                                onDragStarted = { isReordering = true },
-                                onDragStopped = { currentOnDragStopped() },
-                            )
-                            .semantics { contentDescription = sortDescription }
-                    } else {
-                        null
-                    },
-                )
-            }
-        }
-    }
-}
-
-private sealed interface RssSourceTreeRowItem {
-    val key: String
-
-    data class Primary(
-        val node: RssSourceDedupeNode,
-        val expanded: Boolean,
-    ) : RssSourceTreeRowItem {
-        override val key: String = "p:${node.groupKey}:${node.primary.sourceUrl}"
-    }
-
-    data class Duplicate(
-        val parentGroupKey: String,
-        val source: RssSource,
-        val isPrimary: Boolean,
-    ) : RssSourceTreeRowItem {
-        override val key: String = "d:$parentGroupKey:${source.sourceUrl}"
-    }
-}
-
-@Composable
-private fun RssSourceDedupeTreeList(
-    nodes: List<RssSourceDedupeNode>,
-    selectedUrls: Set<String>,
-    expandedDedupeKeys: Set<String>,
-    onAction: (RssSourceManageAction) -> Unit,
-) {
-    val rows = remember(nodes, expandedDedupeKeys) {
-        buildList(nodes.size) {
-            nodes.forEach { node ->
-                val expanded = node.hasDuplicates && node.groupKey in expandedDedupeKeys
-                add(RssSourceTreeRowItem.Primary(node = node, expanded = expanded))
-                if (expanded) {
-                    val primaryUrl = node.primary.sourceUrl
-                    node.allSources.forEach { child ->
-                        add(
-                            RssSourceTreeRowItem.Duplicate(
-                                parentGroupKey = node.groupKey,
-                                source = child,
-                                isPrimary = child.sourceUrl == primaryUrl,
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-    val listState = rememberLazyListState()
-    val slideSelectState = rememberNgLazySlideSelectState(
-        listState = listState,
-        isSelected = { index ->
-            when (val item = rows.getOrNull(index)) {
-                is RssSourceTreeRowItem.Primary -> {
-                    if (item.expanded) {
-                        rssSelectionStateOf(item.node.allSources, selectedUrls) == ToggleableState.On
-                    } else {
-                        item.node.primary.sourceUrl in selectedUrls
-                    }
-                }
-                is RssSourceTreeRowItem.Duplicate -> item.source.sourceUrl in selectedUrls
-                null -> false
-            }
-        },
-        onSelectionChange = { index, selected ->
-            when (val item = rows.getOrNull(index)) {
-                is RssSourceTreeRowItem.Primary -> {
-                    if (item.expanded) {
-                        onAction(RssSourceManageAction.SectionSelectionChanged(item.node.allSources, selected))
-                    } else {
-                        onAction(RssSourceManageAction.SelectionChanged(item.node.primary, selected))
-                    }
-                }
-                is RssSourceTreeRowItem.Duplicate -> {
-                    onAction(RssSourceManageAction.SelectionChanged(item.source, selected))
-                }
-                null -> Unit
-            }
-        },
-    )
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .ngSlideSelect(
-                state = slideSelectState,
-                enabled = rows.isNotEmpty(),
-                slideAreaStart = 28.dp,
-                slideAreaEnd = 64.dp,
-            ),
-        state = listState,
-    ) {
-        itemsIndexed(
-            items = rows,
-            key = { _, item -> item.key },
-        ) { index, item ->
-            val showDivider = index < rows.lastIndex
-            when (item) {
-                is RssSourceTreeRowItem.Primary -> {
-                    val branchSelectionState = if (item.expanded) {
-                        rssSelectionStateOf(item.node.allSources, selectedUrls)
-                    } else {
-                        null
-                    }
-                    RssSourceManageRow(
-                        source = item.node.primary,
-                        selected = item.node.primary.sourceUrl in selectedUrls,
-                        showDivider = showDivider,
-                        manualSort = false,
-                        onAction = onAction,
-                        modifier = Modifier,
-                        bodyDragModifier = null,
-                        showDedupeToggle = true,
-                        hasDedupeChildren = item.node.hasDuplicates,
-                        dedupeExpanded = item.expanded,
-                        dedupeDuplicateCount = if (item.node.hasDuplicates) item.node.allSources.size else 0,
-                        selectionState = branchSelectionState,
-                        onTriStateSelectionToggle = if (branchSelectionState != null) {
-                            {
-                                val selectAll = branchSelectionState != ToggleableState.On
-                                onAction(
-                                    RssSourceManageAction.SectionSelectionChanged(
-                                        item.node.allSources,
-                                        selectAll,
-                                    )
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onToggleDedupe = {
-                            onAction(RssSourceManageAction.ToggleDedupeNode(item.node.groupKey))
-                        },
-                    )
-                }
-
-                is RssSourceTreeRowItem.Duplicate -> {
-                    RssSourceManageRow(
-                        source = item.source,
-                        selected = item.source.sourceUrl in selectedUrls,
-                        showDivider = showDivider,
-                        manualSort = false,
-                        onAction = onAction,
-                        modifier = Modifier.background(Color(NgTheme.colors.surfaceContainerLow)),
-                        bodyDragModifier = null,
-                        isDedupeChild = true,
-                        isDedupeChildPrimary = item.isPrimary,
-                        onPromoteDedupePrimary = {
-                            onAction(
-                                RssSourceManageAction.SetDedupePrimary(
-                                    groupKey = item.parentGroupKey,
-                                    source = item.source,
-                                )
-                            )
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-private data class RssSourceSectionKey(val key: String, val title: String)
-
-private data class RssSourceSectionUi(
-    val key: String,
-    val title: String,
-    val sources: List<RssSource>,
-)
-
-@Composable
-private fun RssSourceGroupedList(
-    sources: List<RssSource>,
-    selectedUrls: Set<String>,
-    expandedSections: Set<String>,
-    dedupeMode: RssSourceDedupeMode,
-    preferredPrimaries: Map<String, String>,
-    expandedDedupeKeys: Set<String>,
-    onAction: (RssSourceManageAction) -> Unit,
-) {
     val noGroup = stringResource(R.string.no_group)
-    val sectionVersion = sources.map {
-        Triple(it.sourceUrl, it.sourceName, it.sourceGroup)
-    }
-    val sections = remember(sectionVersion, noGroup) {
-        sources
-            .flatMap { source ->
-                val sourceGroups = source.sourceGroup
-                    ?.splitNotBlank(AppPattern.splitGroupRegex)
-                    .orEmpty()
-                if (sourceGroups.isEmpty()) {
-                    listOf(RssSourceSectionKey("group:", noGroup) to source)
-                } else {
-                    sourceGroups.map { group ->
-                        RssSourceSectionKey("group:$group", group) to source
-                    }
-                }
+    SourceManagePanelContainer(
+        isEmpty = sources.isEmpty(),
+        isGroupView = viewMode == RssSourceViewMode.GROUP,
+        modifier = modifier,
+        groupContent = {
+            val sectionVersion = sources.map {
+                Triple(it.sourceUrl, it.sourceName, it.sourceGroup)
             }
-            .groupBy(
-                keySelector = { it.first },
-                valueTransform = { it.second },
-            )
-            .map { (section, groupedSources) ->
-                RssSourceSectionUi(
-                    key = section.key,
-                    title = section.title,
-                    sources = groupedSources.distinctBy(RssSource::sourceUrl),
+            val sections = remember(sectionVersion, noGroup) {
+                buildSourceSections(
+                    sources = sources,
+                    noGroupTitle = noGroup,
+                    groupSelector = RssSource::sourceGroup,
+                    keySelector = RssSource::sourceUrl,
                 )
             }
-            .sortedWith(compareBy<RssSourceSectionUi> { it.key != "group:" }.thenBy { it.title })
-    }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        sections.forEach { section ->
-            item(key = "section:${section.key}") {
-                RssSourceSectionHeader(
-                    section = section,
-                    expanded = section.key in expandedSections,
-                    selectionState = rssSelectionStateOf(section.sources, selectedUrls),
-                    onAction = onAction,
-                )
-            }
-            if (section.key in expandedSections) {
-                if (dedupeMode == RssSourceDedupeMode.NONE) {
-                    items(
-                        items = section.sources,
-                        key = { source -> "${section.key}:${source.sourceUrl}" },
-                    ) { source ->
-                        RssSourceManageRow(
-                            source = source,
-                            selected = source.sourceUrl in selectedUrls,
-                            showDivider = true,
-                            manualSort = false,
-                            onAction = onAction,
-                            modifier = Modifier.background(colorResource(R.color.ng_surface_card)),
-                            bodyDragModifier = null,
-                        )
-                    }
-                } else {
-                    val sectionTree = RssSourceDedupe.buildTree(
-                        section.sources,
+            SourceGroupedList(
+                sections = sections,
+                selectedKeys = selectedUrls,
+                expandedSections = expandedSections,
+                dedupeEnabled = dedupeMode != RssSourceDedupeMode.NONE,
+                expandedDedupeKeys = expandedDedupeKeys,
+                keySelector = RssSource::sourceUrl,
+                isNormalSection = String::isNormalRssSection,
+                buildSectionDedupeTree = { sectionSources ->
+                    RssSourceDedupe.buildTree(
+                        sectionSources,
                         dedupeMode,
                         preferredPrimaries,
+                    ).map(RssSourceDedupeNode::toUiNode)
+                },
+                onToggleSection = { onAction(RssSourceManageAction.ToggleSection(it)) },
+                onDeleteSection = { section ->
+                    onAction(
+                        RssSourceManageAction.DeleteSection(
+                            groupName = section.key
+                                .removePrefix(RSS_GROUP_QUERY_PREFIX)
+                                .takeIf(String::isNotBlank),
+                            title = section.title,
+                            sources = section.sources,
+                        )
                     )
-                    val sectionRows = buildList(section.sources.size) {
-                        sectionTree.forEach { node ->
-                            val expanded = node.hasDuplicates && node.groupKey in expandedDedupeKeys
-                            add(RssSourceTreeRowItem.Primary(node = node, expanded = expanded))
-                            if (expanded) {
-                                val primaryUrl = node.primary.sourceUrl
-                                node.allSources.forEach { child ->
-                                    add(
-                                        RssSourceTreeRowItem.Duplicate(
-                                            parentGroupKey = node.groupKey,
-                                            source = child,
-                                            isPrimary = child.sourceUrl == primaryUrl,
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    items(
-                        items = sectionRows,
-                        key = { item -> "${section.key}:${item.key}" },
-                    ) { item ->
-                        when (item) {
-                            is RssSourceTreeRowItem.Primary -> {
-                                val branchSelectionState = if (item.expanded) {
-                                    rssSelectionStateOf(item.node.allSources, selectedUrls)
-                                } else {
-                                    null
-                                }
-                                RssSourceManageRow(
-                                    source = item.node.primary,
-                                    selected = item.node.primary.sourceUrl in selectedUrls,
-                                    showDivider = true,
-                                    manualSort = false,
-                                    onAction = onAction,
-                                    modifier = Modifier.background(colorResource(R.color.ng_surface_card)),
-                                    bodyDragModifier = null,
-                                    showDedupeToggle = true,
-                                    hasDedupeChildren = item.node.hasDuplicates,
-                                    dedupeExpanded = item.expanded,
-                                    dedupeDuplicateCount = if (item.node.hasDuplicates) item.node.allSources.size else 0,
-                                    selectionState = branchSelectionState,
-                                    onTriStateSelectionToggle = if (branchSelectionState != null) {
-                                        {
-                                            val selectAll = branchSelectionState != ToggleableState.On
-                                            onAction(
-                                                RssSourceManageAction.SectionSelectionChanged(
-                                                    item.node.allSources,
-                                                    selectAll,
-                                                )
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onToggleDedupe = {
-                                        onAction(RssSourceManageAction.ToggleDedupeNode(item.node.groupKey))
-                                    },
-                                )
-                            }
-
-                            is RssSourceTreeRowItem.Duplicate -> {
-                                RssSourceManageRow(
-                                    source = item.source,
-                                    selected = item.source.sourceUrl in selectedUrls,
-                                    showDivider = true,
-                                    manualSort = false,
-                                    onAction = onAction,
-                                    modifier = Modifier.background(Color(NgTheme.colors.surfaceContainerLow)),
-                                    bodyDragModifier = null,
-                                    isDedupeChild = true,
-                                    isDedupeChildPrimary = item.isPrimary,
-                                    onPromoteDedupePrimary = {
-                                        onAction(
-                                            RssSourceManageAction.SetDedupePrimary(
-                                                groupKey = item.parentGroupKey,
-                                                source = item.source,
-                                            )
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    }
+                },
+                onSectionSelectionChange = { sectionSources, selected ->
+                    onAction(RssSourceManageAction.SectionSelectionChanged(sectionSources, selected))
+                },
+                onToggleDedupeNode = { onAction(RssSourceManageAction.ToggleDedupeNode(it)) },
+                onSetDedupePrimary = { groupKey, source ->
+                    onAction(RssSourceManageAction.SetDedupePrimary(groupKey, source))
+                },
+            ) { source, slotState ->
+                RssSourceManageRow(source = source, slotState = slotState, onAction = onAction)
+            }
+        },
+        listContent = {
+            if (dedupeMode == RssSourceDedupeMode.NONE) {
+                val sourceVersions = sources.map { System.identityHashCode(it) }
+                SourceFlatReorderableList(
+                    sources = sources,
+                    selectedKeys = selectedUrls,
+                    canReorder = query.isBlank() &&
+                        viewMode == RssSourceViewMode.LIST &&
+                        sort == RssSourceSort.Default,
+                    keySelector = RssSource::sourceUrl,
+                    onSelectionChange = { source, selected ->
+                        onAction(RssSourceManageAction.SelectionChanged(source, selected))
+                    },
+                    onReorder = { onAction(RssSourceManageAction.Reorder(it)) },
+                    listVersionKey = sourceVersions,
+                    slideAreaEnd = 36.dp,
+                ) { source, slotState ->
+                    RssSourceManageRow(source = source, slotState = slotState, onAction = onAction)
+                }
+            } else {
+                SourceDedupeTreeList(
+                    nodes = dedupeTree,
+                    selectedKeys = selectedUrls,
+                    expandedDedupeKeys = expandedDedupeKeys,
+                    keySelector = RssSource::sourceUrl,
+                    onSelectionChange = { source, selected ->
+                        onAction(RssSourceManageAction.SelectionChanged(source, selected))
+                    },
+                    onSectionSelectionChange = { sectionSources, selected ->
+                        onAction(RssSourceManageAction.SectionSelectionChanged(sectionSources, selected))
+                    },
+                    onToggleDedupeNode = { onAction(RssSourceManageAction.ToggleDedupeNode(it)) },
+                    onSetDedupePrimary = { groupKey, source ->
+                        onAction(RssSourceManageAction.SetDedupePrimary(groupKey, source))
+                    },
+                    slideAreaEnd = 64.dp,
+                    duplicateRowBackground = Color(NgTheme.colors.surfaceContainerLow),
+                ) { source, slotState ->
+                    RssSourceManageRow(source = source, slotState = slotState, onAction = onAction)
                 }
             }
-        }
-    }
-}
-
-@Composable
-@OptIn(ExperimentalFoundationApi::class)
-private fun RssSourceSectionHeader(
-    section: RssSourceSectionUi,
-    expanded: Boolean,
-    selectionState: ToggleableState,
-    onAction: (RssSourceManageAction) -> Unit,
-) {
-    val cardShape = RoundedCornerShape(10.dp)
-    val cardStyle = NgGlassDefaults.bookDetailStyle(
-        containerColor = colorResource(R.color.ng_surface_card)
+        },
     )
-    NgVisualSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        role = NgMaterialRole.CONTROL,
-        cornerRadius = 10.dp,
-        shape = cardShape,
-        style = cardStyle,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .combinedClickable(
-                    onClick = { onAction(RssSourceManageAction.ToggleSection(section.key)) },
-                    onLongClickLabel = stringResource(R.string.delete),
-                    onLongClick = {
-                        onAction(
-                            RssSourceManageAction.DeleteSection(
-                                groupName = section.key
-                                    .removePrefix(RSS_GROUP_QUERY_PREFIX)
-                                    .takeIf(String::isNotBlank),
-                                title = section.title,
-                                sources = section.sources,
-                            )
-                        )
-                    },
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NgFileSelectionTriStateCheckbox(
-                state = selectionState,
-                onClick = {
-                    val selectAll = selectionState != ToggleableState.On
-                    onAction(RssSourceManageAction.SectionSelectionChanged(section.sources, selectAll))
-                },
-                variant = NgFileSelectionCheckboxVariant.COMPACT,
-            )
-            Box(
-                Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        colorResource(
-                            if (section.title.isNormalRssSection()) R.color.ng_success
-                            else R.color.ng_error
-                        ).copy(alpha = 0.9f)
-                    )
-            )
-            Text(
-                text = section.title,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 8.dp),
-                color = Color(NgTheme.colors.onSurface).copy(alpha = 0.9f),
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier = Modifier
-                    .widthIn(min = 28.dp)
-                    .height(20.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(NgTheme.colors.surfaceContainerLow)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = section.sources.size.toString(),
-                    modifier = Modifier.padding(horizontal = 7.dp),
-                    color = Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.82f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clickable { onAction(RssSourceManageAction.ToggleSection(section.key)) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_chevron_right_20),
-                    contentDescription = null,
-                    tint = Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .size(18.dp)
-                        .rotate(if (expanded) 90f else 0f),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-        }
-    }
 }
 
 @Composable
 private fun RssSourceManageRow(
     source: RssSource,
-    selected: Boolean,
-    showDivider: Boolean,
-    manualSort: Boolean,
+    slotState: SourceManageRowSlotState,
     onAction: (RssSourceManageAction) -> Unit,
-    modifier: Modifier,
-    bodyDragModifier: Modifier?,
-    showDedupeToggle: Boolean = false,
-    hasDedupeChildren: Boolean = false,
-    dedupeExpanded: Boolean = false,
-    dedupeDuplicateCount: Int = 0,
-    isDedupeChild: Boolean = false,
-    isDedupeChildPrimary: Boolean = false,
-    selectionState: ToggleableState? = null,
-    onTriStateSelectionToggle: (() -> Unit)? = null,
-    onToggleDedupe: (() -> Unit)? = null,
-    onPromoteDedupePrimary: (() -> Unit)? = null,
 ) {
-    val menuState = remember(source.sourceUrl) { NgPopupToggleState() }
-    val titleColor = Color(NgTheme.colors.onSurface).copy(
-        alpha = if (source.enabled) 1f else 0.52f,
-    )
-    var rowWidthPx by remember { mutableIntStateOf(0) }
-    var swipeOffsetPx by remember(source.sourceUrl) { mutableFloatStateOf(0f) }
-    val swipeDeleteThreshold = rowWidthPx / 3f
-    val reachedDeleteThreshold = rowWidthPx > 0 && -swipeOffsetPx >= swipeDeleteThreshold
-    val dragState = rememberDraggableState { delta ->
-        val maxSwipe = if (rowWidthPx > 0) rowWidthPx * 0.45f else 360f
-        swipeOffsetPx = (swipeOffsetPx + delta).coerceIn(-maxSwipe, 0f)
+    val reachabilityMap by RssSourceReachabilityStore.statusFlow.collectAsState()
+    val reachability = when (RssSourceReachabilityStore.resolve(source, reachabilityMap)) {
+        RssSourceReachability.REACHABLE -> SourceReachabilityState.REACHABLE
+        RssSourceReachability.UNREACHABLE -> SourceReachabilityState.UNREACHABLE
+        RssSourceReachability.UNKNOWN -> SourceReachabilityState.UNKNOWN
     }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .onSizeChanged { rowWidthPx = it.width }
-                .draggable(
-                    state = dragState,
-                    orientation = Orientation.Horizontal,
-                    onDragStopped = {
-                        if (rowWidthPx > 0 && -swipeOffsetPx >= rowWidthPx / 3f) {
-                            swipeOffsetPx = 0f
-                            onAction(RssSourceManageAction.SwipeDelete(source))
-                        } else {
-                            swipeOffsetPx = 0f
-                        }
-                    },
-                ),
-        ) {
-            if (swipeOffsetPx < -1f) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            colorResource(R.color.ng_error).copy(
-                                alpha = if (reachedDeleteThreshold) 1f else 0.78f
-                            )
-                        )
-                        .padding(end = 18.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_book_info_delete),
-                        contentDescription = stringResource(R.string.delete),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.delete),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+    SourceManageRowSkeleton(
+        sourceKey = source.sourceUrl,
+        title = source.sourceName,
+        enabled = source.enabled,
+        slotState = slotState,
+        reachability = reachability,
+        menuItems = rssRowMenuItems(source, slotState.manualSort),
+        onSelectionChange = { onAction(RssSourceManageAction.SelectionChanged(source, it)) },
+        onClick = { onAction(RssSourceManageAction.Edit(source)) },
+        onSwipeDelete = { onAction(RssSourceManageAction.SwipeDelete(source)) },
+        onMenuItemClick = { item ->
+            onAction(
+                when (item.itemId) {
+                    R.id.menu_debug_source -> RssSourceManageAction.Debug(source)
+                    R.id.menu_login -> RssSourceManageAction.Login(source)
+                    R.id.menu_top -> RssSourceManageAction.Top(source)
+                    R.id.menu_bottom -> RssSourceManageAction.Bottom(source)
+                    else -> RssSourceManageAction.Delete(source)
                 }
-            }
-            Row(
-                modifier = Modifier
-                    .offset { IntOffset(swipeOffsetPx.roundToInt(), 0) }
-                    .fillMaxSize()
-                    .background(
-                        if (swipeOffsetPx < -1f) {
-                            colorResource(R.color.ng_surface_card)
-                        } else {
-                            Color.Transparent
-                        }
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isDedupeChild) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .size(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(enabled = onPromoteDedupePrimary != null && !isDedupeChildPrimary) {
-                                    onPromoteDedupePrimary?.invoke()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (isDedupeChildPrimary) R.drawable.ic_star_filled_20
-                                    else R.drawable.ic_star_outline_20
-                                ),
-                                contentDescription = null,
-                                tint = if (isDedupeChildPrimary) {
-                                    Color(NgTheme.colors.primary)
-                                } else {
-                                    Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.65f)
-                                },
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                } else if (showDedupeToggle) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .size(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (hasDedupeChildren) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (dedupeExpanded) {
-                                            Color(NgTheme.colors.primary)
-                                        } else {
-                                            Color(NgTheme.colors.surfaceVariant)
-                                        }
-                                    )
-                                    .clickable { onToggleDedupe?.invoke() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_chevron_right_20),
-                                    contentDescription = null,
-                                    tint = if (dedupeExpanded) {
-                                        Color(NgTheme.colors.onPrimary)
-                                    } else {
-                                        Color(NgTheme.colors.onSurface)
-                                    },
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .rotate(if (dedupeExpanded) 90f else 0f),
-                                )
-                            }
-                        }
-                    }
-                }
-                if (selectionState != null && onTriStateSelectionToggle != null) {
-                    NgFileSelectionTriStateCheckbox(
-                        state = selectionState,
-                        onClick = onTriStateSelectionToggle,
-                        variant = NgFileSelectionCheckboxVariant.COMPACT,
-                    )
-                } else {
-                    NgFileSelectionCheckbox(
-                        checked = selected,
-                        onCheckedChange = {
-                            onAction(RssSourceManageAction.SelectionChanged(source, it))
-                        },
-                        variant = NgFileSelectionCheckboxVariant.COMPACT,
-                    )
-                }
-                val reachabilityMap by RssSourceReachabilityStore.statusFlow.collectAsState()
-                val reachability = RssSourceReachabilityStore.resolve(source, reachabilityMap)
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onAction(RssSourceManageAction.Edit(source)) }
-                        .then(bodyDragModifier ?: Modifier),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 2.dp, end = 6.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when (reachability) {
-                                    RssSourceReachability.REACHABLE -> Color(0xFF22C55E)
-                                    RssSourceReachability.UNREACHABLE -> Color(0xFFEF4444)
-                                    RssSourceReachability.UNKNOWN -> Color(NgTheme.colors.onSurfaceVariant).copy(alpha = 0.22f)
-                                }
-                            ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(end = 4.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(
-                            text = source.sourceName,
-                            color = titleColor,
-                            fontSize = 14.sp,
-                            lineHeight = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        if (showDedupeToggle && dedupeDuplicateCount > 1) {
-                            RssSourceMiniTag(
-                                text = "×$dedupeDuplicateCount",
-                                containerColor = Color(NgTheme.colors.primaryContainer),
-                                contentColor = Color(NgTheme.colors.primary),
-                            )
-                        }
-                        RssSourceMiniTag(
-                            text = source.rssTypeTagLabel(),
-                            containerColor = Color(NgTheme.colors.primaryContainer),
-                            contentColor = Color(NgTheme.colors.primary),
-                        )
-                        if (source.singleUrl) {
-                            RssSourceMiniTag(
-                                text = "单页",
-                                containerColor = colorResource(R.color.ng_info_container),
-                                contentColor = colorResource(R.color.ng_info),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                NgSwitchControl(
-                    checked = source.enabled,
-                    onCheckedChange = {
-                        onAction(RssSourceManageAction.ToggleEnabled(source, it))
-                    },
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                    variant = NgSwitchControlVariant.COMPACT,
-                )
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (menuState.expanded) {
-                                    Color(NgTheme.colors.selectedContainer)
-                                } else {
-                                    Color.Transparent
-                                }
-                            )
-                            .clickable { menuState.onAnchorClick() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_more_vert),
-                            contentDescription = stringResource(R.string.menu),
-                            tint = if (menuState.expanded) {
-                                Color(NgTheme.colors.primary)
-                            } else {
-                                Color(NgTheme.colors.onSurface)
-                            },
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    NgExpandableActionMenu(
-                        expanded = menuState.expanded,
-                        onDismissRequest = menuState::onDismissRequest,
-                        items = rssRowMenuItems(source, manualSort),
-                        onItemClick = {
-                            menuState.close()
-                            onAction(
-                                when (it.itemId) {
-                                    R.id.menu_debug_source -> RssSourceManageAction.Debug(source)
-                                    R.id.menu_login -> RssSourceManageAction.Login(source)
-                                    R.id.menu_top -> RssSourceManageAction.Top(source)
-                                    R.id.menu_bottom -> RssSourceManageAction.Bottom(source)
-                                    else -> RssSourceManageAction.Delete(source)
-                                }
-                            )
-                        },
-                        width = 152.dp,
-                    )
-                }
-                Spacer(Modifier.width(2.dp))
-            }
-        }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 52.dp, end = 12.dp),
-                thickness = 0.6.dp,
-                color = Color(NgTheme.colors.outlineVariant).copy(alpha = 0.24f),
             )
-        }
-    }
+        },
+        menuButtonSize = 38.dp,
+        menuButtonCornerRadius = 10.dp,
+        menuIconSize = 19.dp,
+        menuWidth = 152.dp,
+        trailingSpacerWidth = 2.dp,
+        dividerStartPadding = 52.dp,
+        tagsContent = {
+            SourceMiniTag(
+                text = source.rssTypeTagLabel(),
+                containerColor = Color(NgTheme.colors.primaryContainer),
+                contentColor = Color(NgTheme.colors.primary),
+            )
+            if (source.singleUrl) {
+                SourceMiniTag(
+                    text = "单页",
+                    containerColor = colorResource(R.color.ng_info_container),
+                    contentColor = colorResource(R.color.ng_info),
+                )
+            }
+        },
+        trailingBeforeMenu = {
+            Spacer(Modifier.width(4.dp))
+            NgSwitchControl(
+                checked = source.enabled,
+                onCheckedChange = { onAction(RssSourceManageAction.ToggleEnabled(source, it)) },
+                modifier = Modifier.padding(horizontal = 2.dp),
+                variant = NgSwitchControlVariant.COMPACT,
+            )
+        },
+    )
 }
 
 @Composable
@@ -1756,23 +846,12 @@ private fun rssRowMenuItems(
     )
 }
 
-@Composable
-private fun RssSourceMiniTag(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-) {
-    Surface(shape = RoundedCornerShape(5.dp), color = containerColor) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-            color = contentColor,
-            fontSize = 9.sp,
-            lineHeight = 11.sp,
-            maxLines = 1,
-        )
-    }
-}
+private fun RssSourceDedupeNode.toUiNode(): SourceDedupeUiNode<RssSource> =
+    SourceDedupeUiNode(
+        groupKey = groupKey,
+        primary = primary,
+        allSources = allSources,
+    )
 
 private fun RssSource.rssTypeTagLabel(): String = when (type) {
     1 -> "图片"
@@ -1783,24 +862,6 @@ private fun RssSource.rssTypeTagLabel(): String = when (type) {
 private fun String.isNormalRssSection(): Boolean {
     if (this == "校验超时" || this == "非HTTP源地址") return false
     return listOf("失效", "异常", "错误", "无效").none(::contains)
-}
-
-private fun rssSelectionStateOf(
-    sources: List<RssSource>,
-    selectedUrls: Set<String>,
-): ToggleableState {
-    if (sources.isEmpty()) return ToggleableState.Off
-    var selectedCount = 0
-    for (source in sources) {
-        if (source.sourceUrl in selectedUrls) {
-            selectedCount += 1
-        }
-    }
-    return when (selectedCount) {
-        0 -> ToggleableState.Off
-        sources.size -> ToggleableState.On
-        else -> ToggleableState.Indeterminate
-    }
 }
 
 @Composable
@@ -1830,10 +891,15 @@ internal fun RssSourceTextDialog(
     onConfirm: (String) -> Unit,
 ) {
     var value by remember(initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = title,
+            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+            actions = {
+                NgDialogTextActionButton(stringResource(R.string.cancel), onDismiss, secondary = true)
+                NgDialogTextActionButton(stringResource(R.string.ok), { onConfirm(value) })
+            },
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NgFormField(
                     label = title,
@@ -1855,16 +921,8 @@ internal fun RssSourceTextDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(value) }) {
-                Text(stringResource(R.string.ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -1874,17 +932,23 @@ internal fun RssSourceConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(stringResource(R.string.ok)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = title,
+            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+            actions = {
+                NgDialogTextActionButton(stringResource(R.string.cancel), onDismiss, secondary = true)
+                NgDialogTextActionButton(stringResource(R.string.ok), onConfirm)
+            },
+        ) {
+            Text(
+                text = message,
+                color = Color(NgTheme.colors.onSurfaceVariant),
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1898,10 +962,14 @@ internal fun RssSourceTypeDialog(
         1 to "图片",
         2 to "视频",
     )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.book_source_type_manage)) },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = stringResource(R.string.book_source_type_manage),
+            variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+            actions = {
+                NgDialogTextActionButton(stringResource(R.string.cancel), onDismiss, secondary = true)
+            },
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "将已选的 $selectedCount 个订阅源批量设置为：",
@@ -1927,10 +995,6 @@ internal fun RssSourceTypeDialog(
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+        }
+    }
 }

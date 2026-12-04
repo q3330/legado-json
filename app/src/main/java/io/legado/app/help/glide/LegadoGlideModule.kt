@@ -44,7 +44,13 @@ class LegadoGlideModule : AppGlideModule() {
         val bitmapPool = AsyncRecycleBitmapPool(calculator.bitmapPoolSize)
         builder.setMemorySizeCalculator(calculator)
         builder.setBitmapPool(bitmapPool)
-        builder.setDiskCache(InternalCacheDiskCacheFactory(context, 1024 * 1024 * 1000))
+        val quotaMb = AppConfig.autoCacheQuotaMb
+        val glideDiskCacheBytes = if (quotaMb > 0) {
+            quotaMb.coerceIn(100, 4096) * 1024L * 1024L
+        } else {
+            1000L * 1024L * 1024L
+        }
+        builder.setDiskCache(InternalCacheDiskCacheFactory(context, glideDiskCacheBytes))
         if (!BuildConfig.DEBUG && !AppConfig.recordLog) {
             builder.setLogLevel(Log.ERROR)
         }

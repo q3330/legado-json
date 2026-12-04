@@ -82,7 +82,7 @@ object SourceHelp {
     private fun deleteBookSourceKeys(sourceKeys: List<String>) {
         if (sourceKeys.isEmpty()) return
         appDb.runInTransaction {
-            val keySet = sourceKeys as? Set<String> ?: sourceKeys.toHashSet()
+            val keySet = sourceKeys.toHashSet()
             val existingKeys = appDb.bookSourceDao.allKeys()
             val deletingAll = existingKeys.all { it in keySet }
             if (deletingAll) {

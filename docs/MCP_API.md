@@ -27,6 +27,7 @@ MCP 现在有两条通道：
 | 资源 | `legado://schema/book-source` | resource | 返回书源工具相关字段说明。 |
 | 资源 | `legado://schema/bookshelf` | resource | 返回书架、章节、角色卡、替换规则工具字段说明。 |
 | 资源 | `legado://schema/settings` | resource | 返回设置规则工具字段说明。 |
+| 资源 | `legado://schema/discovery-subscription` | resource | 返回发现与订阅（Explore / RSS）工具字段说明。 |
 | 通用 | `legado_ping` | tool | 返回 Legado MCP 服务状态。 |
 | 通用 | `legado_get_api_summary` | tool | 返回 MCP 工具和资源摘要。 |
 | 书源 | `book_source_list` | tool | 分页列出书源基础信息。 |
@@ -35,11 +36,16 @@ MCP 现在有两条通道：
 | 书源 | `book_source_save` | tool | 新增或覆盖保存书源规则（自动归入「AI制作书源」分组）；写接口，测试脚本默认跳过。 |
 | 书源 | `book_source_delete` | tool | 按 `bookSourceUrl` 删除书源；写接口，测试脚本默认跳过。 |
 | 书源 | `book_source_set_enabled` | tool | 按 `bookSourceUrl` 启用或停用书源；写接口。 |
+| 书源制作 | `book_source_inspect_dom` | tool | 低开销 DOM 结构摘要，供 AI 快速分析列表/详情/正文选择器。 |
+| 书源制作 | `book_source_match_templates` | tool | 离线检索相似站点书源模板，加速新书源编写。 |
 | 书源 | `book_source_debug` | tool | 运行书源搜索/发现/正文调试并返回调试日志。 |
+| 书源制作 | `book_source_debug_batch` | tool | 多线程并发批量调试草稿书源规则。 |
 | 书源制作 | `book_source_fetch_html` | tool | 使用 OkHttp 抓取目标页面 HTML 与响应头，供 AI 分析规则。 |
 | 书源制作 | `book_source_webview_capture` | tool | 使用内置 WebView 渲染抓取动态页面与拦截到的 XHR/媒体请求。 |
-| 书源制作 | `book_source_probe_content` | tool | 探测书源 URL 或媒体流可达性（支持 HEAD 404 自动回退 GET）。 |
+| 书源制作 | `book_source_eval_rule` | tool | 对指定 HTML/JSON 片段执行单步 Legado 规则试算。 |
 | 书源 | `book_search` | tool | 跨书源搜索书籍。 |
+| 发现 | `explore_source_list` / `book_source_explore_kinds_get` / `explore_books` / `explore_book_info` / `explore_source_set_enabled` | tool | 发现源查询、分类解析、分页书单、详情与启停管理（详见文末「发现与订阅」章节）。 |
+| 订阅 | `rss_source_*` / `rss_articles_fetch` / `rss_article_*` / `rss_star_*` / `rss_read_record_*` / `rss_rule_subscription_*` | tool | 订阅源管理/调试、文章抓取阅读、收藏/历史与规则订阅共 27 个工具（详见文末「发现与订阅」章节）。 |
 | 书架 | `bookshelf_group_list` | tool | 列出书架分组。 |
 | 书架 | `bookshelf_group_get` | tool | 按 ID 或名称获取单个书架分组。 |
 | 书架 | `bookshelf_group_upsert` | tool | 新建或更新自定义书架分组；写接口。 |
@@ -63,10 +69,6 @@ MCP 现在有两条通道：
 | 书架/书签 | `bookshelf_bookmark_get` | tool | 按书签时间主键获取书签详情。 |
 | 书架/书签 | `bookshelf_bookmark_upsert` | tool | 新增或更新书签；写接口。 |
 | 书架/书签 | `bookshelf_bookmark_delete` | tool | 按时间主键删除书签；写接口。 |
-| 书架/阅读记录 | `bookshelf_read_record_list` | tool | 分页列出按书名聚合的阅读记录。 |
-| 书架/阅读记录 | `bookshelf_read_record_get` | tool | 按书名获取阅读记录聚合和设备明细。 |
-| 书架/阅读记录 | `bookshelf_read_record_upsert` | tool | 新增或更新阅读记录；写接口。 |
-| 书架/阅读记录 | `bookshelf_read_record_delete` | tool | 按书名删除阅读记录；写接口。 |
 | 书架 | `bookshelf_search` | tool | 书架模块下的跨源搜索别名，等价于 `book_search`。 |
 | 书架 | `bookshelf_book_sources_get` | tool | 获取当前书名/作者的可用来源候选。 |
 | 书架 | `bookshelf_change_source_preview` | tool | 预览换源候选，不直接应用换源。 |
@@ -177,15 +179,23 @@ http://192.0.2.10:1124/mcp
 | 书源 | `book_source.query` | `book_source_list`、`book_source_stats_get`、`book_source_get` |
 | 书源 | `book_source.manage` | `book_source_save`、`book_source_delete`、`book_source_set_enabled` |
 | 书源 | `book_source.search` | `book_search` |
-| 书源 | `book_source.debug` | `book_source_debug` |
+| 书源 | `book_source.debug` | `book_source_inspect_dom`、`book_source_match_templates`、`book_source_debug`、`book_source_debug_batch`、`book_source_fetch_html`、`book_source_webview_capture`、`book_source_eval_rule` |
+| 发现 | `explore.query` | `explore_source_list`、`book_source_explore_kinds_get`、`explore_books`、`explore_book_info` |
+| 发现 | `explore.manage` | `explore_source_set_enabled` |
+| 订阅 | `rss.sources` | `rss_source_list`、`rss_source_stats_get`、`rss_source_get`、`rss_source_export`、`rss_source_categories` |
+| 订阅 | `rss.manage_sources` | `rss_source_save`、`rss_source_import`、`rss_source_delete`、`rss_source_set_enabled` |
+| 订阅 | `rss.debug` | `rss_source_debug` |
+| 订阅 | `rss.read` | `rss_articles_fetch`、`rss_article_list`、`rss_article_get`、`rss_article_content_get` |
+| 订阅 | `rss.library` | `rss_star_list`、`rss_star_get`、`rss_read_record_list`、`rss_read_record_get`、`rss_rule_subscription_list`、`rss_rule_subscription_get` |
+| 订阅 | `rss.manage_library` | `rss_star_save`、`rss_star_delete`、`rss_read_record_save`、`rss_read_record_delete`、`rss_rule_subscription_save`、`rss_rule_subscription_delete`、`rss_rule_subscription_refresh` |
 | 书架 | `bookshelf.query` | `bookshelf_stats_get`、`bookshelf_book_list`、`bookshelf_book_get`、`bookshelf_current_book_get` |
 | 书架 | `bookshelf.manage_books` | `bookshelf_book_upsert`、`bookshelf_book_delete` |
 | 书架 | `bookshelf.manage_groups` | `bookshelf_group_list`、`bookshelf_group_get`、`bookshelf_group_upsert`、`bookshelf_group_delete`、`bookshelf_book_group_update` |
 | 书架 | `bookshelf.read_content` | `bookshelf_chapter_list`、`bookshelf_chapter_content_get`、`bookshelf_text_window_get`、`bookshelf_chapter_snippets_get` |
 | 书架 | `bookshelf.search_content` | `bookshelf_text_search` |
+| 书架 | `bookshelf.cache_status` | `bookshelf_cache_status_get` |
 | 书架 | `bookshelf.manage_cache` | `bookshelf_cache_status_get`、`bookshelf_cache_download`、`bookshelf_cache_clear` |
 | 书架 | `bookshelf.manage_bookmarks` | `bookshelf_bookmark_list`、`bookshelf_bookmark_get`、`bookshelf_bookmark_upsert`、`bookshelf_bookmark_delete` |
-| 书架 | `bookshelf.manage_read_records` | `bookshelf_read_record_list`、`bookshelf_read_record_get`、`bookshelf_read_record_upsert`、`bookshelf_read_record_delete` |
 | 书架 | `bookshelf.search_and_change_source` | `bookshelf_search`、`bookshelf_book_sources_get`、`bookshelf_change_source_preview` |
 | 书架 | `bookshelf.manage_characters` | `bookshelf_character_profile_get`、`bookshelf_character_list`、`bookshelf_character_get`、`bookshelf_character_upsert`、`bookshelf_character_delete`、`bookshelf_character_set_enabled` |
 | 书架 | `bookshelf.manage_replace_rules` | `bookshelf_replace_rule_list`、`bookshelf_replace_rule_get`、`bookshelf_replace_rule_upsert`、`bookshelf_replace_rule_delete`、`bookshelf_replace_rule_set_enabled`、`bookshelf_replace_rule_draft_upsert`、`bookshelf_replace_rule_draft_apply`、`bookshelf_replace_rule_rollback` |
@@ -193,7 +203,9 @@ http://192.0.2.10:1124/mcp
 | 设置与规则 | `settings.manage_toc_rules` | `settings_txt_toc_rule_list`、`settings_txt_toc_rule_get`、`settings_txt_toc_rule_upsert`、`settings_txt_toc_rule_delete`、`settings_txt_toc_rule_set_enabled` |
 | 设置与规则 | `settings.manage_replace_rules` | `settings_replace_rule_list`、`settings_replace_rule_get`、`settings_replace_rule_upsert`、`settings_replace_rule_delete`、`settings_replace_rule_set_enabled` |
 | 设置与规则 | `settings.manage_dict_rules` | `settings_dict_rule_list`、`settings_dict_rule_get`、`settings_dict_rule_upsert`、`settings_dict_rule_delete`、`settings_dict_rule_set_enabled` |
+| AI 数据 | `ai.memory_read` | `agent_memory_status_get`、`agent_memory_search` |
 | AI 数据 | `ai.chat_history` | `ai_chat_conversation_list`、`ai_chat_conversation_get` |
+| AI 数据 | `ai.model_cache` | `ai_model_cache_list` |
 | AI 数据 | `ai.memory` | `agent_memory_status_get`、`agent_memory_search`、`agent_memory_upsert`、`agent_memory_batch_upsert` |
 | 开发调试 | `developer.network_logs` | `network_log_list`、`network_log_get`、`network_log_clear` |
 | 开发调试 | `developer.app_logs` | `debug_log_list`、`debug_log_get`、`debug_log_clear` |
@@ -221,7 +233,7 @@ python scripts\test_mcp_api.py --endpoint http://192.0.2.10:1124/mcp
 - `book_source_get`
 - `book_search`
 - `book_source_debug`
-- 默认只跑安全读取工具：`bookshelf_group_list/get`、`bookshelf_stats_get`、`bookshelf_book_list/get`、`bookshelf_current_book_get`、`bookshelf_chapter_list`、`bookshelf_chapter_content_get`、`bookshelf_text_window_get`、`bookshelf_cache_status_get`、`bookshelf_bookmark_list/get`、`bookshelf_read_record_list/get`、`bookshelf_book_sources_get`、`bookshelf_change_source_preview`、`bookshelf_character_profile_get/list/get`、`bookshelf_replace_rule_list/get`
+- 默认只跑安全读取工具：`bookshelf_group_list/get`、`bookshelf_stats_get`、`bookshelf_book_list/get`、`bookshelf_current_book_get`、`bookshelf_chapter_list`、`bookshelf_chapter_content_get`、`bookshelf_text_window_get`、`bookshelf_cache_status_get`、`bookshelf_bookmark_list/get`、`bookshelf_book_sources_get`、`bookshelf_change_source_preview`、`bookshelf_character_profile_get/list/get`、`bookshelf_replace_rule_list/get`
 - 书源、书架、角色卡、替换规则和设置规则的写入/删除/启用停用接口会检查工具是否存在；实际写入用例只在传入 `--write` 时执行。
 - 设置只读工具：`settings_rule_stats_get`、`settings_txt_toc_rule_list/get`、`settings_replace_rule_list/get`、`settings_dict_rule_list/get`
 - 调试日志只读工具：`debug_log_list/get`
@@ -321,89 +333,7 @@ curl -s http://192.0.2.10:1124/mcp \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}'
 ```
 
-当前 P0 工具：
-
-- `legado_ping`
-- `legado_get_api_summary`
-- `book_source_list`
-- `book_source_stats_get`
-- `book_source_get`
-- `book_source_save`
-- `book_source_delete`
-- `book_source_set_enabled`
-- `book_source_debug`
-- `book_search`
-- `bookshelf_group_list`
-- `bookshelf_group_get`
-- `bookshelf_group_upsert`
-- `bookshelf_group_delete`
-- `bookshelf_stats_get`
-- `bookshelf_book_list`
-- `bookshelf_book_get`
-- `bookshelf_book_upsert`
-- `bookshelf_book_delete`
-- `bookshelf_book_group_update`
-- `bookshelf_current_book_get`
-- `bookshelf_chapter_list`
-- `bookshelf_chapter_content_get`
-- `bookshelf_text_window_get`
-- `bookshelf_chapter_snippets_get`
-- `bookshelf_text_search`
-- `bookshelf_cache_status_get`
-- `bookshelf_bookmark_list`
-- `bookshelf_bookmark_get`
-- `bookshelf_bookmark_upsert`
-- `bookshelf_bookmark_delete`
-- `bookshelf_read_record_list`
-- `bookshelf_read_record_get`
-- `bookshelf_read_record_upsert`
-- `bookshelf_read_record_delete`
-- `bookshelf_search`
-- `bookshelf_book_sources_get`
-- `bookshelf_change_source_preview`
-- `bookshelf_character_profile_get`
-- `bookshelf_character_list`
-- `bookshelf_character_get`
-- `bookshelf_character_upsert`
-- `bookshelf_character_delete`
-- `bookshelf_character_set_enabled`
-- `bookshelf_replace_rule_list`
-- `bookshelf_replace_rule_get`
-- `bookshelf_replace_rule_upsert`
-- `bookshelf_replace_rule_delete`
-- `bookshelf_replace_rule_set_enabled`
-- `bookshelf_replace_rule_draft_upsert`
-- `bookshelf_replace_rule_draft_apply`
-- `bookshelf_replace_rule_rollback`
-- `settings_rule_stats_get`
-- `settings_txt_toc_rule_list`
-- `settings_txt_toc_rule_get`
-- `settings_txt_toc_rule_upsert`
-- `settings_txt_toc_rule_delete`
-- `settings_txt_toc_rule_set_enabled`
-- `settings_replace_rule_list`
-- `settings_replace_rule_get`
-- `settings_replace_rule_upsert`
-- `settings_replace_rule_delete`
-- `settings_replace_rule_set_enabled`
-- `settings_dict_rule_list`
-- `settings_dict_rule_get`
-- `settings_dict_rule_upsert`
-- `settings_dict_rule_delete`
-- `settings_dict_rule_set_enabled`
-- `network_log_list`
-- `network_log_get`
-- `network_log_clear`
-- `read_aloud_storyboard_debug_get`
-- `ai_chat_conversation_list`
-- `ai_chat_conversation_get`
-- `agent_memory_status_get`
-- `agent_memory_search`
-- `agent_memory_upsert`
-- `agent_memory_batch_upsert`
-- `debug_log_list`
-- `debug_log_get`
-- `debug_log_clear`
+当前全部工具清单以顶部「接口总览」与「内置 AI 能力分组」表格为准（涵盖通用、书源与书源制作调试、发现、订阅、书架、设置与规则、AI 数据与开发调试共 8 大模块；完整参数 Schema 可实时通过 `tools/list` 查询）。
 
 ## 调用工具
 
@@ -791,13 +721,6 @@ curl -s http://192.0.2.10:1124/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"bookshelf_bookmark_list","arguments":{"book_url":"BOOK_URL","limit":20}}}'
 ```
-
-#### 阅读记录
-
-- `bookshelf_read_record_list`：列出按书名聚合的阅读记录，支持 `keyword`、`sort=name/read_time/last_read`、`offset`、`limit`。
-- `bookshelf_read_record_get`：按 `book_name` 获取聚合阅读时长、最近阅读时间和设备明细。
-- `bookshelf_read_record_upsert`：新增或更新阅读记录；未传 `device_id` 时使用当前设备 ID。
-- `bookshelf_read_record_delete`：按 `book_name` 删除阅读记录。
 
 #### 搜索/换源预览
 

@@ -36,7 +36,6 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.BookType
 import io.legado.app.constant.EventBus
 import io.legado.app.constant.PreferKey
-import io.legado.app.constant.Theme
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.Book
@@ -144,7 +143,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class BookInfoActivity :
-    VMBaseActivity<ComposeActivityBinding, BookInfoViewModel>(toolBarTheme = Theme.Dark),
+    VMBaseActivity<ComposeActivityBinding, BookInfoViewModel>(),
     ChangeBookSourceDialog.CallBack,
     ChangeCoverDialog.CallBack {
 
@@ -389,6 +388,29 @@ class BookInfoActivity :
             BookInfoUiEvent.TranslateClick -> {
                 translateBookInfoOnce()
             }
+            BookInfoUiEvent.OpenBookWebDialog -> {
+                val url = uiState.bookWebUrl
+                if (url != null) {
+                    uiState = uiState.copy(
+                        webBrowserDialogUrl = url,
+                        webBrowserDialogSource = viewModel.bookSource,
+                    )
+                }
+            }
+            is BookInfoUiEvent.OpenBookUrlExternal -> {
+                val url = event.url?.trim()?.takeIf {
+                    it.startsWith("http://", true) || it.startsWith("https://", true)
+                } ?: uiState.bookWebUrl
+                if (url != null) {
+                    openUrl(url)
+                }
+            }
+            BookInfoUiEvent.DismissBookWebDialog -> {
+                uiState = uiState.copy(
+                    webBrowserDialogUrl = null,
+                    webBrowserDialogSource = null,
+                )
+            }
             is BookInfoUiEvent.Menu -> handleBookInfoMenuAction(event.action)
             BookInfoUiEvent.CoverClick -> changeCover()
             BookInfoUiEvent.CoverLongClick -> showCoverPreview()
@@ -405,6 +427,12 @@ class BookInfoActivity :
             BookInfoUiEvent.ChangeSource -> changeSource()
             BookInfoUiEvent.ChangeGroup -> changeGroup()
             BookInfoUiEvent.OpenToc -> openChapterListFromUi()
+            BookInfoUiEvent.RefreshToc -> refreshToc()
+            is BookInfoUiEvent.OpenChapter -> openChapterDirect(
+                event.chapter,
+                event.volumeIndex,
+                event.episodeIndex,
+            )
             BookInfoUiEvent.CacheBook -> viewModel.getBook()?.let(::startCacheBook)
             BookInfoUiEvent.CharacterAi -> viewModel.getBook()?.let(::openCharacterCardAiAssistant)
             BookInfoUiEvent.OpenCharacters -> viewModel.getBook()?.let { current ->
@@ -711,6 +739,7 @@ class BookInfoActivity :
         }
         val resolvedBookName = BookTitleTranslator.resolveBookDisplayName(book.bookUrl, book.name)
             .takeIf { it != book.name }
+        val showInlineCatalog = !book.isWebFile && (book.isImage || book.isVideo)
         uiState = uiState.copy(
             book = book.copy(),
             displayBookName = resolvedBookName,
@@ -743,6 +772,12 @@ class BookInfoActivity :
             otherWorksLoading = if (bookChanged) false else uiState.otherWorksLoading,
             otherWorks = if (bookChanged) emptyList() else uiState.otherWorks,
             deleteAlertEnabled = LocalConfig.bookInfoDeleteAlert,
+            inlineCatalogVisible = showInlineCatalog,
+            inlineCatalogIsVideo = book.isVideo,
+            inlineCatalogLoading = if (bookChanged && showInlineCatalog) true else if (!showInlineCatalog) false else uiState.inlineCatalogLoading,
+            inlineCatalogError = if (bookChanged || !showInlineCatalog) false else uiState.inlineCatalogError,
+            inlineChapters = if (bookChanged || !showInlineCatalog) emptyList() else uiState.inlineChapters,
+            inlineChapterDisplayTitles = if (bookChanged || !showInlineCatalog) emptyMap() else uiState.inlineChapterDisplayTitles,
         )
     }
 
@@ -764,6 +799,23 @@ class BookInfoActivity :
         return getString(R.string.toc_s, display)
     }
 
+    private fun buildInlineChapterDisplayTitles(
+        bookUrl: String,
+        chapters: List<BookChapter>,
+    ): Map<String, String> {
+        if (chapters.isEmpty()) return emptyMap()
+        val map = HashMap<String, String>()
+        for (chapter in chapters) {
+            val raw = chapter.title
+            if (raw.isBlank() || raw in map) continue
+            val translated = resolveHistoryOrCachedTitle(bookUrl, raw)
+            if (!translated.isNullOrBlank() && translated != raw) {
+                map[raw] = translated
+            }
+        }
+        return map
+    }
+
     private fun applyBookHistoryTranslations(book: Book) {
         val chaptersLoaded = !viewModel.currentChapterList().isNullOrEmpty()
         val resolvedBookName = BookTitleTranslator.resolveBookDisplayName(book.bookUrl, book.name)
@@ -773,6 +825,11 @@ class BookInfoActivity :
             originalNameText = resolvedBookName?.let { getString(R.string.book_original_name_show, book.name) },
             latestText = formatLatestText(book),
             tocText = if (chaptersLoaded) formatTocText(book) else uiState.tocText,
+            inlineChapterDisplayTitles = if (uiState.inlineCatalogVisible && uiState.inlineChapters.isNotEmpty()) {
+                buildInlineChapterDisplayTitles(book.bookUrl, uiState.inlineChapters)
+            } else {
+                uiState.inlineChapterDisplayTitles
+            },
         )
     }
 
@@ -1457,6 +1514,8 @@ class BookInfoActivity :
             isLoading -> {
                 uiState = uiState.copy(
                     tocText = getString(R.string.toc_s, getString(R.string.loading)),
+                    inlineCatalogLoading = uiState.inlineCatalogVisible,
+                    inlineCatalogError = false,
                 )
             }
 
@@ -1469,6 +1528,10 @@ class BookInfoActivity :
                     ),
                     latestText = current?.let { formatLatestText(it) }
                         ?: getString(R.string.lasted_show, null),
+                    inlineCatalogLoading = false,
+                    inlineCatalogError = uiState.inlineCatalogVisible,
+                    inlineChapters = emptyList(),
+                    inlineChapterDisplayTitles = emptyMap(),
                 )
                 if (current != null) {
                     applyBookHistoryTranslations(current)
@@ -1477,10 +1540,21 @@ class BookInfoActivity :
 
             else -> {
                 book?.let {
+                    val showInline = !it.isWebFile && (it.isImage || it.isVideo)
                     uiState = uiState.copy(
                         book = it.copy(),
                         tocText = formatTocText(it),
                         latestText = formatLatestText(it),
+                        inlineCatalogVisible = showInline,
+                        inlineCatalogIsVideo = it.isVideo,
+                        inlineCatalogLoading = false,
+                        inlineCatalogError = false,
+                        inlineChapters = if (showInline) chapterList else emptyList(),
+                        inlineChapterDisplayTitles = if (showInline) {
+                            buildInlineChapterDisplayTitles(it.bookUrl, chapterList)
+                        } else {
+                            emptyMap()
+                        },
                     )
                     applyBookHistoryTranslations(it)
                 }
@@ -1963,6 +2037,51 @@ class BookInfoActivity :
         pendingWebFileSuccess = null
         pendingArchiveUri = null
         pendingUnsupportedWebFile = null
+    }
+
+    private fun openChapterDirect(
+        chapter: BookChapter,
+        volumeIndex: Int,
+        episodeIndex: Int,
+    ) {
+        viewModel.getBook()?.let { current ->
+            if (current.isWebFile) {
+                showWebFileDownloadAlert {
+                    openChapterAfterReady(it, chapter, volumeIndex, episodeIndex)
+                }
+            } else {
+                openChapterAfterReady(current, chapter, volumeIndex, episodeIndex)
+            }
+        }
+    }
+
+    private fun openChapterAfterReady(
+        book: Book,
+        chapter: BookChapter,
+        volumeIndex: Int,
+        episodeIndex: Int,
+    ) {
+        book.durChapterIndex = chapter.index
+        book.durChapterPos = 0
+        book.durChapterTitle = chapter.title
+        book.durVolumeIndex = volumeIndex
+        book.chapterInVolumeIndex = episodeIndex
+        chapterChanged = true
+        if (!viewModel.inBookshelf) {
+            book.addType(BookType.notShelf)
+            viewModel.saveBook(book) { saved ->
+                viewModel.updateDisplayedBook(saved)
+                viewModel.saveChapterList {
+                    val latest = viewModel.getBook(false) ?: saved
+                    startReadActivity(latest)
+                }
+            }
+        } else {
+            viewModel.saveBook(book) { saved ->
+                viewModel.updateDisplayedBook(saved)
+                startReadActivity(saved)
+            }
+        }
     }
 
     private fun readBook(book: Book) {

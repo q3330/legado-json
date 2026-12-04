@@ -70,8 +70,8 @@ internal fun stepNineSliceCut(value: Float, delta: Int): Float =
 internal fun estimateNineSliceCuts(width: Int, height: Int): List<Float> {
     if (width <= 0 || height <= 0) return listOf(0.1f, 0.1f, 0.1f, 0.1f)
     val corner = minOf(width, height) / 4f
-    val horizontal = kotlin.math.ceil(corner / width * 100f).toFloat().coerceIn(1f, 49f) / 100f
-    val vertical = kotlin.math.ceil(corner / height * 100f).toFloat().coerceIn(1f, 49f) / 100f
+    val horizontal = kotlin.math.ceil(corner / width * 100f).coerceIn(1f, 49f) / 100f
+    val vertical = kotlin.math.ceil(corner / height * 100f).coerceIn(1f, 49f) / 100f
     return listOf(horizontal, horizontal, vertical, vertical)
 }
 

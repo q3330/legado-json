@@ -186,7 +186,11 @@ class ExportBookService : BaseService() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setGroup(groupKey)
             .setGroupSummary(true)
-        startForeground(NotificationId.ExportBookService, notification.build())
+        startForeground(
+            NotificationId.ExportBookService,
+            notification.build(),
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
     }
 
     private fun upExportNotification(finish: Boolean = false) {

@@ -18,10 +18,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import io.legado.app.ui.design.components.NgDialogVariant
+import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -145,28 +147,38 @@ internal fun RssFavoritesScreen(
             is FavoriteDeleteTarget.Group -> target.name
             FavoriteDeleteTarget.All -> stringResource(R.string.all)
         }
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text(stringResource(R.string.draw)) },
-            text = { Text("${stringResource(R.string.sure_del)}\n<$label>") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        when (target) {
-                            is FavoriteDeleteTarget.Item -> onDeleteItem(target.star)
-                            is FavoriteDeleteTarget.Group -> onDeleteGroup(target.name)
-                            FavoriteDeleteTarget.All -> onDeleteAll()
-                        }
-                        deleteTarget = null
-                    }
-                ) { Text(stringResource(R.string.ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
+        Dialog(onDismissRequest = { deleteTarget = null }) {
+            NgDialog(
+                title = stringResource(R.string.draw),
+                variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+                actions = {
+                    NgDialogTextActionButton(
+                        text = stringResource(R.string.cancel),
+                        onClick = { deleteTarget = null },
+                        secondary = true,
+                    )
+                    NgDialogTextActionButton(
+                        text = stringResource(R.string.ok),
+                        danger = true,
+                        onClick = {
+                            when (target) {
+                                is FavoriteDeleteTarget.Item -> onDeleteItem(target.star)
+                                is FavoriteDeleteTarget.Group -> onDeleteGroup(target.name)
+                                FavoriteDeleteTarget.All -> onDeleteAll()
+                            }
+                            deleteTarget = null
+                        },
+                    )
+                },
+            ) {
+                Text(
+                    text = "${stringResource(R.string.sure_del)}\n<$label>",
+                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                )
             }
-        )
+        }
     }
 }
 

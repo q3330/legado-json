@@ -55,6 +55,7 @@ class BookshelfActionDialog : BaseComposeDialogFragment() {
     override fun onStart() {
         super.onStart()
         applyNgDialogWindow()
+        @Suppress("DEPRECATION")
         dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 

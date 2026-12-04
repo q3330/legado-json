@@ -45,7 +45,7 @@ collection = "1.5.0"
 
 zxingLite = "3.3.0"
 
-#不要更新版本
+# 保持 5.8.22（5.8.48 在 Android R8 下触发 ProviderFactory.createBouncyCastleProvider NPE 且强制使用系统精简 BC Provider）
 #noinspection NewerVersionAvailable
 hutool = "5.8.22"
 
@@ -57,9 +57,7 @@ protobufJavalite = "4.26.1"
 #noinspection NewerVersionAvailable
 jsoup = "1.16.2"
 
-# 新版本使用了 Android 6 以下缺少的 Arrays.setAll 方法，导致进入阅读界面会崩溃
-#noinspection GradleDependency,NewerVersionAvailable
-commonsText = "1.13.1"
+commonsText = "1.15.0"
 
 # 与 JS 单文件书源参考实现保持一致的 HtmlUnit Rhino 兼容分支。
 htmlunitCoreJs = "5.3.0-legado.4-android21.1"
@@ -74,7 +72,7 @@ gsyvideoplayer = "11.3.0"
 webkit = "1.14.0"
 #noinspection GradleDependency
 activity = "1.11.0"
-composeBom = "2024.12.01"
+composeBom = "2025.12.00"
 reorderable = "3.1.0"
 #noinspection GradleDependency
 lifecycle = "2.9.4"

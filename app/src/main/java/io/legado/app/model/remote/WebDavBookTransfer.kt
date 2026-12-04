@@ -104,7 +104,7 @@ internal class WebDavBookTransfer(private val manager: RemoteBookWebDav) {
             }
             // A new file is always used, including SAF providers without atomic replacement.
             created = saveNewFile(staged, item.filename, remoteHash)
-            val saved = created!!.uri
+            val saved = created.uri
             val imported = if (addToShelf && !archive && !saveCopy) {
                 importVerified(saved, preview!!, location, after.lastModify, replacing, ::markSaved)
             } else null
@@ -137,7 +137,7 @@ internal class WebDavBookTransfer(private val manager: RemoteBookWebDav) {
                 }
             }
             created = saveNewFile(file, file.name, hash(file.toUri()))
-            val book = importVerified(created!!.uri, preview, null, 0, existing) { committed = true }
+            val book = importVerified(created.uri, preview, null, 0, existing) { committed = true }
             committed = true
             book
         } finally {

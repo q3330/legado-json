@@ -29,7 +29,6 @@ import kotlin.math.roundToInt
 @Immutable
 internal data class AdvancedConfigScreenState(
     val userAgent: String = "",
-    val cronet: Boolean = true,
     val antiAlias: Boolean = false,
     val threadCount: Int = THREAD_COUNT_DEFAULT,
     val recordLog: Boolean = false,
@@ -43,7 +42,6 @@ internal fun AdvancedConfigScreen(
     onUserAgentClick: () -> Unit,
     onCustomHostsClick: () -> Unit,
     onUploadRuleClick: () -> Unit,
-    onCronetChanged: (Boolean) -> Unit,
     onAntiAliasChanged: (Boolean) -> Unit,
     onThreadCountChanged: (Int) -> Unit,
     onThreadCountChangeFinished: () -> Unit,
@@ -76,12 +74,6 @@ internal fun AdvancedConfigScreen(
                 title = stringResource(R.string.direct_link_upload_rule),
                 summary = stringResource(R.string.direct_link_upload_rule_summary),
                 onClick = onUploadRuleClick,
-            )
-            AdvancedSwitchSettingItem(
-                title = "Cronet",
-                summary = stringResource(R.string.pref_cronet_summary),
-                checked = state.cronet,
-                onCheckedChange = onCronetChanged,
             )
             AdvancedSwitchSettingItem(
                 title = stringResource(R.string.anti_alias),

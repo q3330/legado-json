@@ -206,7 +206,15 @@ class McpService : BaseService() {
         )
         val notification = builder.build()
         try {
-            startForeground(NotificationId.McpService, notification)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NotificationId.McpService,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NotificationId.McpService, notification)
+            }
         } catch (e: ForegroundServiceStartNotAllowedException) {
             // Android 12+ background-start restrictions or Android 15+ per-type
             // foreground-service quota. MCP is optional; keep the app bootable.

@@ -23,9 +23,7 @@ import io.legado.app.R
 import io.legado.app.data.appDb
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.NgListeningEffectLibraryStore
-import io.legado.app.help.resource.HOME_WIDGET_SKIN_TYPE
 import io.legado.app.help.resource.LISTENING_EFFECT_RESOURCE_TYPE
-import io.legado.app.help.home.HomeWidgetSkinStore
 import io.legado.app.help.resource.ResourceEntry
 import io.legado.app.help.resource.ResourceProtocol
 import io.legado.app.help.resource.ResourceRepository
@@ -159,7 +157,6 @@ class ResourceCenterActivity : BaseActivity<ComposeActivityBinding>() {
             }
             "theme" -> startActivity<ConfigActivity> { putExtra("configTag", ConfigTag.THEME_MANAGER) }
             LISTENING_EFFECT_RESOURCE_TYPE -> openListeningEffect(entry)
-            HOME_WIDGET_SKIN_TYPE -> toastOnUi("首页页面已移除")
             "tts" -> startActivity<ConfigActivity> {
                 putExtra("configTag", ConfigTag.TTS_ENGINE_CONFIG)
                 putExtra("resourceEngineId", ResourceRepository.state.value.installed(entry.item.id)?.target)

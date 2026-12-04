@@ -243,6 +243,7 @@ object ReadAloudMiniPlayer {
             host = capsuleHost(activity),
             showOnMain = AppConfig.showListeningCapsuleOnMain,
             suppressOnMain = false,
+            audioRunning = AudioPlayService.isRun,
         )
     }
 
@@ -280,7 +281,12 @@ object ReadAloudMiniPlayer {
             ListeningPlayback.AUDIO,
             active = AudioPlayService.isRun || state != Status.STOP,
         )
-        refresh(activity)
+        val content = activity.findViewById<FrameLayout>(android.R.id.content)
+        if (shouldShowOn(activity) && content?.findViewById<View>(TAG_ID) == null) {
+            attach(activity)
+        } else {
+            refresh(activity)
+        }
     }
 
     private fun updatePreferredMainPlayback(
@@ -296,6 +302,7 @@ object ReadAloudMiniPlayer {
 
     private fun capsuleHost(activity: Activity): ListeningCapsuleHost {
         return when (activity) {
+            is AudioPlayActivity -> ListeningCapsuleHost.AUDIO_PLAYER
             is ReadBookActivity -> ListeningCapsuleHost.READER
             is MainActivity -> ListeningCapsuleHost.MAIN
             else -> ListeningCapsuleHost.OTHER
@@ -795,7 +802,8 @@ object ReadAloudMiniPlayer {
         return when (activity) {
             is ReadBookActivity -> readerAutoDockPending &&
                     BaseReadAloudService.isActualPlaybackConfirmed()
-            is MainActivity -> bookshelfAutoDockPending && activePlayback(activity) != null
+            is MainActivity -> bookshelfAutoDockPending &&
+                    activePlayback(activity) == ListeningPlayback.READ_ALOUD
             else -> false
         }
     }

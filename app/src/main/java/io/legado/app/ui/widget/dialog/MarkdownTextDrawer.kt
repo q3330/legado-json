@@ -58,6 +58,7 @@ import io.legado.app.help.IntentData
 import io.legado.app.help.config.NgThemeRuntimeAssets
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
 import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
+import io.legado.app.ui.design.components.compose.NgDialogSurface
 import io.legado.app.ui.design.components.compose.ngDrawerContentCardColor
 import io.legado.app.ui.design.components.compose.ngDrawerPrimaryTextColor
 import io.legado.app.ui.design.components.compose.NgButton
@@ -188,11 +189,9 @@ internal fun MarkdownTextDialogContent(
     bottomActionText: String,
     onBottomAction: () -> Unit,
 ) {
-    Surface(
+    NgDialogSurface(
         modifier = Modifier.fillMaxSize(),
-        color = colorResource(R.color.ng_surface),
-        contentColor = colorResource(R.color.ng_on_surface),
-        shape = RoundedCornerShape(NgTheme.shapes.dialogDp.dp),
+        cornerRadius = NgTheme.shapes.dialogDp.dp,
     ) {
         MarkdownTextContentLayout(
             title = title,
@@ -218,7 +217,7 @@ private fun MarkdownTextContentLayout(
     showDrawerHandle: Boolean,
     modifier: Modifier,
 ) {
-    val textColor = ngDrawerPrimaryTextColor(colorResource(R.color.ng_on_surface))
+    val textColor = ngDrawerPrimaryTextColor(Color(NgTheme.colors.onSurface))
     val scrollViewRef = remember { arrayOfNulls<ScrollTextView>(1) }
     var scrollFraction by remember { mutableFloatStateOf(0f) }
     var canScroll by remember { mutableStateOf(false) }

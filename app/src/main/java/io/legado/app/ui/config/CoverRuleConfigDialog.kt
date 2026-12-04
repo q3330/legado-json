@@ -127,6 +127,7 @@ class CoverRuleConfigDialog : BottomSheetDialogFragment() {
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             attributes = attributes.apply { dimAmount = 0.22f }
             decorView.setPadding(0, 0, 0, 0)
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         val sheet = dialog?.findViewById<View>(

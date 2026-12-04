@@ -8,10 +8,12 @@ import io.legado.app.help.glide.progress.ProgressResponseBody
 import io.legado.app.help.http.CookieManager.cookieJarHeader
 import io.legado.app.model.ReadManga
 import io.legado.app.utils.NetworkUtils
+import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -105,14 +107,6 @@ val okHttpClient: OkHttpClient by lazy {
             cachedAddress ?: Dns.SYSTEM.lookup(hostname)
         }
     }
-    builder.addInterceptor { chain ->
-        val cronetInterceptor = Cronet.interceptor
-        if (AppConfig.isCronet && cronetInterceptor != null && Cronet.loader?.install() == true) {
-            cronetInterceptor.intercept(chain)
-        } else {
-            chain.proceed(chain.request())
-        }
-    }
     builder.addInterceptor(DecompressInterceptor)
     builder.build().apply {
         val okHttpName =
@@ -128,23 +122,88 @@ val okHttpClient: OkHttpClient by lazy {
     }
 }
 
-val okHttpClientManga by lazy {
-    okHttpClient.newBuilder().run {
-        val interceptors = interceptors()
-        interceptors.add(1) { chain ->
-            val request = chain.request()
-            val response = chain.proceed(request)
-            val url = request.url.toString()
-            response.newBuilder()
-                .body(ProgressResponseBody(url, LISTENER, response.body))
-                .build()
+private val mangaProxyClientCache: ConcurrentHashMap<String, OkHttpClient> by lazy {
+    ConcurrentHashMap()
+}
+
+private fun OkHttpClient.Builder.configureMangaClient(): OkHttpClient.Builder {
+    val hostMax = AppConfig.mangaHostMaxConcurrency.coerceIn(2, 16)
+    val mangaDispatcher = Dispatcher().apply {
+        maxRequests = maxOf(32, hostMax * 4)
+        maxRequestsPerHost = hostMax
+    }
+    dispatcher(mangaDispatcher)
+    connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+    callTimeout(0, TimeUnit.SECONDS)
+    connectTimeout(15, TimeUnit.SECONDS)
+    readTimeout(30, TimeUnit.SECONDS)
+    val interceptors = interceptors()
+    val insertAfterGlobalHeader = interceptors.size.coerceAtMost(2)
+    interceptors.add(insertAfterGlobalHeader) { chain ->
+        val req = chain.request()
+        val reqBuilder = req.newBuilder()
+            .removeHeader("Keep-Alive")
+            .removeHeader("Connection")
+            .removeHeader("Cache-Control")
+        if (req.header("Accept") == null) {
+            reqBuilder.header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
         }
-        interceptors.add(1) { chain ->
-            ReadManga.rateLimiter.withLimitBlocking {
-                chain.proceed(chain.request())
-            }
+        if (req.header("Sec-Fetch-Dest") == null) {
+            reqBuilder.header("Sec-Fetch-Dest", "image")
         }
-        build()
+        if (req.header("Sec-Fetch-Mode") == null) {
+            reqBuilder.header("Sec-Fetch-Mode", "no-cors")
+        }
+        chain.proceed(reqBuilder.build())
+    }
+    interceptors.add(1) { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        if (!response.isSuccessful) {
+            return@add response
+        }
+        val url = request.url.toString()
+        response.newBuilder()
+            .body(ProgressResponseBody(url, LISTENER, response.body))
+            .build()
+    }
+    interceptors.add(1) { chain ->
+        ReadManga.rateLimiter.withLimitBlocking {
+            chain.proceed(chain.request())
+        }
+    }
+    return this
+}
+
+val okHttpClientManga: OkHttpClient by lazy {
+    okHttpClient.newBuilder()
+        .configureMangaClient()
+        .build()
+}
+
+fun getMangaProxyClient(proxy: String? = null): OkHttpClient {
+    if (proxy.isNullOrBlank()) {
+        return okHttpClientManga
+    }
+    return mangaProxyClientCache.computeIfAbsent(proxy) {
+        getProxyClient(it).newBuilder()
+            .configureMangaClient()
+            .build()
+    }
+}
+
+fun updateMangaHostConcurrency(maxPerHost: Int) {
+    val clamped = maxPerHost.coerceIn(2, 16)
+    val totalMax = maxOf(32, clamped * 4)
+    okHttpClientManga.dispatcher.apply {
+        maxRequests = totalMax
+        maxRequestsPerHost = clamped
+    }
+    mangaProxyClientCache.values.forEach { client ->
+        client.dispatcher.apply {
+            maxRequests = totalMax
+            maxRequestsPerHost = clamped
+        }
     }
 }
 

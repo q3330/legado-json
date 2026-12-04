@@ -30,10 +30,10 @@ internal data class EpubPublication(
             val supported = item.location != null && item.mediaType in setOf("application/xhtml+xml", "text/html", "image/svg+xml")
             // Scripted XHTML may carry a manifest alternative; otherwise preserve its static content.
             if (supported && ("scripted" !in item.properties || item.fallback == null)) {
-                return item.location!!.copy(query = link.query, fragment = if (item.location.path == link.path) link.fragment else null)
+                return item.location.copy(query = link.query, fragment = if (item.location.path == link.path) link.fragment else null)
             }
             val next = item.fallback?.let(resourcesById::get)
-                ?: if (supported) return item.location!! else throw EpubFormatException("此正文格式没有可显示的替代内容")
+                ?: if (supported) return item.location else throw EpubFormatException("此正文格式没有可显示的替代内容")
             item = next
         }
         throw EpubFormatException("正文替代内容循环引用")

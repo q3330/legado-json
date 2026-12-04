@@ -1,41 +1,17 @@
 package io.legado.app.ui.book.manage
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.help.book.menuCapabilities
 import io.legado.app.model.localBook.canExtractOriginalCover
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckboxVariant
-import io.legado.app.ui.design.components.compose.NgFileSelectionTriStateCheckbox
-import io.legado.app.ui.design.components.compose.NgFlatActionRail
-import io.legado.app.ui.design.components.compose.NgFlatActionRailItem
-import io.legado.app.ui.design.components.compose.NgFlatActionRailVariant
-import io.legado.app.ui.design.components.compose.NgGlassDefaults
-import io.legado.app.ui.design.components.compose.NgGlassSurface
-import io.legado.app.ui.design.components.compose.NgMaterialRole
-import io.legado.app.ui.design.components.compose.NgPopupToggleState
-import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.ui.source.manage.SourceManageBottomDock
 
 private const val CACHE_ACTION_ID = 0x56200001
 private const val EXPORT_CONTENT_ACTION_ID = 0x56200002
@@ -82,83 +58,22 @@ internal fun BookshelfManageBottomDock(
     onClearSelection: () -> Unit,
     onAction: (BookshelfManageDockAction) -> Unit
 ) {
-    val menuState = remember { NgPopupToggleState() }
-    NgGlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        role = NgMaterialRole.CONTROL,
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_bookshelf_manage_control_surface)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NgFileSelectionTriStateCheckbox(
-                state = selectAllState,
-                onClick = {
-                    if (selectAllState == ToggleableState.On) {
-                        onClearSelection()
-                    } else {
-                        onSelectAll()
-                    }
-                },
-                enabled = totalCount > 0,
-                variant = NgFileSelectionCheckboxVariant.COMPACT,
-            )
-            Text(
-                text = stringResource(
-                    R.string.bookshelf_manage_selected_count,
-                    selectedCount
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp),
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(modifier = Modifier.width(84.dp)) {
-                NgFlatActionRail(
-                    items = listOf(
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_more_horiz,
-                            label = stringResource(R.string.more),
-                            enabled = selectedCount > 0,
-                            emphasized = menuState.expanded,
-                        ),
-                    ),
-                    onItemClick = { menuState.onAnchorClick() },
-                    variant = NgFlatActionRailVariant.INLINE_DIVIDED,
-                    trailingOverlay = {
-                        NgExpandableActionMenu(
-                            expanded = menuState.expanded,
-                            onDismissRequest = menuState::onDismissRequest,
-                            items = dockMoreItems().map { item ->
-                                item.copy(enabled = (eligibleCounts[item.toDockAction()] ?: 0) > 0)
-                            },
-                            onItemClick = { item ->
-                                menuState.close()
-                                onAction(item.toDockAction())
-                            },
-                            width = 160.dp,
-                            rowMinHeight = 36.dp,
-                            bottomPointerHeight = 8.dp,
-                            bottomPointerWidth = 18.dp,
-                            bottomPointerEndOffset = 34.dp,
-                            menuContainerColor = colorResource(R.color.ng_surface_card),
-                            offset = DpOffset(x = (-76).dp, y = (-12).dp),
-                        )
-                    },
-                )
-            }
-        }
-    }
+    SourceManageBottomDock(
+        selectedCount = selectedCount,
+        totalCount = totalCount,
+        selectAllState = selectAllState,
+        moreItems = dockMoreItems().map { item ->
+            item.copy(enabled = (eligibleCounts[item.toDockAction()] ?: 0) > 0)
+        },
+        onSelectAll = onSelectAll,
+        onClearSelection = onClearSelection,
+        onMoreItemClick = { item -> onAction(item.toDockAction()) },
+        modifier = modifier,
+        selectedCountText = stringResource(R.string.bookshelf_manage_selected_count, selectedCount),
+        onDeleteSelection = { onAction(BookshelfManageDockAction.DELETE) },
+        moreMenuWidth = 160.dp,
+        moreMenuOffset = DpOffset(x = (-76).dp, y = (-12).dp),
+    )
 }
 
 @Composable
@@ -213,13 +128,6 @@ private fun dockMoreItems(): List<NgExpandableActionMenuItem> = listOf(
         titleRes = R.string.clear_cache,
         iconRes = R.drawable.ic_bookshelf_manage_clear_cache,
     ),
-    NgExpandableActionMenuItem(
-        itemId = R.id.menu_del_selection,
-        titleRes = R.string.delete,
-        iconRes = R.drawable.ic_bookshelf_manage_delete,
-        dividerBefore = true,
-        danger = true
-    )
 )
 
 private fun NgExpandableActionMenuItem.toDockAction(): BookshelfManageDockAction {
@@ -234,7 +142,6 @@ private fun NgExpandableActionMenuItem.toDockAction(): BookshelfManageDockAction
         R.id.menu_update_disable -> BookshelfManageDockAction.DISABLE_UPDATE
         R.id.menu_remove_to_group -> BookshelfManageDockAction.REMOVE_GROUP
         R.id.menu_clear_cache -> BookshelfManageDockAction.CLEAR_CACHE
-        R.id.menu_del_selection -> BookshelfManageDockAction.DELETE
         else -> error("Unknown bookshelf dock action: $itemId")
     }
 }

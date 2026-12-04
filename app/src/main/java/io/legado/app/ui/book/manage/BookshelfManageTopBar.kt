@@ -1,29 +1,8 @@
 package io.legado.app.ui.book.manage
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
@@ -31,17 +10,8 @@ import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isVideo
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
-import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
-import io.legado.app.ui.design.components.compose.NgSearchBar
-import io.legado.app.ui.design.components.compose.NgSearchBarVariant
-import io.legado.app.ui.design.components.compose.NgGlassDefaults
-import io.legado.app.ui.design.components.compose.NgGlassSurface
-import io.legado.app.ui.design.components.compose.NgMaterialRole
-import io.legado.app.ui.design.components.compose.NgPopupToggleState
-import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.ui.source.manage.SourceManageTopBar
 
 private const val ALL_GROUP_ITEM_ID = 0x53FFFFFF
 private const val UNGROUPED_GROUP_ITEM_ID = 0x53FFFFFE
@@ -83,14 +53,6 @@ internal fun BookshelfManageTopBar(
     onGroupManage: () -> Unit,
     onSortChange: (BookshelfManageSort) -> Unit,
 ) {
-    val filterMenuState = remember { NgPopupToggleState() }
-    val mainMenuState = remember { NgPopupToggleState() }
-    val actionContentColor = colorResource(R.color.ng_search_icon)
-    val activeActionColor = Color(NgTheme.colors.primary)
-    val headerShape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp)
-    val headerStyle = NgGlassDefaults.bookDetailStyle(
-        containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface)
-    )
     val groupedEntries = remember(groups) {
         groups.filterNot { it.groupId == BookGroup.IdAll || it.groupId == BookGroup.IdNoGroup }
     }
@@ -209,131 +171,53 @@ internal fun BookshelfManageTopBar(
             ),
         )
     }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        NgGlassSurface(
-            modifier = Modifier.fillMaxWidth(),
-            role = NgMaterialRole.CONTROL,
-            shape = headerShape,
-            style = headerStyle
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NgFloatingToolbarBackButton(onClick = onBack)
-                NgSearchBar(
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    hint = stringResource(R.string.search_book_key),
-                    modifier = Modifier.weight(1f),
-                    variant = NgSearchBarVariant.TOOLBAR,
-                    containerColor = Color.Transparent,
-                    hideHintOnFocus = true
-                )
-                Spacer(Modifier.width(8.dp))
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { filterMenuState.onAnchorClick() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_screen),
-                            contentDescription = stringResource(R.string.screen),
-                            tint = if (filterActive || filterMenuState.expanded) {
-                                activeActionColor
-                            } else {
-                                actionContentColor
-                            },
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    NgExpandableActionMenu(
-                        expanded = filterMenuState.expanded,
-                        onDismissRequest = filterMenuState::onDismissRequest,
-                        items = filterMenuItems,
-                        defaultExpandedItemIds = setOf(FILTER_GROUP_PARENT_ITEM_ID),
-                        variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
-                        width = 172.dp,
-                        menuContainerColor = colorResource(R.color.ng_surface_card),
-                        properties = PopupProperties(
-                            focusable = true,
-                            clippingEnabled = false
-                        ),
-                        onItemClick = { item ->
-                            filterMenuState.close()
-                            when (item.itemId) {
-                                ALL_GROUP_ITEM_ID -> onResetFilter()
-                                UNGROUPED_GROUP_ITEM_ID -> onGroupSelected(BookGroup.IdNoGroup)
-                                else -> {
-                                    val typeFilter = BookshelfManageTypeFilter.entries.getOrNull(
-                                        item.itemId - FILTER_TYPE_ITEM_ID_BASE
-                                    )
-                                    if (typeFilter != null) {
-                                        onTypeFilterSelected(typeFilter)
-                                    } else {
-                                        groupedEntries.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let { group ->
-                                            onGroupSelected(group.groupId)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-                Spacer(Modifier.width(2.dp))
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { mainMenuState.onAnchorClick() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_grid_menu),
-                            contentDescription = stringResource(R.string.more),
-                            tint = if (mainMenuState.expanded) activeActionColor else actionContentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    NgExpandableActionMenu(
-                        expanded = mainMenuState.expanded,
-                        onDismissRequest = mainMenuState::onDismissRequest,
-                        items = mainMenuItems,
-                        defaultExpandedItemIds = setOf(SORT_MENU_ITEM_ID),
-                        variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
-                        width = 156.dp,
-                        menuContainerColor = colorResource(R.color.ng_surface_card),
-                        properties = PopupProperties(
-                            focusable = true,
-                            clippingEnabled = false
-                        ),
-                        onItemClick = { item ->
-                            mainMenuState.close()
-                            when (item.itemId) {
-                                R.id.menu_group_manage -> onGroupManage()
-                                else -> {
-                                    BookshelfManageSort.entries.getOrNull(item.itemId - SORT_ITEM_ID_BASE)?.let { sort ->
-                                        onSortChange(sort)
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-            }
+    val filterDefaultExpandedItemIds = remember(selectedGroupId, selectedTypeFilter) {
+        when {
+            selectedTypeFilter != null -> setOf(FILTER_TYPE_PARENT_ITEM_ID)
+            else -> setOf(FILTER_GROUP_PARENT_ITEM_ID)
         }
     }
+
+    SourceManageTopBar(
+        query = query,
+        searchHint = stringResource(R.string.search_book_key),
+        filterActive = filterActive,
+        filterItems = filterMenuItems,
+        filterDefaultExpandedItemIds = filterDefaultExpandedItemIds,
+        isGroupView = false,
+        mainMenuActive = false,
+        mainMenuItems = mainMenuItems,
+        mainMenuDefaultExpandedItemIds = setOf(SORT_MENU_ITEM_ID),
+        onBack = onBack,
+        onQueryChange = onQueryChange,
+        onFilterItemClick = { item ->
+            when (item.itemId) {
+                ALL_GROUP_ITEM_ID -> onResetFilter()
+                UNGROUPED_GROUP_ITEM_ID -> onGroupSelected(BookGroup.IdNoGroup)
+                else -> {
+                    val typeFilter = BookshelfManageTypeFilter.entries.getOrNull(
+                        item.itemId - FILTER_TYPE_ITEM_ID_BASE
+                    )
+                    if (typeFilter != null) {
+                        onTypeFilterSelected(typeFilter)
+                    } else {
+                        groupedEntries.getOrNull(item.itemId - GROUP_ITEM_ID_BASE)?.let { group ->
+                            onGroupSelected(group.groupId)
+                        }
+                    }
+                }
+            }
+        },
+        onMainMenuItemClick = { item ->
+            when (item.itemId) {
+                R.id.menu_group_manage -> onGroupManage()
+                else -> {
+                    BookshelfManageSort.entries.getOrNull(item.itemId - SORT_ITEM_ID_BASE)?.let { sort ->
+                        onSortChange(sort)
+                    }
+                }
+            }
+        },
+        showViewModeToggle = false,
+    )
 }

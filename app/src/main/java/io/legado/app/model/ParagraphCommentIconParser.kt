@@ -45,7 +45,7 @@ object ParagraphCommentIconParser {
             number(options[name])?.let { return it }
         }
         val image = src.substring(0, marker.start()).trim()
-        decodeSvg(image)?.let(::svgLabel)?.let { return it }
+        decodeSvg(image)?.let { svgLabel(it) }?.let { return it }
         // Generated and remote images go through the reader's normal image provider. Read its result
         // before interpreting a literal generator argument: sources can display 154 as "99+".
         if (js.isNotBlank() || !image.startsWith("data:", true)) originalImageLabel()?.let { return it }

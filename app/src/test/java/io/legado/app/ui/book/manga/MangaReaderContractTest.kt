@@ -68,4 +68,23 @@ class MangaReaderContractTest {
         assertEquals("图片 3/4", mangaFooterText(MangaFooterContent.IMAGE_NUMBER, short, "", "", null))
         assertEquals("章节 2/3", mangaFooterText(MangaFooterContent.CHAPTER_NUMBER, short, "", "", null))
     }
+    @Test fun mangaImageRotationStepsByNinetyAndPersistsPerBook() {
+        assertEquals(0, normalizeMangaRotation(0))
+        assertEquals(90, normalizeMangaRotation(90))
+        assertEquals(180, normalizeMangaRotation(180))
+        assertEquals(270, normalizeMangaRotation(270))
+        assertEquals(0, normalizeMangaRotation(360))
+        assertEquals(270, normalizeMangaRotation(-90))
+        assertEquals(90, nextMangaRotation(0))
+        assertEquals(180, nextMangaRotation(90))
+        assertEquals(270, nextMangaRotation(180))
+        assertEquals(0, nextMangaRotation(270))
+        val gson = Gson()
+        val config = Book.ReadConfig(mangaImageRotation = 90)
+        val restored = gson.fromJson(gson.toJson(config), Book.ReadConfig::class.java)
+        assertEquals(90, restored.mangaImageRotation)
+        assertEquals(0, gson.fromJson("{\"reverseToc\":true}", Book.ReadConfig::class.java).mangaImageRotation)
+        assertEquals("mangaImageRotation", Book.ReadConfig::class.java.getDeclaredField("mangaImageRotation")
+            .getAnnotation(SerializedName::class.java)?.value)
+    }
 }

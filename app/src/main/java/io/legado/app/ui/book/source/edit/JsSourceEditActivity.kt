@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** JS 书源的保存、调试与登录编排，实际代码编辑复用统一代码编辑器。 */
-class JsSourceEditActivity : BaseActivity<ComposeActivityBinding>(imageBg = false) {
+class JsSourceEditActivity : BaseActivity<ComposeActivityBinding>() {
 
     companion object {
         private const val STATE_OPENED_SOURCE_URL = "openedSourceUrl"
@@ -68,11 +68,11 @@ class JsSourceEditActivity : BaseActivity<ComposeActivityBinding>(imageBg = fals
             return@registerForActivityResult
         }
         returnedSessionId?.let { editSessionId = it }
-        val action = data?.getStringExtra(CodeEditActivity.EXTRA_RESULT_ACTION)
-        val textChanged = data?.getBooleanExtra(
+        val action = data.getStringExtra(CodeEditActivity.EXTRA_RESULT_ACTION)
+        val textChanged = data.getBooleanExtra(
             CodeEditActivity.EXTRA_RESULT_TEXT_CHANGED,
             true,
-        ) ?: true
+        )
         val debugRequested = action == CodeEditActivity.RESULT_ACTION_DEBUG_SOURCE
         val loginRequested = action == CodeEditActivity.RESULT_ACTION_LOGIN_SOURCE
         stage = stageForEditorResult(debugRequested, loginRequested)

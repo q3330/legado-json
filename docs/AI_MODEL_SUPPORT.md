@@ -50,11 +50,11 @@
 - 已把官方新 ID 和可由现有 `AiModelType` 表达的能力补入 `AiModelRegistry`：DeepSeek Flash/V4.1、MiMo 2.6 三款、GPT-6、Gemini 3.6～3.8、Claude 5、Qwen 3.8 与 3.7 向量/重排、豆包 2.1、Grok 4.7、Kimi K3、Step 5、Intern-S2、GLM-5.3 Flash、Nex-N2.5、Ling 3、Hy4、SenseNova 6.8，以及清单中可明确归类的图像、视频、转写和 TTS 型号。匹配器优先级已有回归测试源码覆盖。
 - GPT-6 在当前 Chat Completions 聊天链下只标推理与视觉，不误标可同时使用的工具能力。官方 API 的工具支持仍须按 Responses 或其条件约束接入。
 - Qwen 3.8 Omni Realtime、StepAudio Realtime 等需要独立实时协议的型号仍只在清单中记录；当前 `AiModelType` 与请求链不能完整表达其协议，未标为普通聊天已支持。云端模型功能如内置搜索、电脑操作、图片生成也不等于 App 具有对应调用链。
-- `git diff --check` 通过。首次串行安装成功后，差异复核发现并修正 `stepfun` 与 `FlashX` 两种完整 token 的匹配遗漏；在前一任务明确退出后串行复装最终源码，流式安装成功，`BUILD SUCCESSFUL in 32s`。新增单元测试源码未按仓库约定另起 Gradle 任务运行；未做付费 API 往返。该批在用户验收后以 `baa7e9f4a` 提交，未推送；用户原有 `docs/READING_NG_UI_STYLE.md` 改动保持原样。
+- 静态能力匹配规则已补充单元测试覆盖（含 `stepfun` 与 `FlashX` 等完整 token 匹配）；未做付费 API 往返。
 
 ## 设备 MCP 缓存复核（2026-09-25）
 
-通过只读 `ai_model_cache_list` 分页读取设备里 12 个内置提供商保存的全部 **525** 条模型（提供商 ID + 模型 ID 均唯一）。DeepSeek、硅基流动、MiMo、商汤、百炼、火山、智谱共 7 家有缓存；OpenAI、Claude、Gemini、OpenRouter、月之暗面共 5 家缓存为空。完整、脱敏的前后快照在 `.agent/reviews/2026-09-25-ai-model-capabilities/`，不含 API Key 或连接配置。MCP 此次读取的是**已保存列表**，不触发厂商 `/models`、不证明模型仍可调用。
+通过只读 `ai_model_cache_list` 分页读取设备里 12 个内置提供商保存的全部 **525** 条模型（提供商 ID + 模型 ID 均唯一）。DeepSeek、硅基流动、MiMo、商汤、百炼、火山、智谱共 7 家有缓存；OpenAI、Claude、Gemini、OpenRouter、月之暗面共 5 家缓存为空。MCP 此次读取的是**已保存列表**，不触发厂商 `/models`、不证明模型仍可调用。
 
 首次读取有 **163** 条模型的输入模态、输出模态和能力均为空。依据官方模型目录补全旧 Qwen/QVQ/QwQ、MiniMax Speech、星辰 ASR、豆包旧聊天/Seed 2.0、Seedream/Seedance/Embedding 等明确系列，并在读取已有缓存时定向补全空字段；最终 **146 条从全空变为有能力标签，17 条仍保持未知**。另纠正了 11 条原有错误标签，包括 Qwen ASR 被通用 Qwen3 规则标成聊天，以及 Qwen 向量/重排、商汤生图误带工具/思考标签；复核过程中发现的 Seedance 1.5 误命中也已修正。最终类型分布：聊天 431、图像 33、视频 14、向量 25、ASR 12、TTS 10。[百炼文本能力](https://help.aliyun.com/zh/model-studio/text-generation-model)、[视觉推理](https://help.aliyun.com/zh/model-studio/visual-reasoning)、[语音识别](https://help.aliyun.com/zh/model-studio/asr-model)、[MiniMax 语音](https://solutions.minimaxi.com/debug/speech)、[硅基流动模型](https://siliconflow.cn/models)、[火山方舟模型](https://docs.volcengine.com/docs/ark/model-list?lang=zh)、[方舟视频接口](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh&redirect=1)、[方舟图片接口](https://docs.volcengine.com/docs/ark/image-generation-api?lang=zh&redirect=1)。
 

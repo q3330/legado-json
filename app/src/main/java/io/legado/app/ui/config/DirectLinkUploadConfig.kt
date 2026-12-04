@@ -75,6 +75,7 @@ class DirectLinkUploadConfig : BaseComposeDialogFragment() {
     override fun onStart() {
         super.onStart()
         applyNgDialogWindow()
+        @Suppress("DEPRECATION")
         dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
@@ -123,7 +124,7 @@ class DirectLinkUploadConfig : BaseComposeDialogFragment() {
 
     private fun pasteRule() {
         runCatching {
-            val text = requireContext().getClipText()?.toString()
+            val text = requireContext().getClipText()
                 ?.takeIf(String::isNotBlank)
                 ?: error("剪贴板为空")
             GSON.fromJsonObject<DirectLinkUpload.Rule>(text).getOrThrow()

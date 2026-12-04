@@ -79,7 +79,9 @@ internal fun MangaPagedImages(ui: MangaReaderState, onPage: (BaseMangaPage) -> U
     val targetLayer = rememberGraphicsLayer()
     val currentRecord = remember { RecordedMangaPage() }
     val targetRecord = remember { RecordedMangaPage() }
-    val preloader = remember(context, ui.bookUrl, ui.sourceOrigin) { MangaImagePreloader(context) }
+    val preloader = remember(context, ui.bookUrl, ui.sourceOrigin) {
+        MangaImagePreloader(context, sourceOrigin = ui.sourceOrigin)
+    }
     DisposableEffect(preloader) { onDispose { preloader.clear() } }
     val background = colorResource(R.color.book_ant_10)
 
@@ -110,11 +112,26 @@ internal fun MangaPagedImages(ui: MangaReaderState, onPage: (BaseMangaPage) -> U
                 page?.let(latestPage)
             }
         }
-        LaunchedEffect(ui.active, ui.pages, ui.preload) {
+        LaunchedEffect(
+            ui.active,
+            ui.pages,
+            ui.preload,
+            ui.preloadImmediateForward,
+            ui.preloadBackward,
+            ui.preloadConcurrency,
+        ) {
             if (!ui.active) { preloader.clear(); return@LaunchedEffect }
             var previous = position
             snapshotFlow { position }.collect { index ->
-                preloader.update(ui.pages, index, ui.preload, index >= previous)
+                preloader.update(
+                    pages = ui.pages,
+                    position = index,
+                    count = ui.preload,
+                    forward = index >= previous,
+                    immediateForwardCount = ui.preloadImmediateForward,
+                    backwardCount = ui.preloadBackward,
+                    maxInFlight = ui.preloadConcurrency,
+                )
                 previous = index
             }
         }

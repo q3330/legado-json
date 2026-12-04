@@ -27,7 +27,7 @@ object BookAiAssistantLauncher {
             addProperty("book_name", book.name)
             addProperty("book_author", book.author)
             addProperty("book_url", book.bookUrl)
-            book.originName?.takeIf { it.isNotBlank() }?.let { addProperty("origin_name", it) }
+            book.originName.takeIf { it.isNotBlank() }?.let { addProperty("origin_name", it) }
             addProperty("character_name", name)
             addProperty("selected_text", name)
             addProperty("current_chapter_index", chapterIndex + 1)

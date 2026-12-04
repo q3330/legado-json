@@ -1,49 +1,38 @@
 package io.legado.app.ui.book.changesource
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -59,17 +48,6 @@ import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgSearchBar
 import io.legado.app.ui.design.theme.NgTheme
 import kotlinx.coroutines.launch
-
-internal data class ChangeChapterSourceSettingsUi(
-    val checkAuthor: Boolean,
-    val loadWordCount: Boolean,
-    val loadInfo: Boolean,
-    val loadToc: Boolean,
-    val selectedGroup: String,
-    val groups: List<String>,
-    val sameTypeOnly: Boolean = true,
-    val selectedGroupUnavailable: Boolean = false,
-)
 
 @Composable
 internal fun ChangeChapterSourceDialogContent(
@@ -158,17 +136,10 @@ internal fun ChangeChapterSourceDialogContent(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     containerColor = Color(colors.inputContainer),
                 )
-                if (searching) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = Color(colors.primary),
-                        trackColor = Color(colors.outline).copy(alpha = 0.32f),
-                    )
-                } else {
-                    Spacer(Modifier.height(2.dp))
-                }
+                ChangeBookSourceLoadingIndicator(
+                    searching = searching,
+                    trackColor = Color(colors.outline).copy(alpha = 0.32f),
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -184,25 +155,21 @@ internal fun ChangeChapterSourceDialogContent(
                             items = searchBooks,
                             key = { _, item -> "${item.origin}\u0000${item.bookUrl}" },
                         ) { _, item ->
-                            ChangeChapterSourceRow(
+                            ChangeSourceResultRow(
                                 item = item,
                                 current = item.bookUrl == oldBookUrl,
                                 score = getScore(item),
                                 showWordCount = AppConfig.changeSourceLoadWordCount,
+                                style = ChangeSourceRowStyle.CHAPTER_CARD,
                                 onClick = { onSourceClick(item) },
                                 onAction = { action -> onSourceAction(action, item) },
                                 onScoreChanged = { score -> onScoreChanged(item, score) },
                             )
                         }
                     }
-                    if (searchBooks.isEmpty() && settings.selectedGroupUnavailable) {
-                        Text(
-                            text = stringResource(R.string.change_source_no_matching_group_hint),
-                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                            color = Color(colors.onSurfaceVariant),
-                            fontSize = 13.sp,
-                        )
-                    }
+                    ChangeSourceEmptyGroupHint(
+                        visible = searchBooks.isEmpty() && settings.selectedGroupUnavailable,
+                    )
                     if (showToc) {
                         Column(
                             modifier = Modifier
@@ -354,164 +321,6 @@ private fun ChangeChapterSourceHeader(
             onRefreshList = onRefreshList,
         )
     }
-}
-
-internal enum class ChangeChapterSourceAction {
-    TOP,
-    BOTTOM,
-    EDIT,
-    DISABLE,
-    DELETE,
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ChangeChapterSourceRow(
-    item: SearchBook,
-    current: Boolean,
-    score: Int,
-    showWordCount: Boolean,
-    onClick: () -> Unit,
-    onAction: (ChangeChapterSourceAction) -> Unit,
-    onScoreChanged: (Int) -> Unit,
-) {
-    val colors = NgTheme.colors
-    var menuExpanded by remember(item.bookUrl) { mutableStateOf(false) }
-    Box {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(colors.inputContainer))
-                .combinedClickable(
-                    role = Role.Button,
-                    onClick = onClick,
-                    onLongClick = { menuExpanded = true },
-                )
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                IconButton(
-                    onClick = { onScoreChanged(if (score > 0) 0 else 1) },
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_praise),
-                        contentDescription = stringResource(R.string.like_source),
-                        tint = Color(colors.error).copy(alpha = if (score > 0) 1f else 0.34f),
-                    )
-                }
-                IconButton(
-                    onClick = { onScoreChanged(if (score < 0) 0 else -1) },
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_praise),
-                        contentDescription = stringResource(R.string.not_like_source),
-                        modifier = Modifier.rotate(180f),
-                        tint = colorResource(R.color.ng_info)
-                            .copy(alpha = if (score < 0) 1f else 0.34f),
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = item.originName,
-                        modifier = Modifier.weight(1f),
-                        color = Color(colors.onSurface),
-                        fontSize = 15.sp,
-                        fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = item.author,
-                        modifier = Modifier.padding(start = 8.dp),
-                        color = Color(colors.onSurfaceVariant),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (current) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_check),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(start = 6.dp)
-                                .size(18.dp),
-                            tint = Color(colors.primary),
-                        )
-                    }
-                }
-                Text(
-                    text = item.getDisplayLastChapterTitle(),
-                    modifier = Modifier.padding(top = 4.dp),
-                    color = Color(colors.onSurfaceVariant),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (showWordCount) {
-                    Row(
-                        modifier = Modifier.padding(top = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item.chapterWordCountText?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, color = Color(colors.onSurfaceVariant), fontSize = 11.sp)
-                        }
-                        if (item.respondTime >= 0) {
-                            Text(
-                                text = stringResource(R.string.respondTime, item.respondTime),
-                                color = Color(colors.onSurfaceVariant),
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            containerColor = Color(colors.dialogContainer),
-        ) {
-            SourceActionMenuItem(R.string.to_top, ChangeChapterSourceAction.TOP) {
-                menuExpanded = false
-                onAction(it)
-            }
-            SourceActionMenuItem(R.string.to_bottom, ChangeChapterSourceAction.BOTTOM) {
-                menuExpanded = false
-                onAction(it)
-            }
-            SourceActionMenuItem(R.string.edit_source, ChangeChapterSourceAction.EDIT) {
-                menuExpanded = false
-                onAction(it)
-            }
-            SourceActionMenuItem(R.string.disable_source, ChangeChapterSourceAction.DISABLE) {
-                menuExpanded = false
-                onAction(it)
-            }
-            SourceActionMenuItem(R.string.delete_source, ChangeChapterSourceAction.DELETE) {
-                menuExpanded = false
-                onAction(it)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SourceActionMenuItem(
-    labelRes: Int,
-    action: ChangeChapterSourceAction,
-    onClick: (ChangeChapterSourceAction) -> Unit,
-) {
-    DropdownMenuItem(
-        text = { Text(stringResource(labelRes)) },
-        onClick = { onClick(action) },
-    )
 }
 
 @Composable

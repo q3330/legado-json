@@ -1,8 +1,11 @@
 # 阅读[API](/app/src/main/java/io/legado/app/api/controller)
 
-## 对于[Web](/app/src/main/java/io/legado/app/web/)的配置
+## 对于 [Web](app/src/main/java/io/legado/app/web/) 的配置
 
-您需要先在设置中启用"Web 服务"。
+您需要在设置中启用「Web 服务」。
+
+* **CORS 访问限制**：`HttpServer` 仅对本机（`localhost`、`127.0.0.1`、`::1`）及私有局域网 IP（`192.168.*`、`10.*`、`172.16.*–172.31.*`）反射 `Access-Control-Allow-Origin` 响应头，公网来源不会返回 CORS 允许头。
+* **MCP 服务**：如需通过 Model Context Protocol 访问书架、书源、发现、订阅与 AI 调试能力，请参阅 [docs/MCP_API.md](docs/MCP_API.md)。
 
 ## 使用
 
@@ -11,13 +14,13 @@
 以下说明假设您的操作在本机进行，且开放端口为1234。  
 如果您要从远程计算机访问[阅读]()，请将`127.0.0.1`替换成手机IP。
 
-#### 插入单个书源
+#### 插入单个书源或订阅源
 
-请求BODY内容为`JSON`字符串，  
-格式参考[这个文件](/app/src/main/java/io/legado/app/data/entities/BookSource.kt)
+请求 BODY 内容为 `JSON` 字符串，书源格式参考 [BookSource.kt](app/src/main/java/io/legado/app/data/entities/BookSource.kt)，订阅源格式参考 [RssSource.kt](app/src/main/java/io/legado/app/data/entities/RssSource.kt)。
 
 ```
 URL = http://127.0.0.1:1234/saveBookSource
+URL = http://127.0.0.1:1234/saveRssSource
 Method = POST
 ```
 
@@ -141,6 +144,15 @@ Method = GET
 
 获取APP内的所有书籍。
 
+#### 刷新书籍目录
+
+```
+URL = http://127.0.0.1:1234/refreshToc?url=xxx
+Method = GET
+```
+
+重新从书源拉取指定图书的最新章节列表。
+
 #### 获取书籍章节列表
 
 ```
@@ -175,20 +187,38 @@ Method = GET
 
 #### 保存书籍进度
 
-请求BODY内容为`JSON`字符串，  
-格式参考[这个文件](/app/src/main/java/io/legado/app/data/entities/BookProgress.kt)。
+请求 BODY 内容为 `JSON` 字符串，  
+格式参考 [BookProgress.kt](app/src/main/java/io/legado/app/data/entities/BookProgress.kt)。
 
 ```
 URL = http://127.0.0.1:1234/saveBookProgress
 Method = POST
 ```
 
-### [Content Provider](/app/src/main/java/io/legado/app/api/ReaderProvider.kt)
+#### 上传本地书籍
 
+通过 `multipart/form-data` 上传本地书籍文件（TXT / EPUB 等）并自动导入书架。
 
-* 需声明`io.legado.READ_WRITE`权限
-* `providerHost`为`包名.readerProvider`, 如`io.legado.app.release.readerProvider`,不同包的地址不同,防止冲突安装失败
-* 以下出现的`providerHost`请自行替换
+```
+URL = http://127.0.0.1:1234/addLocalBook
+Method = POST
+```
+
+#### 获取/保存阅读配置
+
+```
+URL = http://127.0.0.1:1234/getReadConfig
+Method = GET
+
+URL = http://127.0.0.1:1234/saveReadConfig
+Method = POST
+```
+
+### [Content Provider](app/src/main/java/io/legado/app/api/ReaderProvider.kt)
+
+* 当前 `AndroidManifest.xml` 中 `ReaderProvider` 配置为 `android:exported="true"` 且未附加自定义权限声明。
+* `providerHost` 为 `包名.readerProvider`：正式版为 `io.legado.json.readerProvider`，调试版为 `io.legado.json.debug.readerProvider`。
+* 以下出现的 `providerHost` 请按实际安装版本替换。
 
 #### 插入单个书源or订阅源
 
@@ -262,6 +292,15 @@ Method = insert
 
 ```
 URL = content://providerHost/books/query
+Method = query
+```
+
+#### 刷新书籍目录
+
+重新拉取指定图书的章节列表，用 `Cursor.getString(0)` 取出返回结果。
+
+```
+URL = content://providerHost/book/refreshToc/query?url=xxx
 Method = query
 ```
 

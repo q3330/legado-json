@@ -104,8 +104,14 @@ fun VideoPlayerScreen(
     var locked by remember { mutableStateOf(VideoPlay.lockCurScreen) }
     var danmaku by remember { mutableStateOf(VideoPlay.danmakuShow) }
     var aspectMode by remember { mutableStateOf(VideoAspectMode.fromName(VideoPlay.aspectMode)) }
-    var screenDisplayOverlay by remember { mutableStateOf(VideoPlay.screenDisplayOverlay) }
+    var showNetSpeedOverlay by remember { mutableStateOf(VideoPlay.showNetSpeedOverlay) }
+    var showTimeOverlay by remember { mutableStateOf(VideoPlay.showTimeOverlay) }
     var ijkHardwareDecode by remember { mutableStateOf(VideoPlay.ijkHardwareDecode) }
+    var autoPlay by remember { mutableStateOf(VideoPlay.autoPlay) }
+    var startFull by remember { mutableStateOf(VideoPlay.startFull) }
+    var fullBottomProgressBar by remember { mutableStateOf(VideoPlay.fullBottomProgressBar) }
+    var autoFallbackIjk by remember { mutableStateOf(VideoPlay.autoFallbackIjk) }
+    var longPressSpeed by remember { mutableIntStateOf(VideoPlay.longPressSpeed) }
     var skipIntroSec by remember(revision, state.mediaRevision) { mutableIntStateOf(VideoPlay.skipIntroSec) }
     var skipOutroSec by remember(revision, state.mediaRevision) { mutableIntStateOf(VideoPlay.skipOutroSec) }
     var expandedIntro by rememberSaveable { mutableStateOf(false) }
@@ -264,7 +270,7 @@ fun VideoPlayerScreen(
     val surface = colors.surface
     val stablePlayback = state.playing && !state.preparing && !state.buffering && state.error == null && !state.networkConfirmation
     val isLoadingVideo = state.preparing || state.buffering
-    val netSpeedText by rememberVideoLoadingNetSpeed(active = isLoadingVideo || (!windowed && screenDisplayOverlay))
+    val netSpeedText by rememberVideoLoadingNetSpeed(active = isLoadingVideo || showNetSpeedOverlay)
 
     LaunchedEffect(bookUrl, VideoPlay.toc, revision) {
         VideoDownloadCache.syncCachedChapters(VideoPlay.book, VideoPlay.toc.orEmpty())
@@ -401,8 +407,7 @@ fun VideoPlayerScreen(
                             items = videoMoreItems(),
                             onItemClick = { item ->
                                 more = false
-                                if (item.itemId == R.id.menu_config_settings) panel = "settings"
-                                else onAction(item.itemId)
+                                onAction(item.itemId)
                             },
                             properties = PopupProperties(focusable = true),
                         )
@@ -527,8 +532,7 @@ fun VideoPlayerScreen(
                                             items = videoMoreItems(),
                                             onItemClick = { item ->
                                                 more = false
-                                                if (item.itemId == R.id.menu_config_settings) panel = "settings"
-                                                else onAction(item.itemId)
+                                                onAction(item.itemId)
                                             },
                                             properties = PopupProperties(focusable = true),
                                         )
@@ -710,7 +714,7 @@ fun VideoPlayerScreen(
                                         VideoControlIconButton(
                                             icon = VideoIcons.Tune,
                                             contentDescription = "播放工具",
-                                            active = screenDisplayOverlay || state.engineType == io.legado.app.help.video.VideoEngineType.IJK,
+                                            active = showNetSpeedOverlay || showTimeOverlay || state.engineType == io.legado.app.help.video.VideoEngineType.IJK,
                                             accentColor = primary,
                                             onClick = { panel = "tools"; interaction++ },
                                         )
@@ -728,7 +732,7 @@ fun VideoPlayerScreen(
                                 }
                             }
                         }
-                    } else if (!windowed && VideoPlay.fullBottomProgressBar) {
+                    } else if (!windowed && fullBottomProgressBar) {
                         LinearProgressIndicator(
                             progress = {
                                 if (state.duration > 0) state.position.toFloat() / state.duration else 0f
@@ -741,12 +745,14 @@ fun VideoPlayerScreen(
                         )
                     }
 
-                    if (!windowed && !locked) {
+                    if (!locked) {
                         VideoScreenDisplayOverlay(
                             state = state,
                             netSpeedText = netSpeedText,
+                            windowed = windowed,
                             controlsVisible = controls,
-                            screenDisplayEnabled = screenDisplayOverlay,
+                            showNetSpeed = showNetSpeedOverlay,
+                            showTime = showTimeOverlay,
                         )
                     }
 
@@ -964,10 +970,17 @@ fun VideoPlayerScreen(
             episodeCacheKey = { VideoDownloadCache.cacheKey(VideoPlay.book, it, null) },
             onDownloadEpisode = ::triggerEpisodeDownload,
         )
-        "settings" -> VideoSettings {
-            skipIntroSec = VideoPlay.skipIntroSec
-            skipOutroSec = VideoPlay.skipOutroSec
-            panel = ""
+        "holdSpeed" -> Dialog(onDismissRequest = { panel = "" }) {
+            VideoHoldSpeedPicker(
+                speed = longPressSpeed,
+                onCancel = { panel = "" },
+                onConfirm = { newSpeed ->
+                    longPressSpeed = newSpeed
+                    VideoPlay.longPressSpeed = newSpeed
+                    panel = ""
+                    flashHud(VideoHudState.Toast("长按倍速已设为 ${newSpeed / 10f}x"))
+                },
+            )
         }
         "skip" -> VideoSkipSheet(
             onSaved = { i, o ->
@@ -1072,13 +1085,25 @@ fun VideoPlayerScreen(
                 }
                 add(
                     VideoToolItem(
-                        icon = VideoIcons.ScreenDisplay,
-                        label = if (screenDisplayOverlay) "屏显:开" else "屏显:关",
-                        active = screenDisplayOverlay,
+                        icon = VideoIcons.NetSpeed,
+                        label = if (showNetSpeedOverlay) "网速:开" else "网速:关",
+                        active = showNetSpeedOverlay,
                         onClick = {
-                            screenDisplayOverlay = !screenDisplayOverlay
-                            VideoPlay.screenDisplayOverlay = screenDisplayOverlay
-                            flashHud(VideoHudState.Toast(if (screenDisplayOverlay) "已开启全屏右上角屏显" else "已关闭屏显"))
+                            showNetSpeedOverlay = !showNetSpeedOverlay
+                            VideoPlay.showNetSpeedOverlay = showNetSpeedOverlay
+                            flashHud(VideoHudState.Toast(if (showNetSpeedOverlay) "已开启右上角网速显示" else "已关闭网速显示"))
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Time,
+                        label = if (showTimeOverlay) "时间:开" else "时间:关",
+                        active = showTimeOverlay,
+                        onClick = {
+                            showTimeOverlay = !showTimeOverlay
+                            VideoPlay.showTimeOverlay = showTimeOverlay
+                            flashHud(VideoHudState.Toast(if (showTimeOverlay) "已开启左上角时间显示" else "已关闭时间显示"))
                         },
                     )
                 )
@@ -1114,6 +1139,63 @@ fun VideoPlayerScreen(
                         icon = VideoIcons.External,
                         label = "外部播放",
                         onClick = { onAction(R.id.menu_open_other_video_player) },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.AutoPlay,
+                        label = if (autoPlay) "自动播放:开" else "自动播放:关",
+                        active = autoPlay,
+                        dismissOnClick = false,
+                        onClick = {
+                            autoPlay = !autoPlay
+                            VideoPlay.autoPlay = autoPlay
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.Fullscreen,
+                        label = if (startFull) "直接全屏:开" else "直接全屏:关",
+                        active = autoPlay && startFull,
+                        enabled = autoPlay,
+                        dismissOnClick = false,
+                        onClick = {
+                            startFull = !startFull
+                            VideoPlay.startFull = startFull
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.BottomProgress,
+                        label = if (fullBottomProgressBar) "底部进度:开" else "底部进度:关",
+                        active = fullBottomProgressBar,
+                        dismissOnClick = false,
+                        onClick = {
+                            fullBottomProgressBar = !fullBottomProgressBar
+                            VideoPlay.fullBottomProgressBar = fullBottomProgressBar
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.FallbackEngine,
+                        label = if (autoFallbackIjk) "失败切IJK:开" else "失败切IJK:关",
+                        active = autoFallbackIjk,
+                        dismissOnClick = false,
+                        onClick = {
+                            autoFallbackIjk = !autoFallbackIjk
+                            VideoPlay.autoFallbackIjk = autoFallbackIjk
+                        },
+                    )
+                )
+                add(
+                    VideoToolItem(
+                        icon = VideoIcons.HoldSpeed,
+                        label = "长按:${longPressSpeed / 10f}x",
+                        active = longPressSpeed != 30,
+                        onClick = { panel = "holdSpeed" },
                     )
                 )
             }
@@ -1317,10 +1399,8 @@ private fun ChapterStrip(
 private fun videoMoreItems() = buildList {
     fun item(id: Int, title: Int, icon: Int = R.drawable.ic_cfg_about) = add(NgExpandableActionMenuItem(id, title, icon))
     if ((VideoPlay.source as? BookSource)?.customButton == true) item(R.id.menu_custom_btn, R.string.custom_button, R.drawable.ic_custom)
-    item(R.id.menu_config_settings, R.string.config_settings, R.drawable.ic_settings)
     if (!VideoPlay.source?.loginUrl.isNullOrBlank()) item(R.id.menu_login, R.string.login, R.drawable.ic_lock_outline)
     item(R.id.menu_copy_video_url, R.string.copy_play_url, R.drawable.ic_copy)
-    item(R.id.menu_open_other_video_player, R.string.open_other_video_player)
     item(R.id.menu_edit_source, R.string.edit_book_source, R.drawable.ic_edit)
     item(R.id.menu_log, R.string.log, R.drawable.ic_bug_report)
     item(R.id.menu_network_log, R.string.network_request_log, R.drawable.ic_network_check)

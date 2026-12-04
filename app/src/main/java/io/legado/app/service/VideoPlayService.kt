@@ -23,7 +23,9 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import androidx.annotation.OptIn
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.dynamicanimation.animation.FloatPropertyCompat
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -91,7 +93,9 @@ class VideoPlayService : BaseService(), androidx.savedstate.SavedStateRegistryOw
     private var upNotificationJob: Coroutine<*>? = null
     private var animator: SpringAnimation? = null
     private var cover: Bitmap =
-        BitmapFactory.decodeResource(appCtx.resources, R.drawable.icon_read_book)
+        AppCompatResources.getDrawable(appCtx, R.drawable.icon_read_book)
+            ?.toBitmap(192, 192)
+            ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     private var broadcastReceiver: BroadcastReceiver? = null
     private fun updateViewPosition() {
         try {
@@ -303,7 +307,11 @@ class VideoPlayService : BaseService(), androidx.savedstate.SavedStateRegistryOw
             val notification = NotificationCompat.Builder(this, AppConst.channelIdReadAloud)
                 .setSmallIcon(R.drawable.ic_volume_up).setContentTitle(getString(R.string.video))
                 .setOngoing(true).setOnlyAlertOnce(true).build()
-            startForeground(NotificationId.VideoPlayService, notification)
+            startForeground(
+                NotificationId.VideoPlayService,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
             foregroundReady = true
         } catch (error: Exception) {
             AppLog.put("启动视频前台服务失败", error, true)
@@ -323,7 +331,7 @@ class VideoPlayService : BaseService(), androidx.savedstate.SavedStateRegistryOw
             }
         }
         val intentFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        registerReceiver(broadcastReceiver, intentFilter)
+        registerReceiver(broadcastReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED)
     }
 
     /**

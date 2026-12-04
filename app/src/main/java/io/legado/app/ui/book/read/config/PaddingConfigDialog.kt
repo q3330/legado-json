@@ -43,6 +43,7 @@ class PaddingConfigDialog : BaseComposeDialogFragment() {
         applyNgDialogWindow(marginDp = 12, dimAmount = 0.4f)
         dialog?.window?.apply {
             setGravity(Gravity.CENTER)
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }

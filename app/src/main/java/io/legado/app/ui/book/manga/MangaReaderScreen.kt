@@ -345,6 +345,40 @@ private fun MangaModule(state: MangaReaderState, onSetting: (MangaSetting, Int) 
                     MangaValueSlider("绿", state.filter.g) { onSetting(MangaSetting.GREEN, it) }
                     MangaValueSlider("蓝", state.filter.b) { onSetting(MangaSetting.BLUE, it) }
                     MangaValueSlider("透明", state.filter.a) { onSetting(MangaSetting.ALPHA, it) }
+                    MangaDivider(Modifier.padding(vertical = 4.dp))
+                    Row(
+                        Modifier.fillMaxWidth().height(56.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("旋转显示图片", fontSize = 15.sp, color = Color(NgTheme.colors.onSurface))
+                            Text(
+                                "仅对本书生效 · 当前 ${state.imageRotation}°",
+                                Modifier.padding(top = 2.dp),
+                                fontSize = 12.sp,
+                                color = Color(NgTheme.colors.onSurfaceVariant),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(NgTheme.colors.primary).copy(alpha = 0.14f))
+                                .border(1.dp, Color(NgTheme.colors.primary).copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                                .clickable(role = Role.Button) {
+                                    onSetting(MangaSetting.IMAGE_ROTATION, nextMangaRotation(state.imageRotation))
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "旋转 90°",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(NgTheme.colors.primary),
+                            )
+                        }
+                    }
                 }
                 MangaPanel.SETTINGS -> {
                     MangaSwitch("点击翻页", state.clickTurn) { onSetting(MangaSetting.CLICK, it) }
@@ -361,7 +395,12 @@ private fun MangaModule(state: MangaReaderState, onSetting: (MangaSetting, Int) 
                         }
                     }
                     MangaDivider()
-                    MangaNumber("预加载图片", state.preload, "张", 0, 9999) { onSetting(MangaSetting.PRELOAD, it) }
+                    MangaNumber("预加载图片", state.preload, "张", 0, 9999, zeroLabel = "全部") { onSetting(MangaSetting.PRELOAD, it) }
+                    MangaNumber("紧邻向后优先", state.preloadImmediateForward, "张", 0, 20) { onSetting(MangaSetting.PRELOAD_IMMEDIATE_FORWARD, it) }
+                    MangaNumber("向前预加载", state.preloadBackward, "张", 0, 30) { onSetting(MangaSetting.PRELOAD_BACKWARD, it) }
+                    MangaNumber("预加载并发", state.preloadConcurrency, "线程", 1, 8) { onSetting(MangaSetting.PRELOAD_CONCURRENCY, it) }
+                    MangaNumber("图床单域并发", state.hostMaxConcurrency, "连接", 2, 16) { onSetting(MangaSetting.HOST_MAX_CONCURRENCY, it) }
+                    MangaDivider()
                     MangaLink("原网页") { onAction(MangaAction.OPEN_WEB) }
                     MangaLink("网页打开方式") { onAction(MangaAction.WEB_MODE) }
                 }
@@ -552,13 +591,22 @@ private fun MangaValueSlider(title: String, value: Int, label: String = value.to
 }
 
 @Composable
-private fun MangaNumber(title: String, value: Int, unit: String, min: Int, max: Int, onChange: (Int) -> Unit) {
+private fun MangaNumber(
+    title: String,
+    value: Int,
+    unit: String,
+    min: Int,
+    max: Int,
+    zeroLabel: String? = null,
+    onChange: (Int) -> Unit,
+) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf(value.toString()) }
+    val displayText = if (value == 0 && zeroLabel != null) zeroLabel else "$value $unit".trim()
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), fontSize = 14.sp, color = Color(NgTheme.colors.onSurface))
         listOf(-1, 0, 1).forEach { step ->
-            if (step == 0) Text("$value $unit".trim(), Modifier.widthIn(min = 56.dp).height(48.dp)
+            if (step == 0) Text(displayText, Modifier.widthIn(min = 56.dp).height(48.dp)
                 .wrapContentHeight().clickable { input = value.toString(); editing = true },
                 textAlign = TextAlign.Center, fontSize = 14.sp, color = Color(NgTheme.colors.onSurface))
             else Box(Modifier.size(48.dp)
@@ -575,9 +623,14 @@ private fun MangaNumber(title: String, value: Int, unit: String, min: Int, max: 
             NgDialogTextActionButton("取消", { editing = false }, secondary = true)
             NgDialogTextActionButton("确定", { number?.let(onChange); editing = false }, enabled = number != null)
         }) {
-            NgFormField(label = "", value = input, onValueChange = { input = it.filter(Char::isDigit).take(4) },
-                variant = NgFormFieldVariant.DIALOG_UNDERLINE, autoFocus = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            NgFormField(
+                label = if (zeroLabel != null) "0 表示按顺序加载$zeroLabel" else "",
+                value = input,
+                onValueChange = { input = it.filter(Char::isDigit).take(4) },
+                variant = NgFormFieldVariant.DIALOG_UNDERLINE,
+                autoFocus = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
         }
     }
 }

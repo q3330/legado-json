@@ -7,6 +7,7 @@ import io.legado.app.base.BaseViewModel
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookCharacterProfile
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.storage.SmartCacheCleaner
 import io.legado.app.model.BookCacheManager
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.restart
@@ -22,13 +23,39 @@ class ConfigViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
-    fun clearCache() {
+    fun clearCache(onDone: (() -> Unit)? = null) {
         execute {
             BookCacheManager.clearAll()
             FileUtils.delete(context.cacheDir.absolutePath)
             clearUnlinkedCharacterProfiles()
         }.onSuccess {
             context.toastOnUi(R.string.clear_cache_success)
+            onDone?.invoke()
+        }
+    }
+
+    fun clearBrowsingCache(onDone: (() -> Unit)? = null) {
+        execute {
+            SmartCacheCleaner.clearBrowsingCache(context)
+        }.onSuccess { freed ->
+            val msg = if (freed > 0L) {
+                "已清理临时浏览缓存，释放 ${SmartCacheCleaner.formatSize(freed)}"
+            } else {
+                "临时浏览缓存已清理"
+            }
+            context.toastOnUi(msg)
+            onDone?.invoke()
+        }
+    }
+
+    fun trimCacheToQuota(onDone: (() -> Unit)? = null) {
+        execute {
+            SmartCacheCleaner.trimToQuotaIfNeeded(context, force = true)
+        }.onSuccess { freed ->
+            if (freed > 0L) {
+                context.toastOnUi("超出缓存额度，已按时间自动释放 ${SmartCacheCleaner.formatSize(freed)}")
+            }
+            onDone?.invoke()
         }
     }
 

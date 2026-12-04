@@ -76,7 +76,7 @@ internal class EpubPreparedTurn(
                     }
                     override fun setAlpha(alpha: Int) = Unit
                     override fun setColorFilter(colorFilter: ColorFilter?) = Unit
-                    @Suppress("DEPRECATION") override fun getOpacity() = PixelFormat.TRANSLUCENT
+                    @Deprecated("Deprecated in Java") @Suppress("DEPRECATION") override fun getOpacity() = PixelFormat.TRANSLUCENT
                 }
                 val view = EpubLayoutSurface(host.context, publication,
                     onReady = { captureReady() },

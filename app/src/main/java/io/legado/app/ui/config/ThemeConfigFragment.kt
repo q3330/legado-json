@@ -18,9 +18,6 @@ import io.legado.app.constant.EventBus
 import io.legado.app.constant.PreferKey
 import io.legado.app.help.LauncherIconHelp
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.config.BookshelfFloatingDockConfig
-import io.legado.app.help.config.BookshelfFloatingDockSearchPosition
-import io.legado.app.help.config.BookshelfTopBarStyle
 import io.legado.app.help.config.FloatingBottomBarConfig
 import io.legado.app.help.config.NgEffectThemeSelection
 import io.legado.app.help.config.NgDrawerProfileStore
@@ -168,20 +165,11 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
                             ::setFloatingBottomBarTransparencyDraft,
                         onFloatingBottomBarTransparencyChangeFinished =
                             ::saveFloatingBottomBarTransparency,
+                        onAutoHideMainBottomBarChanged = ::setAutoHideMainBottomBar,
+                        onAutoHideMainBottomBarDelaySelected = ::setAutoHideMainBottomBarDelay,
                         onDrawerProfileChanged = ::setDrawerProfileDraft,
                         onDrawerProfileChangeFinished = ::saveDrawerProfile,
                         onSelectDrawerImage = ::selectCurrentDrawerImage,
-                        onBookshelfTopBarStyleSelected = ::setBookshelfTopBarStyle,
-                        onBookshelfFloatingDockTopDistanceChanged =
-                            ::setBookshelfFloatingDockTopDistanceDraft,
-                        onBookshelfFloatingDockTopDistanceChangeFinished =
-                            ::saveBookshelfFloatingDockTopDistance,
-                        onBookshelfFloatingDockTransparencyChanged =
-                            ::setBookshelfFloatingDockTransparencyDraft,
-                        onBookshelfFloatingDockTransparencyChangeFinished =
-                            ::saveBookshelfFloatingDockTransparency,
-                        onBookshelfFloatingDockSearchPositionSelected =
-                            ::setBookshelfFloatingDockSearchPosition,
                         onHideSystemNavigationBarChanged = ::setHideSystemNavigationBar,
                         onAutoRefreshChanged = ::setAutoRefresh,
                         onOnlyUpdateReadChanged = ::setOnlyUpdateRead,
@@ -275,7 +263,6 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
         val launcherIcon = getPrefString(PreferKey.launcherIcon, DEFAULT_LAUNCHER_ICON)
             ?: DEFAULT_LAUNCHER_ICON
         val displayMetrics = resources.displayMetrics
-        val statusBarHeightPx = requireContext().statusBarHeight
         screenState = ThemeConfigScreenState(
             themeModeGroup = NgThemeModeStore.currentGroup(requireContext()),
             presentationMode = NgThemeModeStore.current(requireContext()),
@@ -297,22 +284,10 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
                     density = displayMetrics.density
                 ),
             floatingBottomBarTransparency = AppConfig.floatingBottomBarTransparency,
+            autoHideMainBottomBar = AppConfig.autoHideMainBottomBar,
+            autoHideMainBottomBarDelaySeconds = AppConfig.autoHideMainBottomBarDelaySeconds,
             drawerProfile = if (drawerDirty || drawerWriterRunning) screenState.drawerProfile
                 else NgDrawerProfileStore.snapshot(requireContext()),
-            bookshelfTopBarStyle = AppConfig.bookshelfTopBarStyle,
-            bookshelfFloatingDockMinTopDistancePx =
-                BookshelfFloatingDockConfig.MIN_TOP_DISTANCE_PX,
-            bookshelfFloatingDockTopDistancePx =
-                BookshelfFloatingDockConfig.resolveTopDistancePx(
-                    storedDistancePx = AppConfig.bookshelfFloatingDockTopDistancePx,
-                    screenWidthPx = displayMetrics.widthPixels,
-                    density = displayMetrics.density,
-                    statusBarHeightPx = statusBarHeightPx
-                ),
-            bookshelfFloatingDockTransparency =
-                AppConfig.bookshelfFloatingDockTransparency,
-            bookshelfFloatingDockSearchPosition =
-                AppConfig.bookshelfFloatingDockSearchPosition,
             hideSystemNavigationBar = AppConfig.hideSystemNavigationBar,
             autoRefresh = AppConfig.autoRefreshBook,
             onlyUpdateRead = AppConfig.onlyUpdateRead,
@@ -459,6 +434,19 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
     private fun saveFloatingBottomBarTransparency() {
         AppConfig.floatingBottomBarTransparency =
             screenState.floatingBottomBarTransparency
+    }
+
+    private fun setAutoHideMainBottomBar(enabled: Boolean) {
+        if (screenState.autoHideMainBottomBar == enabled) return
+        AppConfig.autoHideMainBottomBar = enabled
+        screenState = screenState.copy(autoHideMainBottomBar = enabled)
+    }
+
+    private fun setAutoHideMainBottomBarDelay(seconds: Int) {
+        val normalized = FloatingBottomBarConfig.normalizeAutoHideDelaySeconds(seconds)
+        if (screenState.autoHideMainBottomBarDelaySeconds == normalized) return
+        AppConfig.autoHideMainBottomBarDelaySeconds = normalized
+        screenState = screenState.copy(autoHideMainBottomBarDelaySeconds = normalized)
     }
 
     private fun setDrawerProfileDraft(profile: NgThemeDrawerProfile) {
@@ -624,42 +612,6 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
     }
 
     private data class DrawerProfileCommit(val revision: Long, val profile: NgThemeDrawerProfile)
-
-    private fun setBookshelfTopBarStyle(style: BookshelfTopBarStyle) {
-        if (style == screenState.bookshelfTopBarStyle) return
-        AppConfig.bookshelfTopBarStyle = style
-        screenState = screenState.copy(bookshelfTopBarStyle = style)
-    }
-
-    private fun setBookshelfFloatingDockTopDistanceDraft(value: Int) {
-        val normalized = BookshelfFloatingDockConfig.normalizeTopDistancePx(value)
-        if (normalized == screenState.bookshelfFloatingDockTopDistancePx) return
-        screenState = screenState.copy(bookshelfFloatingDockTopDistancePx = normalized)
-    }
-
-    private fun saveBookshelfFloatingDockTopDistance() {
-        AppConfig.bookshelfFloatingDockTopDistancePx =
-            screenState.bookshelfFloatingDockTopDistancePx
-    }
-
-    private fun setBookshelfFloatingDockTransparencyDraft(value: Int) {
-        val normalized = BookshelfFloatingDockConfig.normalizeTransparencyPercent(value)
-        if (normalized == screenState.bookshelfFloatingDockTransparency) return
-        screenState = screenState.copy(bookshelfFloatingDockTransparency = normalized)
-    }
-
-    private fun saveBookshelfFloatingDockTransparency() {
-        AppConfig.bookshelfFloatingDockTransparency =
-            screenState.bookshelfFloatingDockTransparency
-    }
-
-    private fun setBookshelfFloatingDockSearchPosition(
-        position: BookshelfFloatingDockSearchPosition
-    ) {
-        if (position == screenState.bookshelfFloatingDockSearchPosition) return
-        AppConfig.bookshelfFloatingDockSearchPosition = position
-        screenState = screenState.copy(bookshelfFloatingDockSearchPosition = position)
-    }
 
     private fun setHideSystemNavigationBar(enabled: Boolean) {
         if (screenState.hideSystemNavigationBar == enabled) return

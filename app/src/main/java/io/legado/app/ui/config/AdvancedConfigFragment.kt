@@ -9,7 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.preference.PreferenceManager
-import com.jeremyliao.liveeventbus.LiveEventBus
+import io.legado.app.utils.AppEventBus
 import io.legado.app.R
 import io.legado.app.base.BaseFragment
 import io.legado.app.constant.PreferKey
@@ -52,9 +52,6 @@ class AdvancedConfigFragment : BaseFragment(R.layout.fragment_advanced_config),
                         onCustomHostsClick = ::showCustomHostsDialog,
                         onUploadRuleClick = {
                             showDialogFragment<DirectLinkUploadConfig>()
-                        },
-                        onCronetChanged = {
-                            setBooleanPreference(PreferKey.cronet, it)
                         },
                         onAntiAliasChanged = {
                             setBooleanPreference(PreferKey.antiAlias, it)
@@ -115,7 +112,7 @@ class AdvancedConfigFragment : BaseFragment(R.layout.fragment_advanced_config),
                 AppConfig.recordLog = appCtx.getPrefBoolean(PreferKey.recordLog)
                 LogUtils.upLevel()
                 LogUtils.logDeviceInfo()
-                LiveEventBus.config().enableLogger(AppConfig.recordLog)
+                AppEventBus.loggingEnabled = AppConfig.recordLog
                 AppFreezeMonitor.init(appCtx)
                 DispatchersMonitor.init()
             }
@@ -130,7 +127,6 @@ class AdvancedConfigFragment : BaseFragment(R.layout.fragment_advanced_config),
     private fun refreshContent() {
         screenState = AdvancedConfigScreenState(
             userAgent = AppConfig.userAgent,
-            cronet = getPrefBoolean(PreferKey.cronet, true),
             antiAlias = getPrefBoolean(PreferKey.antiAlias, false),
             threadCount = AppConfig.threadCount,
             recordLog = getPrefBoolean(PreferKey.recordLog, false),
@@ -142,7 +138,6 @@ class AdvancedConfigFragment : BaseFragment(R.layout.fragment_advanced_config),
     private fun setBooleanPreference(key: String, enabled: Boolean) {
         putPrefBoolean(key, enabled)
         screenState = when (key) {
-            PreferKey.cronet -> screenState.copy(cronet = enabled)
             PreferKey.antiAlias -> screenState.copy(antiAlias = enabled)
             PreferKey.recordLog -> screenState.copy(recordLog = enabled)
             PreferKey.recordNetworkLog -> screenState.copy(recordNetworkLog = enabled)

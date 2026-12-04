@@ -25,7 +25,6 @@ object AiManager {
     private val openAIProvider by lazy { OpenAiCompatibleProvider() }
     private val googleProvider by lazy { GoogleAiProvider() }
     private val claudeProvider by lazy { ClaudeAiProvider() }
-    private val localGgufProvider by lazy { LocalGgufAiProvider() }
     private val initialModelFetchLocks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun generateText(
@@ -171,7 +170,6 @@ object AiManager {
             AiProviderType.OPENAI -> openAIProvider
             AiProviderType.GOOGLE -> googleProvider
             AiProviderType.CLAUDE -> claudeProvider
-            AiProviderType.LOCAL_GGUF -> localGgufProvider
         }
     }
 

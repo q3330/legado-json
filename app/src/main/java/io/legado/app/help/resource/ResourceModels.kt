@@ -1,10 +1,6 @@
 package io.legado.app.help.resource
 
 import io.legado.app.help.pet.PetIdentity
-import io.legado.app.help.home.HomeWidgetSkinPackage
-import io.legado.app.help.home.HomeWidgetSkinRecord
-import io.legado.app.help.home.HomeWidgetSkinRenderer
-import io.legado.app.help.home.InstalledHomeWidgetSkin
 import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 import java.security.MessageDigest
@@ -131,11 +127,8 @@ internal data class ResourceInstallLedger(
     @SerializedName("installations") val installations: List<ResourceInstallation> = emptyList(),
 )
 
-internal const val HOME_WIDGET_SKIN_TYPE = "widget_skin"
 internal const val LISTENING_EFFECT_RESOURCE_TYPE = "listening_effect"
 internal const val LISTENING_EFFECT_CAPABILITY = "listening.effect.1"
-internal const val HOME_WIDGET_SKIN_CAPABILITY = "home.widget.skin.1"
-internal const val HOME_WIDGET_BLUE_FISH_CAPABILITY = "home.widget.skin.blue_fish.1"
 internal const val THEME_CENTER_CROP_CAPABILITY = "theme.background.center_crop.1"
 
 internal enum class ResourceLocalState { PRESENT, MODIFIED, MISSING }
@@ -159,14 +152,12 @@ internal data class ResourceTask(
     val themeConflict: ThemeResourceConflict? = null,
     val ttsConflict: TtsResourceConflict? = null,
     val readPresetConflict: io.legado.app.help.config.ReadPresetResourceConflict? = null,
-    val widgetSkinConflict: HomeWidgetSkinRecord? = null,
 )
 internal data class ResourceCenterState(
     val snapshot: ResourceSnapshot? = null,
     val installations: List<ResourceInstallation> = emptyList(),
     val localStates: Map<String, ResourceLocalState> = emptyMap(),
     val petInstallations: Map<String, io.legado.app.help.pet.PetLocalRecord> = emptyMap(),
-    val widgetSkins: Map<String, InstalledHomeWidgetSkin> = emptyMap(),
     val tasks: Map<String, ResourceTask> = emptyMap(),
     val loading: Boolean = false,
     val updatingAll: Boolean = false,
@@ -207,8 +198,7 @@ internal data class ResourceCenterState(
     /** 暂停分发的类型保留安装记录，当前目录仅显示可用类型。 */
     fun downloadedInstallations() = installations.filter {
         ResourceProtocol.isBrowsableType(it.entry.category.type) &&
-            localStates[it.entry.item.id] != ResourceLocalState.MISSING &&
-            (it.entry.category.type != HOME_WIDGET_SKIN_TYPE || widgetSkins[it.entry.item.id]?.fromResource == true)
+            localStates[it.entry.item.id] != ResourceLocalState.MISSING
     }
 
     fun installed(id: String) = installations.firstOrNull {
@@ -218,16 +208,12 @@ internal data class ResourceCenterState(
     fun pet(entry: ResourceEntry) = entry.item.payload.pluginId?.let(petInstallations::get)
     fun hasInstalled(entry: ResourceEntry) = when (entry.category.type) {
         "pet" -> PetResourcePolicy.present(pet(entry))
-        HOME_WIDGET_SKIN_TYPE -> widgetSkins.containsKey(entry.item.id)
         else -> installed(entry.item.id) != null
     }
     fun isLocalPetChange(entry: ResourceEntry) = entry.category.type == "pet" &&
         PetResourcePolicy.localChange(entry, pet(entry), installed(entry.item.id))
-    fun isLocalWidgetSkin(entry: ResourceEntry) =
-        entry.category.type == HOME_WIDGET_SKIN_TYPE && widgetSkins[entry.item.id]?.fromResource == false
     fun versionLabel(entry: ResourceEntry): String {
         if (entry.category.type == "pet") return PetResourcePolicy.label(entry, pet(entry), installed(entry.item.id))
-        if (entry.category.type == HOME_WIDGET_SKIN_TYPE && widgetSkins[entry.item.id]?.fromResource == false) return "本地已导入"
         return ResourceProtocol.versionState(entry, installed(entry.item.id))
     }
 
@@ -287,7 +273,6 @@ internal object ResourceProtocol {
         "font" to setOf("ttf", "otf"),
         "background" to setOf("png", "jpg", "jpeg", "webp"),
         "read_preset" to setOf("zip"),
-        HOME_WIDGET_SKIN_TYPE to setOf("zip"),
         "tts" to setOf("js", "zip"),
         "theme" to setOf("ngtheme", "zip"),
         LISTENING_EFFECT_RESOURCE_TYPE to setOf("zip"),
@@ -295,7 +280,7 @@ internal object ResourceProtocol {
     )
     private val catalogPreviewTypes = setOf("font", "pet", "read_preset", LISTENING_EFFECT_RESOURCE_TYPE)
 
-    fun isBrowsableType(type: String) = type !in setOf("font", "background")
+    fun isBrowsableType(type: String) = type !in setOf("font", "background", "widget_skin")
 
     fun supportsCatalogPreview(type: String) = type in catalogPreviewTypes
 
@@ -446,8 +431,6 @@ internal object ResourceProtocol {
         if (entry.category.type == "pet" && entry.item.payload.format == "ngpet") return "旧版宠物插件，请更新插件"
         if (entry.item.payload.format !in formats[entry.category.type].orEmpty()) return "暂不支持此资源类型"
         if (entry.item.payload.size > payloadLimit(entry)) return if (entry.isOfflineTts) "离线语音包超过 512 MB 下载上限" else "资源超过当前 64 MB 下载上限"
-        if (entry.category.type == HOME_WIDGET_SKIN_TYPE && entry.item.payload.size > HomeWidgetSkinPackage.MAX_PACKAGE_BYTES)
-            return "组件皮肤超过 8 MB 下载上限"
         val requirements = entry.item.requirements
         if (requirements != null && requirements.minAppVersionCode > appVersion) return "需要更新版本的阅读 NG"
         val capabilities = requirements?.capabilities.orEmpty()
@@ -455,11 +438,6 @@ internal object ResourceProtocol {
             if (capabilities.toSet() != setOf(MICROSOFT_OFFLINE_TTS_CAPABILITY)) return "离线语音接口不兼容"
         } else if (entry.category.type == "pet") {
             if (capabilities.toSet() != setOf(PetIdentity.CAPABILITY)) return "宠物插件接口不兼容"
-        } else if (entry.category.type == HOME_WIDGET_SKIN_TYPE) {
-            val expected = if (entry.item.id == HomeWidgetSkinRenderer.BLUE_FISH.resourceId) {
-                setOf(HOME_WIDGET_SKIN_CAPABILITY, HOME_WIDGET_BLUE_FISH_CAPABILITY)
-            } else setOf(HOME_WIDGET_SKIN_CAPABILITY)
-            if (capabilities.toSet() != expected) return "组件皮肤接口不兼容"
         } else if (entry.category.type == "theme") {
             if (capabilities.any { it != "theme.effect.1" && it != THEME_CENTER_CROP_CAPABILITY })
                 return "主题接口不兼容"

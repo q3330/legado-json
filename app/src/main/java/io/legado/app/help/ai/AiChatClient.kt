@@ -52,8 +52,8 @@ class AiChatClient {
         val setting = AiProviderStore.provider(selection.providerId)
             ?: error("AI provider not found: ${selection.providerId}")
         check(setting.enabled) { "AI provider is disabled" }
-        check(setting.type == AiProviderType.OPENAI || setting.type == AiProviderType.LOCAL_GGUF) {
-            "AI 聊天暂只支持 OpenAI 兼容或本地 GGUF 模型"
+        check(setting.type == AiProviderType.OPENAI) {
+            "AI 聊天暂只支持 OpenAI 兼容模型"
         }
         val model = resolveModel(setting, selection.modelId)
         val activeSkill = AiChatContextManager.activeSkillSnapshot(messages)
@@ -150,8 +150,8 @@ class AiChatClient {
         val setting = AiProviderStore.provider(selection.providerId)
             ?: error("AI provider not found: ${selection.providerId}")
         check(setting.enabled) { "AI provider is disabled" }
-        check(setting.type == AiProviderType.OPENAI || setting.type == AiProviderType.LOCAL_GGUF) {
-            "AI 聊天暂只支持 OpenAI 兼容或本地 GGUF 模型"
+        check(setting.type == AiProviderType.OPENAI) {
+            "AI 聊天暂只支持 OpenAI 兼容模型"
         }
         val model = resolveModel(setting, selection.modelId)
         val params = AiConfig.assistantChatParams(model.abilities.contains(AiModelAbility.REASONING))
@@ -264,42 +264,31 @@ class AiChatClient {
             while (true) {
             currentCoroutineContext().ensureActive()
             val completion = try {
-                if (setting.type == AiProviderType.LOCAL_GGUF) {
-                    executeLocalGgufChat(
-                        model = model,
-                        messages = requestMessages,
-                        tools = tools,
-                        params = params,
-                        stepIndex = stepNumber,
-                        onStreamUpdate = onStreamUpdate,
+                val stream = setting.streamResponseEnabled
+                val body = buildRequestBody(setting, model, requestMessages, tools, params, stream)
+                val request = Request.Builder()
+                    .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
+                    .apply {
+                        if (setting.apiKey.isNotBlank()) {
+                            addHeader("Authorization", "Bearer ${setting.apiKey}")
+                        }
+                    }
+                    .addOpenCodeProviderHeaders(setting, conversationId)
+                    .addHeader("Content-Type", "application/json")
+                    .post(jsonBody(body))
+                    .build()
+                val reasoningKey = setting.reasoningOptions(model.id)
+                    .reasoningOutputField
+                    .ifBlank { "reasoning_content" }
+                if (stream) {
+                    client.executeStreamChat(
+                        request = request,
+                        reasoningKey = reasoningKey,
+                        deferVisibleContent = tools.isNotEmpty(),
+                        onStreamUpdate = onStreamUpdate
                     )
                 } else {
-                    val stream = setting.streamResponseEnabled
-                    val body = buildRequestBody(setting, model, requestMessages, tools, params, stream)
-                    val request = Request.Builder()
-                        .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
-                        .apply {
-                            if (setting.apiKey.isNotBlank()) {
-                                addHeader("Authorization", "Bearer ${setting.apiKey}")
-                            }
-                        }
-                        .addOpenCodeProviderHeaders(setting, conversationId)
-                        .addHeader("Content-Type", "application/json")
-                        .post(jsonBody(body))
-                        .build()
-                    val reasoningKey = setting.reasoningOptions(model.id)
-                        .reasoningOutputField
-                        .ifBlank { "reasoning_content" }
-                    if (stream) {
-                        client.executeStreamChat(
-                            request = request,
-                            reasoningKey = reasoningKey,
-                            deferVisibleContent = tools.isNotEmpty(),
-                            onStreamUpdate = onStreamUpdate
-                        )
-                    } else {
-                        client.executeJsonChat(request, reasoningKey)
-                    }
+                    client.executeJsonChat(request, reasoningKey)
                 }
             } catch (error: IllegalStateException) {
                 if (!contextOverflowRecoveryAttempted &&
@@ -944,8 +933,8 @@ class AiChatClient {
         val setting = AiProviderStore.provider(selection.providerId)
             ?: error("AI provider not found: ${selection.providerId}")
         check(setting.enabled) { "上下文压缩模型所属的 AI provider 已禁用" }
-        check(setting.type == AiProviderType.OPENAI || setting.type == AiProviderType.LOCAL_GGUF) {
-            "上下文压缩暂只支持 OpenAI 兼容提供商或本地 GGUF 模型"
+        check(setting.type == AiProviderType.OPENAI) {
+            "上下文压缩暂只支持 OpenAI 兼容提供商"
         }
         val model = resolveModel(setting, selection.modelId)
         val prompt = appCtx.assets.open(CONTEXT_COMPACTION_PROMPT_ASSET)
@@ -973,38 +962,27 @@ class AiChatClient {
                 })
             }
             val completion = try {
-                if (setting.type == AiProviderType.LOCAL_GGUF) {
-                    executeLocalGgufChat(
-                        model = model,
-                        messages = compactionMessages,
-                        tools = emptyList(),
-                        params = AiTextParams(temperature = 0.2f, disableThinking = true),
-                        stepIndex = 0,
-                        onStreamUpdate = {},
-                    )
-                } else {
-                    val body = buildRequestBody(
-                        setting = setting,
-                        model = model,
-                        messages = compactionMessages,
-                        tools = emptyList(),
-                        params = AiTextParams(temperature = 0f, disableThinking = true),
-                        stream = false
-                    )
-                    val request = Request.Builder()
-                        .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
-                        .apply {
-                            if (setting.apiKey.isNotBlank()) {
-                                addHeader("Authorization", "Bearer ${setting.apiKey}")
-                            }
+                val body = buildRequestBody(
+                    setting = setting,
+                    model = model,
+                    messages = compactionMessages,
+                    tools = emptyList(),
+                    params = AiTextParams(temperature = 0f, disableThinking = true),
+                    stream = false
+                )
+                val request = Request.Builder()
+                    .url("${setting.baseUrl.trimEndSlash()}${setting.chatCompletionsPath.ensureStartSlash()}")
+                    .apply {
+                        if (setting.apiKey.isNotBlank()) {
+                            addHeader("Authorization", "Bearer ${setting.apiKey}")
                         }
-                        .addOpenCodeProviderHeaders(setting, conversationId)
-                        .addHeader("Content-Type", "application/json")
-                        .post(jsonBody(body))
-                        .build()
-                    aiHttpClient(setting.timeoutSeconds)
-                        .executeJsonChat(request, setting.reasoningOptions(model.id).reasoningOutputField)
-                }
+                    }
+                    .addOpenCodeProviderHeaders(setting, conversationId)
+                    .addHeader("Content-Type", "application/json")
+                    .post(jsonBody(body))
+                    .build()
+                aiHttpClient(setting.timeoutSeconds)
+                    .executeJsonChat(request, setting.reasoningOptions(model.id).reasoningOutputField)
             } catch (error: IllegalStateException) {
                 if (!error.isContextWindowExceeded()) throw error
                 val reduced = AiChatContextManager
@@ -1152,123 +1130,7 @@ class AiChatClient {
 
     private fun resolveModel(setting: AiProviderSetting, modelId: String): AiModel {
         val model = setting.models.firstOrNull { it.id == modelId } ?: AiModel(id = modelId, name = modelId)
-        if (setting.type == AiProviderType.LOCAL_GGUF) return model
         return AiModelRegistry.enrich(model)
-    }
-
-    private suspend fun executeLocalGgufChat(
-        model: AiModel,
-        messages: List<JsonObject>,
-        tools: List<JsonObject>,
-        params: AiTextParams,
-        stepIndex: Int,
-        onStreamUpdate: (AiChatStreamUpdate) -> Unit,
-    ): ChatCompletionSnapshot {
-        val effectiveTools = if (AiConfig.memoryEnabled) {
-            tools
-        } else {
-            tools.filterNot { tool ->
-                val fnName = tool.objectOrNull("function")?.stringOrNull("name").orEmpty()
-                fnName.startsWith("agent_memory_")
-            }
-        }
-        val hasActiveSkill = AiChatContextManager.activeSkillSnapshot(messages) != null
-        val wantLocalTools = effectiveTools.isNotEmpty() &&
-            (hasActiveSkill || shouldAttachLocalMcpTools(messages))
-        val activeLocalTools = if (wantLocalTools) effectiveTools else emptyList()
-        val validToolNames = activeLocalTools.mapNotNull {
-            it.objectOrNull("function")?.stringOrNull("name")?.takeIf { n -> n.isNotBlank() }
-        }
-        val toolsAppendix = buildCompactLocalToolsPrompt(activeLocalTools)
-        val lastToolIndices = messages.indices.filter { messages[it].stringOrNull("role") == "tool" }
-            .takeLast(3)
-            .toHashSet()
-        val turnMessages = messages.mapIndexedNotNull { idx, rawMsg ->
-            val projected = AiChatContextManager.providerMessage(rawMsg)
-            val role = projected.stringOrNull("role").orEmpty().ifBlank { "user" }
-            var content = projected.get("content").contentText().trim()
-            if (role == "system" && content.startsWith("你是 Legado / 阅读NG 内置 AI 助手")) {
-                content = "你是阅读应用内置的本地 AI 助手。请用自然、准确、简洁的中文直接回应用户。"
-            }
-            if (role == "tool" && content.length > 1_800) {
-                content = if (idx in lastToolIndices) {
-                    content.take(2_400) + "\n...[工具输出较长，已截断尾部]..."
-                } else {
-                    compactHistoricalToolContent(content)
-                }
-            }
-            val toolCallsArr = projected.arrayOrNull("tool_calls")
-            val renderedToolCalls = if (role == "assistant" && toolCallsArr != null && toolCallsArr.size() > 0) {
-                buildString {
-                    toolCallsArr.forEach { el ->
-                        val fn = el.takeIf { it.isJsonObject }?.asJsonObject?.objectOrNull("function") ?: return@forEach
-                        val fnName = fn.stringOrNull("name").orEmpty()
-                        val fnArgs = fn.stringOrNull("arguments").orEmpty().ifBlank { "{}" }
-                        if (fnName.isNotBlank()) {
-                            appendLine("""<tool_call>{"name": "$fnName", "arguments": $fnArgs}</tool_call>""")
-                        }
-                    }
-                }.trim()
-            } else ""
-            if (content.isBlank() && renderedToolCalls.isBlank()) return@mapIndexedNotNull null
-            io.legado.app.help.translate.LocalHyMtTranslator.LocalChatTurnMessage(
-                role = role,
-                content = content,
-                toolCallsRendered = renderedToolCalls,
-            )
-        }
-
-        val callerCtx = currentCoroutineContext()
-        val result = withContext(IO) {
-            io.legado.app.help.translate.LocalHyMtTranslator.generateStructuredChat(
-                modelId = model.id,
-                messages = turnMessages,
-                toolsSystemAppendix = toolsAppendix,
-                params = params,
-                defaultEnableThinking = model.abilities.contains(AiModelAbility.REASONING),
-                onPartial = { partialContent, partialReasoning ->
-                    val stillActive = callerCtx[kotlinx.coroutines.Job]?.isActive != false
-                    if (stillActive) {
-                        val visible = stripLocalToolCallBlocksForStream(partialContent)
-                        onStreamUpdate(
-                            AiChatStreamUpdate(
-                                content = visible,
-                                reasoning = partialReasoning,
-                            )
-                        )
-                    }
-                    stillActive
-                },
-            )
-        }
-
-        val (cleanContent, parsedCalls) = extractLocalToolCalls(
-            content = result.content,
-            validToolNames = validToolNames,
-            stepIndex = stepIndex,
-        )
-        val toolCallsJson = JsonArray().apply {
-            parsedCalls.forEach { add(it) }
-        }
-        val assistantMsg = JsonObject().apply {
-            addProperty("role", "assistant")
-            addProperty("content", cleanContent)
-            if (!result.reasoning.isNullOrBlank()) {
-                addProperty("reasoning_content", result.reasoning)
-            }
-            if (toolCallsJson.size() > 0) {
-                add("tool_calls", toolCallsJson)
-            }
-        }
-        return ChatCompletionSnapshot(
-            message = assistantMsg,
-            content = cleanContent,
-            reasoning = result.reasoning,
-            model = model.id,
-            finishReason = if (toolCallsJson.size() > 0) "tool_calls" else "stop",
-            usage = null,
-            toolCalls = toolCallsJson,
-        )
     }
 
     private fun shouldAttachLocalMcpTools(messages: List<JsonObject>): Boolean {

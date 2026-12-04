@@ -57,9 +57,6 @@ import kotlin.math.min
 import io.legado.app.model.RuleUpdate
 import io.legado.app.model.SourceCallBack
 
-internal const val HOME_WIDGET_SKIN_REQUEST = "homeWidgetSkinRequest"
-internal const val HOME_WIDGET_EDIT_REQUEST = "homeWidgetEditRequest"
-
 class MainViewModel(application: Application) : BaseViewModel(application) {
     private var threadCount = AppConfig.threadCount
     private var poolSize = min(threadCount, AppConst.MAX_THREAD)

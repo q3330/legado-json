@@ -35,8 +35,8 @@ data class MlKitLangOption(
 )
 
 /**
- * Google ML Kit 端侧离线翻译备选引擎（内置独立 SDK，无需设备上预装 Google 服务即可本地推理；
- * 首次拉取 ~30MB 语种模型需可访问 Google 模型分发网络）。
+ * Google ML Kit 端侧离线本地翻译兜底引擎（内置独立 SDK，无需预装 Google 服务即可本地离线推理；
+ * 首次拉取约 30MB 语种模型需可访问 Google 模型分发网络）。
  */
 object MlKitTranslator {
 

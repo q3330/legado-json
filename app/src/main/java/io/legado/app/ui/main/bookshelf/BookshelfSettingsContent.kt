@@ -25,24 +25,20 @@ import splitties.init.appCtx
 
 /** Ephemeral editor state, never serialized into a backup or database. */
 internal data class BookshelfSettingsDraft(
-    val topStyle: Int = AppConfig.bookshelfTopBarStyle.value,
-    val searchPosition: Int = AppConfig.bookshelfFloatingDockSearchPosition.value,
-    val topDistance: Int = AppConfig.bookshelfFloatingDockTopDistancePx,
-    val topTransparency: Int = AppConfig.bookshelfFloatingDockTransparency,
     val floatingBottom: Boolean = AppConfig.useFloatingBottomBar,
     val bottomDistance: Int = AppConfig.floatingBottomBarBottomDistancePx,
     val bottomTransparency: Int = AppConfig.floatingBottomBarTransparency,
+    val autoHideBottomBar: Boolean = AppConfig.autoHideMainBottomBar,
+    val autoHideBottomBarDelaySeconds: Int = AppConfig.autoHideMainBottomBarDelaySeconds,
     val swipeMode: Int = BookshelfGestureConfig.mode.value,
 ) {
     fun save(): Boolean {
         val old = BookshelfSettingsDraft()
-        AppConfig.bookshelfTopBarStyle = BookshelfTopBarStyle.fromValue(topStyle)
-        AppConfig.bookshelfFloatingDockSearchPosition = BookshelfFloatingDockSearchPosition.fromValue(searchPosition)
-        AppConfig.bookshelfFloatingDockTopDistancePx = topDistance
-        AppConfig.bookshelfFloatingDockTransparency = topTransparency
         appCtx.putPrefBoolean(PreferKey.useFloatingBottomBar, floatingBottom)
         AppConfig.floatingBottomBarBottomDistancePx = bottomDistance
         AppConfig.floatingBottomBarTransparency = bottomTransparency
+        AppConfig.autoHideMainBottomBar = autoHideBottomBar
+        AppConfig.autoHideMainBottomBarDelaySeconds = autoHideBottomBarDelaySeconds
         BookshelfGestureConfig.mode = BookshelfSwipeMode.fromValue(swipeMode)
         return old.copy(swipeMode = swipeMode) != this
     }
@@ -57,37 +53,6 @@ internal fun BookshelfSettingsFields(
     val metrics = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics
     when (tab) {
         1 -> {
-            NgFormGroup(stringResource(R.string.bookshelf_top_bar_style)) {
-                SettingsChoiceRail(
-                    listOf(stringResource(R.string.bookshelf_top_bar_compact_toolbar), stringResource(R.string.bookshelf_top_bar_group_navigation)),
-                    draft.topStyle,
-                ) { onChange(draft.copy(topStyle = it)) }
-            }
-            NgFormPanel {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.bookshelf_floating_dock_search_position),
-                        modifier = Modifier.weight(1f), fontSize = 14.sp, color = Color(NgTheme.colors.onSurface))
-                    NgFloatingTabBar(
-                        items = listOf(NgFloatingTabSpec(text = stringResource(R.string.left)), NgFloatingTabSpec(text = stringResource(R.string.right))),
-                        selectedIndex = draft.searchPosition,
-                        onTabSelected = { onChange(draft.copy(searchPosition = it)) },
-                        modifier = Modifier.width(132.dp),
-                    )
-                }
-                NgFormGroupDivider()
-                SettingsSlider(stringResource(R.string.bookshelf_floating_dock_top_distance),
-                    BookshelfFloatingDockConfig.resolveTopDistancePx(draft.topDistance, metrics.widthPixels, metrics.density, 0),
-                    0..500, "px") { onChange(draft.copy(topDistance = BookshelfFloatingDockConfig.normalizeTopDistancePx(it))) }
-                NgFormGroupDivider()
-                SettingsSlider(stringResource(R.string.bookshelf_floating_dock_transparency), draft.topTransparency, 0..100, "%") {
-                    onChange(draft.copy(topTransparency = it))
-                }
-            }
-        }
-        2 -> {
             NgFormGroup(stringResource(R.string.main_bottom_bar_style)) {
                 SettingsChoiceRail(listOf(stringResource(R.string.traditional_bottom_bar), stringResource(R.string.floating_bottom_bar)),
                     if (draft.floatingBottom) 1 else 0) { onChange(draft.copy(floatingBottom = it == 1)) }
@@ -104,8 +69,45 @@ internal fun BookshelfSettingsFields(
                     }
                 }
             }
+            NgFormPanel {
+                NgSettingsItem(
+                    title = stringResource(R.string.auto_hide_main_bottom_bar),
+                    summary = stringResource(R.string.auto_hide_main_bottom_bar_summary),
+                    trailing = io.legado.app.ui.design.components.NgSettingsTrailing.SWITCH,
+                    checked = draft.autoHideBottomBar,
+                    onCheckedChange = { onChange(draft.copy(autoHideBottomBar = it)) },
+                )
+                if (draft.autoHideBottomBar) {
+                    NgFormGroupDivider()
+                    val delayOptions = FloatingBottomBarConfig.AUTO_HIDE_DELAY_OPTIONS_SECONDS
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.auto_hide_main_bottom_bar_delay),
+                            modifier = Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            color = Color(NgTheme.colors.onSurface),
+                        )
+                        NgFloatingTabBar(
+                            items = delayOptions.map { seconds ->
+                                NgFloatingTabSpec(
+                                    text = stringResource(
+                                        R.string.auto_hide_main_bottom_bar_delay_value,
+                                        seconds,
+                                    )
+                                )
+                            },
+                            selectedIndex = delayOptions.indexOf(draft.autoHideBottomBarDelaySeconds).coerceAtLeast(0),
+                            onTabSelected = { onChange(draft.copy(autoHideBottomBarDelaySeconds = delayOptions[it])) },
+                            modifier = Modifier.width(132.dp),
+                        )
+                    }
+                }
+            }
         }
-        3 -> {
+        2 -> {
             NgFormGroup(stringResource(R.string.bookshelf_swipe_pages)) {
                 Column(Modifier.selectableGroup()) {
                     listOf(R.string.bookshelf_swipe_main, R.string.bookshelf_swipe_groups, R.string.close).forEachIndexed { index, title ->

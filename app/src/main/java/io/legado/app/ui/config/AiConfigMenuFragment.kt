@@ -19,7 +19,6 @@ import io.legado.app.help.ai.AiProviderSetting
 import io.legado.app.help.ai.AiProviderStore
 import io.legado.app.help.ai.AiReasoningLevel
 import io.legado.app.help.ai.AiSkillRegistry
-import io.legado.app.help.translate.LocalHyMtModelManager
 import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.ui.design.theme.NgAppTheme
 import kotlinx.coroutines.Dispatchers
@@ -83,19 +82,12 @@ class AiConfigMenuFragment : BaseFragment(R.layout.fragment_ai_config_menu) {
     }
 
     private fun refreshContent() {
-        val remoteProviders = AiProviderStore.providers()
-        val providers = AiProviderStore.providersWithLocal()
-        val installedLocalCount = LocalHyMtModelManager.installedModels().size
+        val providers = AiProviderStore.providers()
         screenState = AiConfigMenuScreenState(
             providerSummary = getString(
                 R.string.ai_provider_menu_summary,
-                remoteProviders.size.toString()
+                providers.size.toString()
             ),
-            localModelSummary = if (installedLocalCount > 0) {
-                "已就绪 $installedLocalCount 个端侧 GGUF 模型"
-            } else {
-                "导入或下载本地 GGUF 模型供离线使用"
-            },
             skillSummary = screenState.skillSummary,
             chatEntryStyle = AiConfig.chatEntryStyle,
             installedPets = PetPluginStore.installedChoices(),
@@ -127,9 +119,17 @@ class AiConfigMenuFragment : BaseFragment(R.layout.fragment_ai_config_menu) {
             modelId = AiConfig.translateModelId,
             assistantOnly = false
         )
+        val fallbacks = buildList {
+            if (TranslateConfig.googleFallbackEnabled) add("Google")
+            if (TranslateConfig.mlkitFallbackEnabled) add("ML Kit 离线")
+        }
         val modelLabel = selected?.model?.displayName()
-            ?: if (TranslateConfig.googleFallbackEnabled) "Google 兜底" else "未选择模型"
-        val fallbackLabel = if (TranslateConfig.googleFallbackEnabled) " · Google 兜底" else ""
+            ?: if (fallbacks.isNotEmpty()) "${fallbacks.joinToString("/")} 兜底" else "未选择模型"
+        val fallbackLabel = if (selected != null && fallbacks.isNotEmpty()) {
+            " · ${fallbacks.joinToString("/")} 兜底"
+        } else {
+            ""
+        }
         return "${TranslateConfig.targetLangSpec().label} · $modelLabel$fallbackLabel"
     }
 

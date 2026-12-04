@@ -3,7 +3,9 @@ package io.legado.app.model
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Size
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.collection.LruCache
+import androidx.core.graphics.drawable.toBitmap
 import io.legado.app.R
 import io.legado.app.constant.AppLog.putDebug
 import io.legado.app.data.entities.Book
@@ -30,7 +32,9 @@ import kotlin.math.min
 object ImageProvider {
 
     private val errorBitmap: Bitmap by lazy {
-        BitmapFactory.decodeResource(appCtx.resources, R.drawable.image_loading_error)
+        AppCompatResources.getDrawable(appCtx, R.drawable.image_loading_error)
+            ?.toBitmap(192, 192)
+            ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     }
 
     /**

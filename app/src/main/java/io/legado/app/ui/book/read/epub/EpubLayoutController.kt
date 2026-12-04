@@ -1329,7 +1329,7 @@ internal class EpubLayoutController(
                         setSelectionEnd(chapterIndex, from + word.last + 1)
                     }
                 } else if (!initial && drag.pointerRevision == pointerRevision)
-                    setSelectionEnd(chapterIndex, offset, result?.optJSONObject("selection"))
+                    setSelectionEnd(chapterIndex, offset, result.optJSONObject("selection"))
             }
             drag.updateEdge(if (!initial && drag.pointerRevision == pointerRevision) result?.optInt("edge") ?: 0 else 0,
                 android.os.SystemClock.uptimeMillis())

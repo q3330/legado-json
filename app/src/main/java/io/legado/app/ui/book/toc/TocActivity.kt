@@ -13,7 +13,6 @@ import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.EventBus
-import io.legado.app.constant.Theme
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
@@ -58,9 +57,7 @@ internal fun TocUiState.withBookSnapshot(book: Book): TocUiState = copy(
 )
 
 /** 目录／书签。页面渲染使用 Compose，业务协议沿用原实现。 */
-class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(
-    toolBarTheme = Theme.Dark,
-), TxtTocRuleDialog.CallBack {
+class TocActivity : VMBaseActivity<ComposeActivityBinding, TocViewModel>(), TxtTocRuleDialog.CallBack {
 
     override val binding by viewBinding(ComposeActivityBinding::inflate)
     override val viewModel by viewModels<TocViewModel>()

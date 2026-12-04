@@ -102,11 +102,23 @@ object VideoPlay : CoroutineScope by MainScope(){
         set(value) {
             videoPrefs.edit { putBoolean("ijkHardwareDecode", value) }
         }
-    /**  全屏右上角常驻屏显（网速 + 进度 + 系统时间，复刻 TVBoxOS 屏显）  **/
+    /**  全屏右上角常驻屏显（兼容旧配置）  **/
     var screenDisplayOverlay: Boolean
         get() = videoPrefs.getBoolean("screenDisplayOverlay", false)
         set(value) {
             videoPrefs.edit { putBoolean("screenDisplayOverlay", value) }
+        }
+    /**  右上角常驻网速显示开关  **/
+    var showNetSpeedOverlay: Boolean
+        get() = videoPrefs.getBoolean("showNetSpeedOverlay", screenDisplayOverlay)
+        set(value) {
+            videoPrefs.edit { putBoolean("showNetSpeedOverlay", value) }
+        }
+    /**  左上角常驻系统时间显示开关  **/
+    var showTimeOverlay: Boolean
+        get() = videoPrefs.getBoolean("showTimeOverlay", screenDisplayOverlay)
+        set(value) {
+            videoPrefs.edit { putBoolean("showTimeOverlay", value) }
         }
     private fun skipScopeSuffix(): String {
         val key = source?.getKey()?.trim().orEmpty()
@@ -245,7 +257,9 @@ object VideoPlay : CoroutineScope by MainScope(){
                 player.seekOnStart = resolveInitialSeekMs(savedSinglePos)
                 player.mapHeadData = emptyMap()
                 player.setUp(localUrl, false, null, videoTitle)
-                player.startPlayLogic()
+                if (autoPlay) {
+                    player.startPlayLogic()
+                }
                 postEvent(EventBus.UP_VIDEO_INFO, arrayListOf(2))
                 return
             }
@@ -382,7 +396,9 @@ object VideoPlay : CoroutineScope by MainScope(){
             }
             player.mapHeadData = emptyMap()
             player.setUp(localUrl, false, null, chapter.title)
-            player.startPlayLogic()
+            if (autoPlay) {
+                player.startPlayLogic()
+            }
             isLoading = false
             postEvent(EventBus.UP_VIDEO_INFO, arrayListOf(2))
             return

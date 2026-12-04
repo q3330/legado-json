@@ -36,6 +36,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -50,12 +54,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -65,6 +73,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -75,7 +84,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.legado.app.R
 import io.legado.app.data.entities.Book
+import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
+import io.legado.app.ui.login.BookWebPageDialog
+import io.legado.app.ui.video.videoEpisodeGroups
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.menuCapabilities
@@ -147,7 +160,21 @@ internal data class BookInfoUiState(
     val deleteAlertEnabled: Boolean = true,
     val largeCoverLayout: Boolean = true,
     val fileDialog: BookInfoFileDialogState? = null,
-)
+    val inlineCatalogVisible: Boolean = false,
+    val inlineCatalogIsVideo: Boolean = false,
+    val inlineCatalogLoading: Boolean = false,
+    val inlineCatalogError: Boolean = false,
+    val inlineChapters: List<BookChapter> = emptyList(),
+    val inlineChapterDisplayTitles: Map<String, String> = emptyMap(),
+    val webBrowserDialogUrl: String? = null,
+    val webBrowserDialogSource: BookSource? = null,
+) {
+    val bookWebUrl: String?
+        get() = book?.takeIf { !it.isLocal }
+            ?.bookUrl
+            ?.trim()
+            ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+}
 
 internal sealed interface BookInfoFileDialogState {
     val items: List<String>
@@ -225,6 +252,9 @@ internal sealed interface BookInfoUiEvent {
     data object Refresh : BookInfoUiEvent
     data object CustomButton : BookInfoUiEvent
     data object TranslateClick : BookInfoUiEvent
+    data object OpenBookWebDialog : BookInfoUiEvent
+    data class OpenBookUrlExternal(val url: String? = null) : BookInfoUiEvent
+    data object DismissBookWebDialog : BookInfoUiEvent
     data class Menu(val action: BookInfoMenuAction) : BookInfoUiEvent
     data object CoverClick : BookInfoUiEvent
     data object CoverLongClick : BookInfoUiEvent
@@ -239,6 +269,12 @@ internal sealed interface BookInfoUiEvent {
     data object ChangeSource : BookInfoUiEvent
     data object ChangeGroup : BookInfoUiEvent
     data object OpenToc : BookInfoUiEvent
+    data object RefreshToc : BookInfoUiEvent
+    data class OpenChapter(
+        val chapter: BookChapter,
+        val volumeIndex: Int,
+        val episodeIndex: Int,
+    ) : BookInfoUiEvent
     data object CacheBook : BookInfoUiEvent
     data object CharacterAi : BookInfoUiEvent
     data object OpenCharacters : BookInfoUiEvent
@@ -282,6 +318,17 @@ internal fun BookInfoScreen(
     state.fileDialog?.let {
         BookInfoFileDialog(state = it, onEvent = onEvent)
     }
+    state.webBrowserDialogUrl?.let { url ->
+        BookWebPageDialog(
+            title = state.displayBookName?.takeIf { it.isNotBlank() } ?: state.book?.name.orEmpty(),
+            url = url,
+            source = state.webBrowserDialogSource,
+            onOpenExternal = { targetUrl ->
+                onEvent(BookInfoUiEvent.OpenBookUrlExternal(targetUrl))
+            },
+            onDismiss = { onEvent(BookInfoUiEvent.DismissBookWebDialog) },
+        )
+    }
 }
 
 @Composable
@@ -323,6 +370,11 @@ private fun BookInfoPortrait(
                     }
                     item(key = "intro") {
                         BookInfoIntro(state = state, introView = introView, withSurface = true)
+                    }
+                    if (state.inlineCatalogVisible) {
+                        item(key = "inlineCatalog") {
+                            BookInfoInlineCatalogCard(state = state, book = book, onEvent = onEvent)
+                        }
                     }
                     if (state.charactersVisible) {
                         item(key = "characters") {
@@ -403,9 +455,14 @@ private fun BookInfoLandscape(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    state.book?.let {
+                    state.book?.let { book ->
                         item(key = "landIntro") {
                             BookInfoIntro(state = state, introView = introView, withSurface = true)
+                        }
+                        if (state.inlineCatalogVisible) {
+                            item(key = "landInlineCatalog") {
+                                BookInfoInlineCatalogCard(state = state, book = book, onEvent = onEvent)
+                            }
                         }
                         if (state.charactersVisible) {
                             item(key = "landCharacters") {
@@ -464,6 +521,14 @@ private fun BookInfoTopBar(
             idleTint = colorResource(R.color.ng_search_icon),
             borderColor = colorResource(R.color.primaryText),
         )
+        if (state.bookWebUrl != null) {
+            BookInfoToolbarIcon(
+                iconRes = R.drawable.ic_web_outline,
+                contentDescription = "打开书籍网页",
+                tint = colorResource(R.color.ng_search_icon),
+                onClick = { onEvent(BookInfoUiEvent.OpenBookWebDialog) },
+            )
+        }
         BookInfoMoreMenu(state = state, onEvent = onEvent)
     }
 }
@@ -483,7 +548,17 @@ private fun BookInfoMoreMenu(
         NgExpandableActionMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            items = bookInfoMenuItems(state),
+            items = bookInfoMenuItems(
+                state = state,
+                onCopyBookUrlLeadingClick = if (state.bookWebUrl != null) {
+                    {
+                        expanded = false
+                        onEvent(BookInfoUiEvent.OpenBookUrlExternal())
+                    }
+                } else {
+                    null
+                },
+            ),
             variant = NgExpandableActionMenuVariant.DROPDOWN,
             widthVariant = NgExpandableActionMenuWidthVariant.GROUPED_LABELS,
             rowMinHeight = 44.dp,
@@ -500,7 +575,10 @@ private fun BookInfoMoreMenu(
     }
 }
 
-internal fun bookInfoMenuItems(state: BookInfoUiState): List<NgExpandableActionMenuItem> {
+internal fun bookInfoMenuItems(
+    state: BookInfoUiState,
+    onCopyBookUrlLeadingClick: (() -> Unit)? = null,
+): List<NgExpandableActionMenuItem> {
     val book = state.book
     return buildList {
         if (state.inBookshelf) {
@@ -527,9 +605,15 @@ internal fun bookInfoMenuItems(state: BookInfoUiState): List<NgExpandableActionM
                         add(BookInfoMenuAction.Login.item(R.string.login, R.drawable.ic_book_info_menu_login))
                     }
                     add(
-                        BookInfoMenuAction.CopyBookUrl.item(
-                            R.string.copy_book_url,
-                            R.drawable.ic_book_info_menu_copy,
+                        NgExpandableActionMenuItem(
+                            itemId = BookInfoMenuAction.CopyBookUrl.itemId,
+                            titleRes = R.string.copy_book_url,
+                            iconRes = if (onCopyBookUrlLeadingClick != null) {
+                                R.drawable.ic_web_outline
+                            } else {
+                                R.drawable.ic_book_info_menu_copy
+                            },
+                            onLeadingIconClick = onCopyBookUrlLeadingClick,
                         ),
                     )
                     add(
@@ -816,7 +900,7 @@ private fun BookInfoMetaRows(
         trailingDescription = stringResource(R.string.bookshelf_move_to_group),
         onTrailingClick = { onEvent(BookInfoUiEvent.ChangeGroup) },
     )
-    if (state.showToc) {
+    if (state.showToc && !state.inlineCatalogVisible) {
         BookInfoMetaRow(
             iconRes = R.drawable.ic_cfg_file_manage,
             text = state.tocText,
@@ -825,7 +909,7 @@ private fun BookInfoMetaRows(
             onTrailingClick = { onEvent(BookInfoUiEvent.OpenToc) },
         )
     }
-    if (state.showCache) {
+    if (state.showCache && !state.inlineCatalogVisible) {
         BookInfoCacheRow(state = state, onEvent = onEvent)
     }
 }
@@ -1044,6 +1128,438 @@ internal fun BookInfoIntro(
         }
     } else {
         content()
+    }
+}
+
+private const val INLINE_CATALOG_COLLAPSED_LIMIT = 24
+private const val INLINE_CATALOG_SCROLL_THRESHOLD = 120
+
+@Composable
+private fun BookInfoInlineCatalogCard(
+    state: BookInfoUiState,
+    book: Book,
+    onEvent: (BookInfoUiEvent) -> Unit,
+) {
+    val isVideo = state.inlineCatalogIsVideo
+    val sectionTitle = if (isVideo) "剧集" else "目录"
+    val unitLabel = if (isVideo) "集" else "话"
+    val groups = remember(state.inlineChapters) {
+        videoEpisodeGroups(
+            chapters = state.inlineChapters,
+            isVolume = { it.isVolume },
+            isPlayableVolume = { it.url.isNotBlank() && !it.url.startsWith(it.title) },
+        )
+    }
+    val hasVolumes = groups.size > 1 || groups.firstOrNull()?.volume != null
+    var selectedVolumeIndex by rememberSaveable(book.bookUrl, groups.size) {
+        mutableIntStateOf(book.durVolumeIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0)))
+    }
+    LaunchedEffect(book.bookUrl, book.durVolumeIndex, groups.size) {
+        if (groups.isNotEmpty()) {
+            selectedVolumeIndex = book.durVolumeIndex.coerceIn(0, groups.lastIndex)
+        }
+    }
+    var reversed by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
+    var expanded by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
+
+    val activeGroup = groups.getOrNull(selectedVolumeIndex) ?: groups.firstOrNull()
+    val rawItems = activeGroup?.items.orEmpty()
+    val displayItems = remember(rawItems, reversed) {
+        if (reversed) rawItems.asReversed() else rawItems
+    }
+    val totalCount = rawItems.size
+    val columns = remember(displayItems, isVideo) {
+        val sample = displayItems.take(12)
+        val avgLen = if (sample.isEmpty()) 0.0 else sample.map { it.chapter.title.length }.average()
+        when {
+            isVideo -> if (avgLen > 10.0) 2 else 3
+            avgLen <= 6.0 -> 3
+            else -> 2
+        }
+    }
+    val primary = Color(NgTheme.colors.primary)
+    val primaryText = colorResource(R.color.primaryText)
+    val summaryText = colorResource(R.color.tv_text_summary)
+    val cellBg = colorResource(R.color.ng_surface_card)
+    val cellBorder = colorResource(R.color.ng_settings_item_stroke)
+
+    BookInfoCard(
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp,
+            top = 10.dp,
+            end = 16.dp,
+            bottom = 12.dp,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = if (totalCount > 0) "$sectionTitle · $totalCount" else sectionTitle,
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (state.showToc && totalCount > 0) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onEvent(BookInfoUiEvent.OpenToc) }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                color = primaryText,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (state.showCache) {
+                BookInfoInlineCacheChip(
+                    cache = state.cache,
+                    primary = primary,
+                    summaryText = summaryText,
+                    cellBg = cellBg,
+                    cellBorder = cellBorder,
+                    onClick = { onEvent(BookInfoUiEvent.CacheBook) },
+                )
+            }
+            if (totalCount > 1) {
+                Text(
+                    text = if (reversed) "倒序" else "正序",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { reversed = !reversed }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    color = summaryText,
+                    fontSize = 13.sp,
+                )
+            }
+            if (state.showToc) {
+                Text(
+                    text = "全部",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onEvent(BookInfoUiEvent.OpenToc) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    color = primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        if (state.showCache && !state.cache.customLabel.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            BookInfoCacheProgress(
+                cache = state.cache,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (state.cache.enabled) {
+                            Modifier.clickable { onEvent(BookInfoUiEvent.CacheBook) }
+                        } else {
+                            Modifier
+                        }
+                    ),
+            )
+        }
+
+        if (hasVolumes && groups.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(groups, key = { idx, g -> "${idx}_${g.volume?.url.orEmpty()}" }) { idx, group ->
+                    val volTitle = group.volume?.let { vol ->
+                        state.inlineChapterDisplayTitles[vol.title] ?: vol.title
+                    }?.takeIf { it.isNotBlank() } ?: "线路 ${idx + 1}"
+                    val selected = idx == selectedVolumeIndex
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) primary.copy(alpha = 0.14f) else cellBg)
+                            .border(
+                                width = 0.8.dp,
+                                color = if (selected) primary else cellBorder,
+                                shape = RoundedCornerShape(999.dp),
+                            )
+                            .clickable { selectedVolumeIndex = idx }
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = volTitle,
+                            color = if (selected) primary else summaryText,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        when {
+            state.inlineCatalogLoading && displayItems.isEmpty() -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isVideo) "正在加载剧集..." else "正在加载目录...",
+                        color = summaryText,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+
+            displayItems.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onEvent(BookInfoUiEvent.RefreshToc) }
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (state.inlineCatalogError) {
+                            "加载${sectionTitle}失败，点击重试"
+                        } else {
+                            "暂无${sectionTitle}，点击刷新"
+                        },
+                        color = summaryText,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+
+            else -> {
+                val visibleItems = if (expanded || displayItems.size <= INLINE_CATALOG_COLLAPSED_LIMIT) {
+                    displayItems
+                } else {
+                    displayItems.take(INLINE_CATALOG_COLLAPSED_LIMIT)
+                }
+                val isItemActive: (BookChapter, Int, Int) -> Boolean = { chapter, volIdx, epIdx ->
+                    if (isVideo && hasVolumes) {
+                        volIdx == book.durVolumeIndex && epIdx == book.chapterInVolumeIndex
+                    } else {
+                        chapter.index == book.durChapterIndex
+                    }
+                }
+
+                if (expanded && visibleItems.size > INLINE_CATALOG_SCROLL_THRESHOLD) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(420.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        gridItems(
+                            items = visibleItems,
+                            key = { "${it.volumeIndex}_${it.episodeIndex}_${it.chapter.index}_${it.chapter.url}" },
+                        ) { item ->
+                            val title = state.inlineChapterDisplayTitles[item.chapter.title] ?: item.chapter.title
+                            BookInfoInlineCatalogChip(
+                                title = title,
+                                active = isItemActive(item.chapter, item.volumeIndex, item.episodeIndex),
+                                primary = primary,
+                                primaryText = primaryText,
+                                cellBg = cellBg,
+                                cellBorder = cellBorder,
+                                onClick = {
+                                    onEvent(
+                                        BookInfoUiEvent.OpenChapter(
+                                            chapter = item.chapter,
+                                            volumeIndex = item.volumeIndex,
+                                            episodeIndex = item.episodeIndex,
+                                        )
+                                    )
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    val rows = remember(visibleItems, columns) { visibleItems.chunked(columns) }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowItems.forEach { item ->
+                                    val title = state.inlineChapterDisplayTitles[item.chapter.title] ?: item.chapter.title
+                                    BookInfoInlineCatalogChip(
+                                        title = title,
+                                        active = isItemActive(item.chapter, item.volumeIndex, item.episodeIndex),
+                                        primary = primary,
+                                        primaryText = primaryText,
+                                        cellBg = cellBg,
+                                        cellBorder = cellBorder,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            onEvent(
+                                                BookInfoUiEvent.OpenChapter(
+                                                    chapter = item.chapter,
+                                                    volumeIndex = item.volumeIndex,
+                                                    episodeIndex = item.episodeIndex,
+                                                )
+                                            )
+                                        },
+                                    )
+                                }
+                                repeat(columns - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (displayItems.size > INLINE_CATALOG_COLLAPSED_LIMIT) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(cellBg)
+                            .border(0.8.dp, cellBorder, RoundedCornerShape(10.dp))
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (expanded) "收起${sectionTitle}" else "展开全部（共 $totalCount $unitLabel）",
+                            color = primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookInfoInlineCacheChip(
+    cache: BookInfoCacheUiState,
+    primary: Color,
+    summaryText: Color,
+    cellBg: Color,
+    cellBorder: Color,
+    onClick: () -> Unit,
+) {
+    val progress = cache.customFraction ?: if (cache.total > 0) {
+        (cache.cached.toFloat() / cache.total).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val label = if (cache.total > 0) "${cache.cached}/${cache.total}" else "缓存"
+    val stateAlpha = if (cache.enabled) 1f else 0.45f
+    val contentTint = if (cache.running) primary else summaryText.copy(alpha = summaryText.alpha * stateAlpha)
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(cellBg)
+            .drawBehind {
+                if (progress > 0f) {
+                    drawRect(
+                        color = primary.copy(alpha = 0.22f),
+                        size = Size(size.width * progress, size.height),
+                    )
+                }
+            }
+            .border(
+                width = 0.8.dp,
+                color = if (cache.running) primary else cellBorder,
+                shape = RoundedCornerShape(999.dp),
+            )
+            .clickable(enabled = cache.enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                painter = painterResource(
+                    if (cache.running) R.drawable.ic_baseline_close else R.drawable.ic_download_line
+                ),
+                contentDescription = stringResource(R.string.book_cache),
+                tint = contentTint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                color = contentTint,
+                fontSize = 11.5.sp,
+                fontWeight = if (cache.running) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BookInfoInlineCatalogChip(
+    title: String,
+    active: Boolean,
+    primary: Color,
+    primaryText: Color,
+    cellBg: Color,
+    cellBorder: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) primary.copy(alpha = 0.14f) else cellBg)
+            .border(
+                width = if (active) 1.dp else 0.8.dp,
+                color = if (active) primary else cellBorder,
+                shape = RoundedCornerShape(8.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = title,
+            color = if (active) primary else primaryText,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

@@ -160,7 +160,7 @@ class BackupConfigFragment : BaseFragment(R.layout.fragment_backup_config),
                         onIgnoreChanged = ::updateIgnoreSelection,
                         onRestoreFileSelected = { name ->
                             activeBusinessDialog = null
-                            view?.post { restoreWebDav(name) }
+                            view.post { restoreWebDav(name) }
                         },
                         onRestoreFromLocal = {
                             activeBusinessDialog = null

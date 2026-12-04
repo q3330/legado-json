@@ -13,19 +13,18 @@ plugins {
     alias libs.plugins.ksp
     alias libs.plugins.roborazzi
 }
-apply from: 'download.gradle'
 
 static def releaseTime() {
     return new Date().format("yy.MMddHH", TimeZone.getTimeZone("GMT+8"))
 }
 
 def name = "legado-json"
-def version = "5.26.112203"
-def gitCommitsOutput = ''
-try {
-    gitCommitsOutput = 'git rev-list HEAD --count'.execute(null, rootDir).text.trim()
-} catch (Throwable ignored) {
-}
+def version = "3.26.111815"
+def gitCommitsOutput = providers.exec {
+    workingDir(rootDir)
+    commandLine("git", "rev-list", "HEAD", "--count")
+    ignoreExitValue = true
+}.standardOutput.asText.map { it.trim() }.orElse("1").get()
 def gitCommits = gitCommitsOutput.isInteger() ? Integer.parseInt(gitCommitsOutput) : 1
 def signingProperties = new Properties()
 def signingPropertiesFile = file("signing.properties")
@@ -49,6 +48,9 @@ android {
         jvmToolchain {
             languageVersion.set(JavaLanguageVersion.of(17))
         }
+        compilerOptions {
+            freeCompilerArgs.add("-Xannotation-default-target=param-property")
+        }
     }
 
     signingConfigs {
@@ -58,7 +60,7 @@ android {
                 storePassword signingValue("RELEASE_STORE_PASSWORD")
                 keyAlias signingValue("RELEASE_KEY_ALIAS")
                 keyPassword signingValue("RELEASE_KEY_PASSWORD")
-                enableV1Signing = true
+                enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
                 enableV4Signing = true
@@ -67,9 +69,9 @@ android {
     }
     defaultConfig {
         applicationId "io.legado.json"
-        minSdk 21
+        minSdk 33
         targetSdk 36
-        versionCode 10000 + gitCommits
+        versionCode 18000 + gitCommits
         versionName version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         project.ext.set("archivesBaseName", name + "_" + version)
@@ -77,16 +79,6 @@ android {
         ndk {
             abiFilters "arm64-v8a"
         }
-
-        externalNativeBuild {
-            cmake {
-                arguments "-DANDROID_STL=c++_static"
-                abiFilters "arm64-v8a"
-            }
-        }
-
-        buildConfigField "String", "Cronet_Version", "\"$CronetVersion\""
-        buildConfigField "String", "Cronet_Main_Version", "\"$CronetMainVersion\""
 
         javaCompileOptions {
             annotationProcessorOptions {
@@ -96,11 +88,6 @@ android {
                         "room.schemaLocation"  : "$projectDir/schemas".toString()
                 ]
             }
-        }
-    }
-    externalNativeBuild {
-        cmake {
-            path file("src/main/cpp/CMakeLists.txt")
         }
     }
     buildFeatures {
@@ -119,7 +106,7 @@ android {
 
             minifyEnabled true
             shrinkResources = true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'cronet-proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
             buildConfigField "String", "UPDATE_CHANNEL", '"beta"'
@@ -131,7 +118,7 @@ android {
             applicationIdSuffix '.debug'
             versionNameSuffix 'debug'
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'cronet-proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     //noinspection GrDeprecatedAPIUsage
@@ -143,13 +130,13 @@ android {
         }
     }
 
-    android.applicationVariants.configureEach { variant ->
-        variant.outputs.configureEach {
-            def flavor = variant.productFlavors[0].name
-            outputFileName = "${name}_${flavor}_${defaultConfig.versionName}.apk"
+    androidComponents {
+        onVariants(selector().all()) { variant ->
+            variant.outputs.each { output ->
+                output.outputFileName.set("${name}_${variant.flavorName}_${version}.apk")
+            }
         }
     }
-
 
     room {
         schemaDirectory "$projectDir/schemas"
@@ -158,19 +145,18 @@ android {
     ksp {
         arg("room.incremental", "true")
         arg("room.expandProjection", "true")
-        arg("room.generateKotlin", "false")
-        //arg("room.schemaLocation", "$projectDir/schemas")
-
+        arg("room.generateKotlin", "true")
     }
 
     compileOptions {
-        // Flag to enable support for the new language APIs
-        coreLibraryDesugaringEnabled = true
         // Sets Java compatibility
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources.excludes.add('META-INF/*')
     }
 
@@ -202,10 +188,6 @@ android {
 }
 
 dependencies {
-    //compileOnly "com.android.tools.build:gradle:$agp_version"
-    //noinspection GradleDependency,GradlePackageUpdate
-    //coreLibraryDesugaring('com.android.tools:desugar_jdk_libs_nio:2.0.4')
-    coreLibraryDesugaring(libs.desugar)
     testImplementation(libs.junit)
     testImplementation(libs.androidx.junit)
     testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -226,10 +208,6 @@ dependencies {
     //协程
     //def coroutines_version = '1.7.3'
     implementation(libs.bundles.coroutines)
-
-
-    //图像处理库Toolkit
-    implementation(libs.renderscript.intrinsics.replacement.toolkit)
 
     //androidX
     implementation(libs.core.ktx)
@@ -268,8 +246,6 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.exoplayer.rtsp)
-    implementation(libs.soundtouch.jni.android)
-    implementation(libs.soundtouch.jni.core)
     //implementation(libs.media3.ui)
     // For loading data using the OkHttp network stack
     implementation(libs.media3.datasource.okhttp)
@@ -282,20 +258,12 @@ dependencies {
     //弹幕
     implementation (libs.danmakuFlameMaster)
 
-    //Splitties
-    implementation(libs.splitties.appctx)
-    implementation(libs.splitties.systemservices)
-    implementation(libs.splitties.views)
-
     //room sql语句不高亮解决方法https://issuetracker.google.com/issues/234612964#comment6
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     //kapt("androidx.room:room-compiler:$room_version")
     ksp(libs.room.compiler)
     androidTestImplementation(libs.room.testing)
-
-    //liveEventBus
-    implementation(libs.liveeventbus)
 
     //规则相关
     implementation(libs.jsoup)
@@ -311,7 +279,6 @@ dependencies {
 
     //网络
     implementation(libs.okhttp)
-    implementation(fileTree(dir: 'cronetlib', include: ['*.jar', '*.aar']))
     implementation(libs.protobuf.javalite)
 
     //Glide
@@ -348,8 +315,7 @@ dependencies {
     //转换繁体
     implementation(libs.quick.chinese.transfer.core)
 
-    // 端侧离线翻译（开源 NMT ONNX Runtime + Google ML Kit 独立 SDK）
-    implementation(libs.onnxruntime.android)
+    // Google ML Kit 端侧离线翻译兜底
     implementation(libs.mlkit.translate)
 
     //加解密类库,有些书源使用

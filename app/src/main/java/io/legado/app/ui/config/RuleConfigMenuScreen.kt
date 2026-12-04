@@ -19,7 +19,6 @@ internal fun RuleConfigMenuScreen(
     onOpenTxtTocRules: () -> Unit,
     onOpenReplaceRules: () -> Unit,
     onOpenDictRules: () -> Unit,
-    onOpenCategoryDictionary: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -44,12 +43,6 @@ internal fun RuleConfigMenuScreen(
                 summary = stringResource(R.string.config_dict_rule),
                 iconRes = R.drawable.ic_translate,
                 onClick = onOpenDictRules
-            )
-            RuleConfigMenuEntry(
-                title = "翻译记录与分类字典",
-                summary = "管理分类对照字典与书籍/章节翻译记录",
-                iconRes = R.drawable.ic_translate,
-                onClick = onOpenCategoryDictionary
             )
         }
     }

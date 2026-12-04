@@ -20,7 +20,9 @@ import android.support.v4.media.session.PlaybackStateCompat
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
 import androidx.annotation.CallSuper
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.lifecycleScope
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
@@ -146,7 +148,7 @@ abstract class BaseReadAloudService : BaseService(),
     }
     private val wifiLock by lazy {
         @Suppress("DEPRECATION")
-        wifiManager?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "legado:AudioPlayService")
+        wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "legado:AudioPlayService")
             ?.apply {
                 setReferenceCounted(false)
             }
@@ -206,7 +208,9 @@ abstract class BaseReadAloudService : BaseService(),
     private var dsJob: Job? = null
     private var upNotificationJob: Coroutine<*>? = null
     private var cover: Bitmap =
-        BitmapFactory.decodeResource(appCtx.resources, R.drawable.icon_read_book)
+        AppCompatResources.getDrawable(appCtx, R.drawable.icon_read_book)
+            ?.toBitmap(192, 192)
+            ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     var pageChanged = false
     private var toLast = false
     var paragraphStartPos = 0
@@ -920,7 +924,7 @@ abstract class BaseReadAloudService : BaseService(),
      */
     private fun initBroadcastReceiver() {
         val intentFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        registerReceiver(broadcastReceiver, intentFilter)
+        registerReceiver(broadcastReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED)
     }
 
     /**
@@ -1054,7 +1058,11 @@ abstract class BaseReadAloudService : BaseService(),
             try {
                 upMediaMetadata()
                 val notification = createNotification()
-                startForeground(NotificationId.ReadAloudService, notification.build())
+                startForeground(
+                    NotificationId.ReadAloudService,
+                    notification.build(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
             } catch (e: Exception) {
                 AppLog.put("创建朗读通知出错,${e.localizedMessage}", e, true)
                 //创建通知出错不结束服务就会崩溃,服务必须绑定通知

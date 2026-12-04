@@ -11,8 +11,6 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import com.github.liuyueyi.quick.transfer.constants.TransType
-import com.jeremyliao.liveeventbus.LiveEventBus
-import com.jeremyliao.liveeventbus.logger.DefaultLogger
 import com.script.rhino.ReadOnlyJavaObject
 import com.script.rhino.RhinoScriptEngine
 import com.script.rhino.RhinoWrapFactory
@@ -45,7 +43,6 @@ import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ThemeConfig.applyDayNightInit
 import io.legado.app.help.config.ThemeConfig.onSystemUiModeChanged
 import io.legado.app.help.coroutine.Coroutine
-import io.legado.app.help.http.Cronet
 import io.legado.app.help.http.ObsoleteUrlFactory
 import io.legado.app.help.http.okHttpClient
 import io.legado.app.help.rhino.BookSourceGuardLog
@@ -53,6 +50,7 @@ import io.legado.app.help.rhino.NativeBaseSource
 import io.legado.app.help.rhino.NativeBook
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.SmartCacheCleaner
 import io.legado.app.help.tts.packages.MicrosoftOfflineProcess
 import io.legado.app.model.BookCover
 import io.legado.app.quickjs.QuickJsSandboxProcess
@@ -64,7 +62,6 @@ import io.legado.app.utils.isDebuggable
 import io.legado.app.utils.isNightMode
 import io.legado.app.utils.postEvent
 import kotlinx.coroutines.launch
-import org.chromium.base.ThreadUtils
 import splitties.init.appCtx
 import splitties.systemservices.notificationManager
 import java.net.URL
@@ -77,11 +74,9 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        splitties.init.injectAsAppCtx(this)
         if (QuickJsSandboxProcess.isCurrentProcess() || MicrosoftOfflineProcess.isCurrentProcess()) return
         CrashHandler(this)
-        if (isDebuggable) {
-            ThreadUtils.setThreadAssertsDisabledForTesting(true)
-        }
         oldConfig = Configuration(resources.configuration)
         NgThemeLibraryStore.applyDefaultThemeIfNeeded(this)
         applyDayNightInit(this)
@@ -91,14 +86,8 @@ class App : Application() {
             LogUtils.init(this@App)
             LogUtils.d("App", "onCreate")
             LogUtils.logDeviceInfo()
-            //预下载Cronet so
-            Cronet.preDownload()
             createNotificationChannels()
-            LiveEventBus.config()
-                .lifecycleObserverAlwaysActive(true)
-                .autoClear(false)
-                .enableLogger(BuildConfig.DEBUG || AppConfig.recordLog)
-                .setLogger(EventLogger())
+            io.legado.app.utils.AppEventBus.loggingEnabled = BuildConfig.DEBUG || AppConfig.recordLog
             DefaultData.upVersion()
             AppFreezeMonitor.init(this@App)
             DispatchersMonitor.init()
@@ -115,6 +104,7 @@ class App : Application() {
             }
             RuleBigDataHelp.clearInvalid()
             BookHelp.clearInvalidCache()
+            SmartCacheCleaner.trimToQuotaIfNeeded(appCtx)
             Backup.clearCache()
             ReadBookConfig.clearBgAndCache()
             //初始化简繁转换引擎
@@ -136,6 +126,7 @@ class App : Application() {
     }
 
     override fun attachBaseContext(base: Context) {
+        splitties.init.injectAsAppCtx(base)
         if (QuickJsSandboxProcess.isCurrentProcess() || MicrosoftOfflineProcess.isCurrentProcess()) {
             super.attachBaseContext(base)
         } else {
@@ -254,23 +245,6 @@ class App : Application() {
             }
         )
         RhinoWrapFactory.register(Book.ReadConfig::class.java, NativeBook.readConfigFactory)
-    }
-
-    class EventLogger : DefaultLogger() {
-
-        override fun log(level: Level, msg: String) {
-            super.log(level, msg)
-            LogUtils.d(TAG, msg)
-        }
-
-        override fun log(level: Level, msg: String, th: Throwable?) {
-            super.log(level, msg, th)
-            LogUtils.d(TAG, "$msg\n${th?.stackTraceToString()}")
-        }
-
-        companion object {
-            private const val TAG = "[LiveEventBus]"
-        }
     }
 
     companion object {

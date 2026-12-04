@@ -66,7 +66,7 @@ import java.util.ArrayDeque
 import java.util.Locale
 
 class BookSourceEditActivity :
-    VMBaseActivity<ComposeActivityBinding, BookSourceEditViewModel>(imageBg = false),
+    VMBaseActivity<ComposeActivityBinding, BookSourceEditViewModel>(),
     VariableDialog.Callback {
 
     override val binding by viewBinding(ComposeActivityBinding::inflate)

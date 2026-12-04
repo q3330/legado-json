@@ -171,7 +171,6 @@ internal object NgThemeModeStore {
                 context.putPrefString(PreferKey.ngInternalThemeMode, INTERNAL_MODE_EINK)
                 ThemeConfig.applyThemeMode(context, EINK_THEME_MODE)
             }
-            else -> error("Not a built-in theme mode")
         }
     }
 

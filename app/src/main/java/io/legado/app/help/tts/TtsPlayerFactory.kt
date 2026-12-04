@@ -17,10 +17,8 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * Creates players for synthesized speech.
- *
- * SoundTouch replaces Media3 and Android's Sonic-based time stretching, which can introduce
- * audible artifacts in synthesized speech above 1x.
+ * Creates players for synthesized speech using Media3's built-in SonicAudioProcessor
+ * and voice-specific gain control.
  */
 @SuppressLint("UnsafeOptInUsageError")
 object TtsPlayerFactory {
@@ -35,9 +33,12 @@ object TtsPlayerFactory {
     )
 
     fun create(context: Context, allowFormatChanges: Boolean = false): ExoPlayer {
-        val multiRoleChain = if (allowFormatChanges) TtsMedia3AudioProcessorChain() else null
-        val profileController = multiRoleChain?.let(::TtsProfilePlaybackController)
-        val processorChain = multiRoleChain ?: TtsSoundTouchAudioProcessorChain()
+        val processorChain = TtsMedia3AudioProcessorChain()
+        val profileController = if (allowFormatChanges) {
+            TtsProfilePlaybackController(processorChain)
+        } else {
+            null
+        }
         val renderersFactory = TtsRenderersFactory(
             context = context,
             processorChain = processorChain,

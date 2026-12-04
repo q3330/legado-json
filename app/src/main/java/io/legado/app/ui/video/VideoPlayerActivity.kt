@@ -155,10 +155,6 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
             }
             VideoPlay.startPlay(VideoPlaybackBridge)
             if (!VideoPlay.singleUrl) VideoPlay.saveRead(VideoPlay.durChapterPos)
-            if (VideoPlay.isPlayingCachedVideo) {
-                changePresentation(VideoPresentation.FULLSCREEN)
-                initialPresentation = true
-            }
         }
         savedInstanceState?.getString("videoPresentation")?.let {
             presentation = runCatching { VideoPresentation.valueOf(it) }.getOrDefault(VideoPresentation.WINDOW)
@@ -172,6 +168,9 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
         viewModel.upStarMenuData.observe(this) { revision++ }
         binding.composeView.setContent {
             NgAppTheme(updateSystemBars = false) {
+                androidx.activity.compose.BackHandler(enabled = presentation != VideoPresentation.WINDOW) {
+                    changePresentation(VideoPresentation.WINDOW)
+                }
                 VideoPlayerScreen(
                     owner = this,
                     mode = presentation,
@@ -188,9 +187,6 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
                 )
             }
         }
-        onBackPressedDispatcher.addCallback(this) {
-            if (presentation != VideoPresentation.WINDOW) changePresentation(VideoPresentation.WINDOW) else finish()
-        }
         lifecycleScope.launch {
             VideoPlaybackBridge.owner.collect { owner ->
                 if (pendingFloat && owner is VideoPlayService) {
@@ -204,7 +200,7 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 if (!initialPresentation && state.prepared && state.width > 0 && state.height > 0) {
                     initialPresentation = true
-                    if (VideoPlay.isPlayingCachedVideo || (VideoPlay.startFull && VideoPlay.autoPlay)) {
+                    if (VideoPlay.startFull && VideoPlay.autoPlay) {
                         changePresentation(VideoPresentation.FULLSCREEN)
                     } else if (VideoPlay.isPortraitVideo) {
                         changePresentation(VideoPresentation.IMMERSIVE)
@@ -224,9 +220,6 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
         VideoPlay.chapterInVolumeIndex = episodeIndex
         VideoPlay.upEpisodes(); VideoPlay.saveRead(0); revision++
         VideoPlay.startPlay(VideoPlaybackBridge)
-        if (VideoPlay.isPlayingCachedVideo && presentation == VideoPresentation.WINDOW) {
-            changePresentation(VideoPresentation.FULLSCREEN)
-        }
     }
     private fun changePresentation(mode: VideoPresentation) {
         if (presentation == VideoPresentation.WINDOW) {
@@ -317,7 +310,6 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
                 VideoPlay.rssStar?.let { showDialogFragment(RssFavoritesDialog(it)) }
             }
             R.id.menu_float_window -> startFloatingWindow()
-            R.id.menu_config_settings -> Unit
             R.id.menu_login -> VideoPlay.source?.let {s ->
                when (s) {
                     is BookSource -> {
@@ -440,12 +432,7 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
     }
     override fun observeLiveBus() {
         observeEventSticky<String>(EventBus.VIDEO_SUB_TITLE) { revision++ }
-        observeEvent<ArrayList<Int>>(EventBus.UP_VIDEO_INFO) { flags ->
-            revision++
-            if (flags.contains(2) && VideoPlay.isPlayingCachedVideo && presentation == VideoPresentation.WINDOW) {
-                changePresentation(VideoPresentation.FULLSCREEN)
-            }
-        }
+        observeEvent<ArrayList<Int>>(EventBus.UP_VIDEO_INFO) { revision++ }
     }
     override fun finish() {
         if (pendingFloat) return
@@ -466,6 +453,9 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
         if (initGetter) glideImageGetter.clear()
         if (!handedOff && !isChangingConfigurations) VideoPlaybackBridge.release(this)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!isChangingConfigurations) {
+            io.legado.app.help.storage.SmartCacheCleaner.scheduleTrimInBackground(applicationContext)
+        }
         super.onDestroy()
     }
     private fun destroyWeb() {

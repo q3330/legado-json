@@ -71,7 +71,7 @@ internal object EffectThemeRuntime {
         require(file.isFile && NgThemeArchive.hasMaterializedAssets(theme) && sha256(file) == theme.publication?.sha256)
         val manifest = NgThemePackageManager.inspectArchive(file)
         require(manifest.format == NgEffectPackageKind.of(theme).format && manifest.theme.effect?.targets == effect.targets &&
-            manifest.theme.effect?.entryClass == effect.entryClass && manifest.theme.effect?.apiVersion == effect.apiVersion)
+            manifest.theme.effect.entryClass == effect.entryClass && manifest.theme.effect.apiVersion == effect.apiVersion)
         true
     } catch (_: Exception) { false }
 
@@ -111,7 +111,7 @@ internal object EffectThemeRuntime {
             val type = loader.loadClass(effect.entryClass)
             require(EffectThemePlugin::class.java.isAssignableFrom(type)) { "特效主题入口不兼容" }
             val plugin = type.getDeclaredConstructor().newInstance() as EffectThemePlugin
-            EffectThemeHandle(plugin, file, requireNotNull(theme.publication?.sha256)).also {
+            EffectThemeHandle(plugin, file, requireNotNull(theme.publication.sha256)).also {
                 loaded[cacheKey] = Loaded(identity, it)
             }
         } catch (error: Throwable) {

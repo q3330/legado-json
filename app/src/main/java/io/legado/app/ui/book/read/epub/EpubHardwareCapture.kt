@@ -182,8 +182,8 @@ internal class EpubHardwareCapture(
                 window.window?.apply {
                     addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
                     setBackgroundDrawableResource(android.R.color.transparent)
-                    decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
+                    insetsController?.hide(android.view.WindowInsets.Type.systemBars())
                 }
                 val root = CaptureFrame(window.context, marker)
                 frame = root

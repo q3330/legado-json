@@ -117,6 +117,7 @@ internal fun ExploreScreen(
     onModernSelectSource: (BookSourcePart) -> Unit,
     onModernSelectKind: (ExploreKind) -> Unit,
     onModernRefresh: () -> Unit,
+    onModernNavigateBack: () -> Unit = {},
     onModernRefreshKinds: () -> Unit,
     onModernLoadMore: () -> Unit,
     onModernJumpToPage: (Int) -> Unit,
@@ -246,11 +247,16 @@ internal fun ExploreScreen(
                     categoriesExpanded = categoriesExpanded,
                     onCategoriesExpandedChange = { categoriesExpanded = it },
                     categoryAnchorX = categoryAnchorX,
+                    onTranslateBooks = {
+                        categoriesExpanded = false
+                        onModernTranslateBooks()
+                    },
                     sourcePickerVisible = sourcePickerVisible,
                     onDismissSourcePicker = { sourcePickerVisible = false },
                     onSelectSource = onModernSelectSource,
                     onSelectKind = onModernSelectKind,
                     onRefresh = onModernRefresh,
+                    onNavigateBack = onModernNavigateBack,
                     onRefreshKinds = onModernRefreshKinds,
                     onLoadNext = onModernLoadMore,
                     onJumpToPage = onModernJumpToPage,

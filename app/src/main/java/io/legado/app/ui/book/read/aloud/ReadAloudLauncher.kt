@@ -155,14 +155,20 @@ object ReadAloudLauncher {
         true
     }
 
-    @Suppress("DEPRECATION")
     fun openPlayer(context: Context, autoStart: Boolean = false) {
         context.startActivity<ReadAloudPlayerActivity> {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(EXTRA_AUTO_START, autoStart)
             putExtra(EXTRA_BOOK_URL, ReadBook.book?.bookUrl)
         }
-        (context as? Activity)?.overridePendingTransition(0, 0)
+        (context as? Activity)?.let { activity ->
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                activity.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+            } else {
+                @Suppress("DEPRECATION")
+                activity.overridePendingTransition(0, 0)
+            }
+        }
     }
 
     fun markPlayerDerived(intent: Intent) {

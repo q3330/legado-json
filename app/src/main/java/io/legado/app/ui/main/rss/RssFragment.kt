@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -100,6 +101,10 @@ class RssFragment() : Fragment(), MainFragmentInterface {
             )
             setContent {
                 NgAppTheme {
+                    val liveBottomInsetPx = (activity as? MainActivity)
+                        ?.bottomContentInsetPx
+                        ?.collectAsState()
+                        ?.value ?: bottomInsetPx
                     RssScreen(
                         sources = sources,
                         query = searchQuery,
@@ -107,7 +112,7 @@ class RssFragment() : Fragment(), MainFragmentInterface {
                         selectedGroup = selectedGroup,
                         modernStyle = modernStyle,
                         modernState = modernState,
-                        bottomInsetPx = bottomInsetPx,
+                        bottomInsetPx = liveBottomInsetPx,
                         dismissCategoriesToken = dismissCategoriesToken,
                         transparentTopBar = requireContext().transparentNavBar ||
                                 requireContext().getPrefBoolean(PreferKey.tNavBar, false),

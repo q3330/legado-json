@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import io.legado.app.base.ComposeActivityBinding
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.BookType
-import io.legado.app.constant.Theme
 import io.legado.app.data.entities.Book
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.isAudio
@@ -32,7 +31,7 @@ import splitties.init.appCtx
 import java.io.FileOutputStream
 
 class BookInfoEditActivity :
-    VMBaseActivity<ComposeActivityBinding, BookInfoEditViewModel>(toolBarTheme = Theme.Dark),
+    VMBaseActivity<ComposeActivityBinding, BookInfoEditViewModel>(),
     ChangeCoverDialog.CallBack {
 
     private val selectCover = registerForActivityResult(SelectImageContract()) {

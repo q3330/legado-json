@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -145,7 +146,15 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         val kindUrl: String,
         val searchQuery: String? = null,
     )
+    private data class ModernHistoryEntry(
+        val sourceUrl: String,
+        val kind: ExploreKind?,
+        val isSearchMode: Boolean,
+        val searchQuery: String,
+        val page: Int,
+    )
     private var modernFailedPage: ModernFailedPage? = null
+    private val modernHistory = ArrayDeque<ModernHistoryEntry>()
     private var appliedDedupeMode: Int = AppConfig.bookSourceDedupeMode
     private val kindJobs = mutableMapOf<String, Job>()
 
@@ -178,6 +187,10 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             )
             setContent {
                 NgAppTheme {
+                    val liveBottomInsetPx = (activity as? MainActivity)
+                        ?.bottomContentInsetPx
+                        ?.collectAsState()
+                        ?.value ?: bottomInsetPx
                     ExploreScreen(
                         sources = sources,
                         query = searchQuery,
@@ -190,15 +203,16 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                         expandedSourceUrl = expandedSourceUrl,
                         kindsBySource = kindsBySource,
                         loadingSourceUrls = loadingSources.keys.toSet(),
-                        bottomInsetPx = bottomInsetPx,
+                        bottomInsetPx = liveBottomInsetPx,
                         scrollToTopToken = scrollToTopToken,
                         dismissCategoriesToken = dismissCategoriesToken,
                         transparentTopBar = requireContext().transparentNavBar ||
                                 requireContext().getPrefBoolean(PreferKey.tNavBar, false),
                         onToggleModernStyle = ::toggleModernStyle,
-                        onModernSelectSource = { selectModernSource(it, forceReload = true) },
+                        onModernSelectSource = { selectModernSource(it, forceReload = true, recordHistory = true) },
                         onModernSelectKind = ::selectModernKind,
                         onModernRefresh = ::refreshModernContent,
+                        onModernNavigateBack = ::navigateBackModern,
                         onModernRefreshKinds = ::reloadModernKinds,
                         onModernLoadMore = ::loadMoreModernBooks,
                         onModernJumpToPage = ::jumpToModernPage,
@@ -527,10 +541,115 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         selectModernSource(target, forceReload = true)
     }
 
-    private fun selectModernSource(source: BookSourcePart, forceReload: Boolean) {
+    private fun pushModernHistorySnapshot() {
+        val sourceUrl = modernState.selectedSourceUrl ?: return
+        if (!modernState.isSearchMode && modernState.selectedKind == null) return
+        val entry = ModernHistoryEntry(
+            sourceUrl = sourceUrl,
+            kind = modernState.selectedKind,
+            isSearchMode = modernState.isSearchMode,
+            searchQuery = modernState.activeSearchQuery,
+            page = modernCurrentPage.coerceAtLeast(1),
+        )
+        if (modernHistory.lastOrNull() == entry) return
+        while (modernHistory.size >= 30) {
+            modernHistory.removeFirst()
+        }
+        modernHistory.addLast(entry)
+    }
+
+    private fun computeModernCanNavigateBack(isSearchMode: Boolean = modernState.isSearchMode): Boolean {
+        return modernHistory.isNotEmpty() || isSearchMode
+    }
+
+    private fun navigateBackModern() {
+        if (modernHistory.isNotEmpty()) {
+            val target = modernHistory.removeLast()
+            if (target.sourceUrl != modernState.selectedSourceUrl) {
+                val part = sources.firstOrNull { it.bookSourceUrl == target.sourceUrl }
+                if (part != null) {
+                    selectModernSource(part, forceReload = true, recordHistory = false, restoreEntry = target)
+                    return
+                }
+            }
+            val fullSource = modernFullSource
+            if (fullSource != null && fullSource.bookSourceUrl == target.sourceUrl) {
+                restoreModernHistoryEntry(fullSource, target)
+                return
+            }
+            modernState = modernState.copy(canNavigateBack = computeModernCanNavigateBack())
+            return
+        }
+        if (modernState.isSearchMode) {
+            exitModernSearch()
+        }
+    }
+
+    private fun restoreModernHistoryEntry(fullSource: BookSource, entry: ModernHistoryEntry) {
+        modernBooksJob?.cancel()
+        cancelModernTranslation()
+        modernRequestId++
+        modernFailedPage = null
+        val targetPage = entry.page.coerceAtLeast(1)
+        modernCurrentPage = targetPage
+        if (entry.isSearchMode && entry.searchQuery.isNotBlank()) {
+            modernState = modernState.copy(
+                searchInput = entry.searchQuery,
+                activeSearchQuery = entry.searchQuery,
+                isSearchMode = true,
+                books = emptyList(),
+                bookPages = emptyMap(),
+                firstLoadedPage = targetPage,
+                lastLoadedPage = 0,
+                hasMore = true,
+                isTranslating = false,
+                isContentLoading = false,
+                contentError = null,
+                selectionRevision = modernState.selectionRevision + 1,
+                canNavigateBack = computeModernCanNavigateBack(isSearchMode = true),
+            )
+            loadModernSearchPage(fullSource, entry.searchQuery, page = targetPage, reset = true)
+        } else {
+            val matchedKind = entry.kind?.let { prev ->
+                modernState.kinds.firstOrNull { it.url == prev.url && it.title == prev.title }
+                    ?: modernState.kinds.firstOrNull { it.url == prev.url }
+                    ?: prev
+            } ?: modernState.selectedKind
+            modernState = modernState.copy(
+                selectedKind = matchedKind,
+                isSearchMode = false,
+                activeSearchQuery = "",
+                searchInput = "",
+                books = emptyList(),
+                bookPages = emptyMap(),
+                firstLoadedPage = targetPage,
+                lastLoadedPage = 0,
+                hasMore = true,
+                isTranslating = false,
+                isContentLoading = false,
+                contentError = null,
+                selectionRevision = modernState.selectionRevision + 1,
+                canNavigateBack = computeModernCanNavigateBack(isSearchMode = false),
+            )
+            val kindUrl = matchedKind?.url?.takeIf(String::isNotBlank)
+            if (kindUrl != null) {
+                loadModernBooksPage(fullSource, kindUrl, page = targetPage, reset = true)
+            }
+        }
+    }
+
+    private fun selectModernSource(
+        source: BookSourcePart,
+        forceReload: Boolean,
+        recordHistory: Boolean = false,
+        restoreEntry: ModernHistoryEntry? = null,
+    ) {
         val url = source.bookSourceUrl
         if (!forceReload && modernState.selectedSourceUrl == url && modernState.kinds.isNotEmpty()) {
             return
+        }
+        if (recordHistory && modernState.selectedSourceUrl != null && modernState.selectedSourceUrl != url) {
+            pushModernHistorySnapshot()
         }
         context?.putPrefString(PREF_EXPLORE_MODERN_SOURCE, url)
         modernSourceJob?.cancel()
@@ -562,6 +681,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             searchInput = "",
             activeSearchQuery = "",
             isSearchMode = false,
+            canNavigateBack = computeModernCanNavigateBack(isSearchMode = false),
         )
         modernSourceJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
@@ -597,6 +717,18 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                     )
                     return@launch
                 }
+                if (restoreEntry != null) {
+                    modernState = modernState.copy(
+                        source = fullSource,
+                        sourceName = fullSource.bookSourceName,
+                        kinds = kinds,
+                        isKindsLoading = false,
+                        kindsError = null,
+                        canSearch = canSearch,
+                    )
+                    restoreModernHistoryEntry(fullSource, restoreEntry)
+                    return@launch
+                }
                 val firstKind = kinds.firstOrNull { it.isOpenableExploreCategory() && it.title.isNotBlank() }
                     ?: kinds.firstOrNull { it.isOpenableExploreCategory() }
                 modernState = modernState.copy(
@@ -607,9 +739,10 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                     isKindsLoading = false,
                     kindsError = null,
                     canSearch = canSearch,
+                    canNavigateBack = computeModernCanNavigateBack(isSearchMode = false),
                 )
                 if (firstKind != null && !firstKind.url.isNullOrBlank()) {
-                    loadModernBooksPage(fullSource, firstKind.url!!, page = 1, reset = true)
+                    loadModernBooksPage(fullSource, firstKind.url, page = 1, reset = true)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -649,7 +782,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
                     selectionRevision = if (selectionChanged) modernState.selectionRevision + 1 else modernState.selectionRevision,
                 )
                 if (errorKind == null && selectionChanged && selected != null && !selected.url.isNullOrBlank()) {
-                    loadModernBooksPage(fullSource, selected.url!!, page = 1, reset = true)
+                    loadModernBooksPage(fullSource, selected.url, page = 1, reset = true)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -684,6 +817,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             isContentLoading = false,
             contentError = null,
             selectionRevision = modernState.selectionRevision + 1,
+            canNavigateBack = computeModernCanNavigateBack(isSearchMode = false),
         )
         val fullSource = modernFullSource
         val kindUrl = modernState.selectedKind?.url?.takeIf(String::isNotBlank)
@@ -702,6 +836,9 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             }
             return
         }
+        if (!modernState.isSearchMode || modernState.activeSearchQuery != keyword) {
+            pushModernHistorySnapshot()
+        }
         modernBooksJob?.cancel()
         modernTranslateJob?.cancel()
         modernRequestId++
@@ -719,6 +856,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             isContentLoading = false,
             contentError = null,
             selectionRevision = modernState.selectionRevision + 1,
+            canNavigateBack = computeModernCanNavigateBack(isSearchMode = true),
         )
         loadModernSearchPage(fullSource, keyword, page = 1, reset = true)
     }
@@ -727,6 +865,9 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         if (!kind.isOpenableExploreCategory()) return
         val kindUrl = kind.url?.takeIf(String::isNotBlank) ?: return
         val fullSource = modernFullSource ?: return
+        if (modernState.isSearchMode || modernState.selectedKind?.url != kindUrl) {
+            pushModernHistorySnapshot()
+        }
         modernBooksJob?.cancel()
         cancelModernTranslation()
         modernRequestId++
@@ -743,6 +884,7 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
             isContentLoading = false,
             contentError = null,
             selectionRevision = modernState.selectionRevision + 1,
+            canNavigateBack = computeModernCanNavigateBack(isSearchMode = false),
         )
         loadModernBooksPage(fullSource, kindUrl, page = 1, reset = true)
     }
@@ -794,6 +936,10 @@ class ExploreFragment() : Fragment(), MainFragmentInterface {
         if (page <= 0) return
         val fullSource = modernFullSource ?: return
         if (modernState.isContentLoading || modernState.isKindsLoading || modernState.isRefreshing) return
+        if (page != modernCurrentPage) {
+            pushModernHistorySnapshot()
+            modernState = modernState.copy(canNavigateBack = computeModernCanNavigateBack())
+        }
         val activeSearch = modernState.activeSearchQuery.takeIf { modernState.isSearchMode && it.isNotBlank() }
         if (activeSearch != null) {
             loadModernSearchPage(fullSource, activeSearch, page = page, reset = true)

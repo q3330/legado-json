@@ -1,7 +1,6 @@
 package io.legado.app.ui.resource
 
 import io.legado.app.help.resource.ResourceCategory
-import io.legado.app.help.resource.HOME_WIDGET_SKIN_TYPE
 import io.legado.app.help.resource.ResourceEntry
 import io.legado.app.help.resource.ResourceItem
 import org.junit.Assert.*
@@ -13,13 +12,12 @@ class ResourceClassificationTest {
         item = ResourceItem(id = id, name = id, author = "Author", tags = tags),
     )
 
-    @Test fun widgetSkinsHaveTheirOwnAppearanceFilterAndPriority() {
+    @Test fun widgetSkinsAreHiddenFromBrowsing() {
         val theme = entry("theme", "theme")
-        val skin = entry("skin", HOME_WIDGET_SKIN_TYPE)
+        val skin = entry("skin", "widget_skin")
         val entries = listOf(theme, skin, entry("pet", "pet"))
-        assertEquals(listOf(theme, skin), filterResourceEntries(entries, ResourcePurpose.APPEARANCE, "", ""))
-        assertEquals(listOf(skin), filterResourceEntries(entries, ResourcePurpose.APPEARANCE, HOME_WIDGET_SKIN_TYPE, ""))
-        assertEquals(setOf(HOME_WIDGET_SKIN_TYPE), resourcePriorityTypes(ResourcePurpose.APPEARANCE, HOME_WIDGET_SKIN_TYPE))
+        assertEquals(listOf(theme), filterResourceEntries(entries, ResourcePurpose.APPEARANCE, "", ""))
+        assertTrue(filterResourceEntries(entries, null, "widget_skin", "").isEmpty())
     }
 
     @Test fun purposesSeparateReadingAppearanceAndListeningWithoutChangingEntries() {

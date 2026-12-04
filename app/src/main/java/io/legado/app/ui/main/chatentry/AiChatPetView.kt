@@ -611,6 +611,7 @@ class AiChatPetView @JvmOverloads constructor(
                 (hitBounds.left * density + insetLeft).roundToInt(), (hitBounds.top * density + insetTop).roundToInt(),
                 (hitBounds.right * density + insetLeft).roundToInt(), (hitBounds.bottom * density + insetTop).roundToInt(),
             )
+            @Suppress("DEPRECATION")
             info.setBoundsInParent(bounds)
             getLocationOnScreen(screenLocation)
             bounds.offset(screenLocation[0], screenLocation[1])

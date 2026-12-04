@@ -237,6 +237,7 @@ object AiSkillPackageRegistry {
     }
 }
 
+@ConsistentCopyVisibility
 data class AiSkillPackageSnapshot internal constructor(
     val skillId: String,
     internal val files: Map<String, ByteArray>,
@@ -256,6 +257,7 @@ data class AiSkillPackageResource(
     val contentHash: String
 )
 
+@ConsistentCopyVisibility
 data class AiSkillPackageSetSnapshot internal constructor(
     val skillIds: List<String>,
     internal val packages: Map<String, AiSkillPackageSnapshot>,

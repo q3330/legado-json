@@ -112,6 +112,7 @@ class SourcePickerDialog : BottomSheetDialogFragment() {
         dialog?.window?.apply {
             setBackgroundDrawableResource(R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             attributes = attributes.apply { dimAmount = 0.22f }
             decorView.setPadding(0, 0, 0, 0)

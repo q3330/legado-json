@@ -363,7 +363,11 @@ class DownloadService : BaseService() {
             .setGroupSummary(true)
             .setOngoing(true)
             .build()
-        startForeground(NotificationId.DownloadService, notification)
+        startForeground(
+            NotificationId.DownloadService,
+            notification,
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
     }
 
     /**

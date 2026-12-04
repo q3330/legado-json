@@ -2,41 +2,71 @@ package io.legado.app.utils
 
 import android.app.Activity
 import android.app.Dialog
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 import androidx.core.view.forEach
 import androidx.fragment.app.DialogFragment
+import io.legado.app.help.config.NgVisualSystem
+import io.legado.app.help.config.NgVisualSystemStore
 import io.legado.app.lib.theme.Selector
-import io.legado.app.lib.theme.ThemeStore
-import io.legado.app.lib.theme.accentColor
-import io.legado.app.lib.theme.filletBackground
+import io.legado.app.ui.design.theme.NgColorMath
+import io.legado.app.ui.design.theme.NgThemeResolver
 import splitties.systemservices.windowManager
 
 fun AlertDialog.applyTint(): AlertDialog {
-    window?.setBackgroundDrawable(context.filletBackground)
-    val colorStateList = Selector.colorBuild()
-        .setDefaultColor(ThemeStore.accentColor(context))
-        .setPressedColor(ColorUtils.darkenColor(ThemeStore.accentColor(context)))
+    val snapshot = NgThemeResolver.resolve(context)
+    val colors = snapshot.colors
+    val visualSystem = NgVisualSystemStore.current(context)
+    val isLiquidGlass = !snapshot.isEInk && visualSystem == NgVisualSystem.LIQUID_GLASS
+    val surfaceAlpha = when {
+        snapshot.isEInk -> 1f
+        isLiquidGlass -> (snapshot.effects.dialogAlpha * 0.84f).coerceIn(0.60f, 0.92f)
+        else -> snapshot.effects.dialogAlpha
+    }
+    val dialogSurface = NgColorMath.withAlpha(colors.dialogContainer, surfaceAlpha)
+    val strokeColor = if (snapshot.isEInk) {
+        colors.outline
+    } else {
+        NgColorMath.withAlpha(colors.outlineVariant, 0.34f)
+    }
+    val background = GradientDrawable().apply {
+        cornerRadius = snapshot.shapes.extraLargeDp.toFloat().dpToPx()
+        setColor(dialogSurface)
+        setStroke(1.dpToPx(), strokeColor)
+    }
+    window?.run {
+        setBackgroundDrawable(background)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !snapshot.isEInk) {
+            setBackgroundBlurRadius(if (isLiquidGlass) 28.dpToPx() else 14.dpToPx())
+        }
+    }
+
+    val primaryColorList = Selector.colorBuild()
+        .setDefaultColor(colors.primary)
+        .setPressedColor(ColorUtils.darkenColor(colors.primary))
         .create()
-    if (getButton(AlertDialog.BUTTON_NEGATIVE) != null) {
-        getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(colorStateList)
-    }
-    if (getButton(AlertDialog.BUTTON_POSITIVE) != null) {
-        getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(colorStateList)
-    }
-    if (getButton(AlertDialog.BUTTON_NEUTRAL) != null) {
-        getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(colorStateList)
-    }
+    val secondaryColorList = Selector.colorBuild()
+        .setDefaultColor(colors.onSurfaceVariant)
+        .setPressedColor(ColorUtils.darkenColor(colors.onSurfaceVariant))
+        .create()
+    getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(primaryColorList)
+    getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(primaryColorList)
+    getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(secondaryColorList)
+
+    findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(colors.onSurface)
+    findViewById<TextView>(android.R.id.message)?.setTextColor(colors.onSurfaceVariant)
     window?.decorView?.post {
         listView?.forEach {
-            it.applyTint(context.accentColor)
+            it.applyTint(colors.primary)
         }
     }
     return this

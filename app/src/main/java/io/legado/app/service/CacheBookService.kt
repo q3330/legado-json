@@ -20,6 +20,7 @@ import io.legado.app.model.webBook.WebBook
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.utils.ConvertUtils
 import io.legado.app.utils.activityPendingIntent
+import io.legado.app.utils.buildWithAndroid16Progress
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.servicePendingIntent
 import kotlinx.coroutines.Job
@@ -209,11 +210,10 @@ class CacheBookService : BaseService() {
         } else {
             "${getString(R.string.offline_cache)} ($speedStr)"
         }
-        notificationBuilder
+        val notification = notificationBuilder
             .setContentTitle(title)
             .setContentText(notificationContent)
-            .setProgress(total.coerceAtLeast(1), finished, total <= 0)
-        val notification = notificationBuilder.build()
+            .buildWithAndroid16Progress(total.coerceAtLeast(1), finished, total <= 0)
         notificationManager.notify(NotificationId.CacheBookService, notification)
     }
 
@@ -221,12 +221,15 @@ class CacheBookService : BaseService() {
      * 更新通知
      */
     override fun startForegroundNotification() {
-        notificationBuilder
+        val notification = notificationBuilder
             .setContentTitle(getString(R.string.offline_cache))
             .setContentText(notificationContent)
-            .setProgress(100, 0, true)
-        val notification = notificationBuilder.build()
-        startForeground(NotificationId.CacheBookService, notification)
+            .buildWithAndroid16Progress(100, 0, true)
+        startForeground(
+            NotificationId.CacheBookService,
+            notification,
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
     }
 
 }

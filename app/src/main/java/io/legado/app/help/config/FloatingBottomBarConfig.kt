@@ -14,6 +14,8 @@ object FloatingBottomBarConfig {
     const val DEFAULT_TRANSPARENCY_PERCENT = 40
     const val MIN_TRANSPARENCY_PERCENT = 0
     const val MAX_TRANSPARENCY_PERCENT = 100
+    const val DEFAULT_AUTO_HIDE_DELAY_SECONDS = 5
+    val AUTO_HIDE_DELAY_OPTIONS_SECONDS = listOf(2, 5)
 
     private const val AUTOMATIC_BOTTOM_DISTANCE_DP = 12
 
@@ -40,5 +42,9 @@ object FloatingBottomBarConfig {
 
     fun surfaceAlpha(transparencyPercent: Int): Float {
         return 1f - normalizeTransparencyPercent(transparencyPercent) / 100f
+    }
+
+    fun normalizeAutoHideDelaySeconds(value: Int): Int {
+        return if (value in AUTO_HIDE_DELAY_OPTIONS_SECONDS) value else DEFAULT_AUTO_HIDE_DELAY_SECONDS
     }
 }

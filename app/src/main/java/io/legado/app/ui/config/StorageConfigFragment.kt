@@ -8,15 +8,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
 import io.legado.app.base.BaseFragment
 import io.legado.app.constant.PreferKey
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.storage.SmartCacheCleaner
 import io.legado.app.model.ImageProvider
 import io.legado.app.ui.design.theme.NgAppTheme
 import io.legado.app.utils.SelectDirectoryContract
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.putPrefBoolean
+import kotlinx.coroutines.launch
 
 class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
 
@@ -46,9 +49,11 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
                         },
                         onDefaultFilePickerClick = ::showDefaultFilePickerDialog,
                         onBitmapCacheSizeClick = ::showBitmapCacheSizeDialog,
+                        onAutoCacheQuotaClick = ::showAutoCacheQuotaDialog,
                         onImageRetainNumClick = ::showImageRetainNumDialog,
                         onPreDownloadNumClick = ::showPreDownloadNumDialog,
                         onAutoClearExpiredChanged = ::setAutoClearExpired,
+                        onClearBrowsingCacheClick = ::confirmClearBrowsingCache,
                         onClearCacheClick = ::confirmClearCache,
                         onClearWebViewDataClick = ::confirmClearWebViewData,
                         onShrinkDatabaseClick = ::confirmShrinkDatabase,
@@ -77,6 +82,27 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
                             confirmText = getString(R.string.ok),
                             onDismissRequest = { activeDialog = null },
                             onValueSelected = ::setBitmapCacheSize,
+                        )
+                        StorageConfigDialog.AUTO_CACHE_QUOTA -> ConfigNumberPickerDialog(
+                            title = "自动缓存额度 (MB，0 为不限制)",
+                            minValue = 0,
+                            maxValue = 8192,
+                            initialValue = screenState.autoCacheQuotaMb,
+                            cancelText = getString(R.string.cancel),
+                            confirmText = getString(R.string.ok),
+                            onDismissRequest = { activeDialog = null },
+                            onValueSelected = ::setAutoCacheQuotaMb,
+                        )
+                        StorageConfigDialog.CLEAR_BROWSING_CACHE -> ConfigConfirmationDialog(
+                            title = "清理临时浏览缓存",
+                            message = "将清理未加入书架的图片/视频缓存、网页缓存与搜索列表，保留书架离线内容与登录 Cookie。",
+                            cancelText = getString(R.string.no),
+                            confirmText = getString(R.string.ok),
+                            onDismissRequest = { activeDialog = null },
+                            onConfirm = {
+                                activeDialog = null
+                                viewModel.clearBrowsingCache { refreshCacheUsage() }
+                            },
                         )
                         StorageConfigDialog.IMAGE_RETAIN -> ConfigNumberPickerDialog(
                             title = getString(R.string.image_retain_number),
@@ -107,7 +133,7 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
                             onDismissRequest = { activeDialog = null },
                             onConfirm = {
                                 activeDialog = null
-                                viewModel.clearCache()
+                                viewModel.clearCache { refreshCacheUsage() }
                             },
                         )
                         StorageConfigDialog.CLEAR_WEBVIEW -> ConfigConfirmationDialog(
@@ -147,14 +173,30 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
     }
 
     private fun refreshContent() {
-        screenState = StorageConfigScreenState(
+        screenState = screenState.copy(
             defaultBookTreeUri = AppConfig.defaultBookTreeUri,
             defaultFilePicker = AppConfig.defaultFilePicker,
             bitmapCacheSize = AppConfig.bitmapCacheSize,
+            autoCacheQuotaMb = AppConfig.autoCacheQuotaMb,
             imageRetainNum = AppConfig.imageRetainNum,
             preDownloadNum = AppConfig.preDownloadNum,
             autoClearExpired = getPrefBoolean(PreferKey.autoClearExpired, true),
         )
+        refreshCacheUsage()
+    }
+
+    private fun refreshCacheUsage() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val usage = SmartCacheCleaner.measureUsage(requireContext())
+            val totalStr = SmartCacheCleaner.formatSize(usage.totalBytes)
+            val detailStr = "图片 ${SmartCacheCleaner.formatSize(usage.imageBytes)} · " +
+                "非书架媒体 ${SmartCacheCleaner.formatSize(usage.nonBookshelfMediaBytes)} · " +
+                "网页/临时 ${SmartCacheCleaner.formatSize(usage.webAndTempBytes)}"
+            screenState = screenState.copy(
+                browsingCacheSummary = totalStr,
+                browsingCacheDetail = detailStr,
+            )
+        }
     }
 
     private fun showDefaultFilePickerDialog() {
@@ -163,6 +205,10 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
 
     private fun showBitmapCacheSizeDialog() {
         activeDialog = StorageConfigDialog.BITMAP_CACHE
+    }
+
+    private fun showAutoCacheQuotaDialog() {
+        activeDialog = StorageConfigDialog.AUTO_CACHE_QUOTA
     }
 
     private fun showImageRetainNumDialog() {
@@ -176,6 +222,10 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
     private fun setAutoClearExpired(enabled: Boolean) {
         putPrefBoolean(PreferKey.autoClearExpired, enabled)
         screenState = screenState.copy(autoClearExpired = enabled)
+    }
+
+    private fun confirmClearBrowsingCache() {
+        activeDialog = StorageConfigDialog.CLEAR_BROWSING_CACHE
     }
 
     private fun confirmClearCache() {
@@ -195,6 +245,16 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
         AppConfig.bitmapCacheSize = value
         ImageProvider.bitmapLruCache.resize(ImageProvider.cacheSize)
         screenState = screenState.copy(bitmapCacheSize = value)
+    }
+
+    private fun setAutoCacheQuotaMb(value: Int) {
+        activeDialog = null
+        val clamped = value.coerceIn(0, 8192)
+        AppConfig.autoCacheQuotaMb = clamped
+        screenState = screenState.copy(autoCacheQuotaMb = clamped)
+        if (clamped > 0) {
+            viewModel.trimCacheToQuota { refreshCacheUsage() }
+        }
     }
 
     private fun setImageRetainNum(value: Int) {
@@ -220,8 +280,10 @@ class StorageConfigFragment : BaseFragment(R.layout.fragment_storage_config) {
     private enum class StorageConfigDialog {
         FILE_PICKER,
         BITMAP_CACHE,
+        AUTO_CACHE_QUOTA,
         IMAGE_RETAIN,
         PRE_DOWNLOAD,
+        CLEAR_BROWSING_CACHE,
         CLEAR_CACHE,
         CLEAR_WEBVIEW,
         SHRINK_DATABASE,

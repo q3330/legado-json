@@ -170,7 +170,7 @@ internal fun ThemeInterfaceFontEditorSheet(
                     Spacer(Modifier.width(44.dp))
                 }
                 Spacer(Modifier.height(10.dp))
-                TabRow(
+                PrimaryTabRow(
                     selectedTabIndex = if (customTab) 1 else 0,
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = Color.Transparent,

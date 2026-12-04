@@ -209,6 +209,7 @@ class ContentEditDialog : DialogFragment() {
                 isAppearanceLightStatusBars = !snapshot.isDark
                 isAppearanceLightNavigationBars = false
             }
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }

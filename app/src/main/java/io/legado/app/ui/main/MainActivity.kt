@@ -91,6 +91,9 @@ import kotlin.coroutines.resume
 import androidx.core.view.get
 import io.legado.app.help.update.AppUpdate
 import io.legado.app.ui.about.UpdateDialog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 /**
@@ -144,6 +147,14 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     private var defaultBottomNavigationIconTint: ColorStateList? = null
     private var defaultBottomNavigationIconSize = 0
     private var bottomNavigationIconTintCaptured = false
+    private var bottomBarAutoHidden = false
+    private val _bottomContentInsetPx = MutableStateFlow(0)
+    val bottomContentInsetPx: StateFlow<Int> = _bottomContentInsetPx.asStateFlow()
+    private val autoHideBottomBarRunnable = Runnable {
+        if (AppConfig.autoHideMainBottomBar && mainPagerScrollState == ViewPager.SCROLL_STATE_IDLE) {
+            hideActiveBottomBar(animate = true)
+        }
+    }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         chatPetViewModel.restorePlacements(savedInstanceState?.getBundle("chatPetPlacements"))
@@ -243,6 +254,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     }
 
     override fun onPause() {
+        cancelAutoHideBottomBar()
         shelfSwipeAction = 0
         shelfSwipeEligible = false
         shelfSwipeCancelled = true
@@ -267,11 +279,9 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
                 shelfSwipeMode = BookshelfGestureConfig.mode
                 shelfSwipeStartX = event.rawX
                 shelfSwipeStartY = event.rawY
-                val bounds = Rect()
-                val content = binding.root.findViewById<View>(R.id.bookshelf_content_panel)
                 shelfSwipeEligible = isBookshelfPage && shelfSwipeMode != BookshelfSwipeMode.MAIN_PAGES &&
-                    content?.getGlobalVisibleRect(bounds) == true && bounds.contains(event.rawX.toInt(), event.rawY.toInt()) &&
-                    !isTouchInsideBookshelfFloatingDock(event) &&
+                    shelf?.isTouchInContentPanel(event.rawX, event.rawY) == true &&
+                    !isTouchInsideBookshelfFloatingDock(event, shelf) &&
                     !isTouchInsideView(event, binding.floatingBottomNavigation) &&
                     !isTouchInsideChatEntry(event)
                 val isGroupGesture = shelfSwipeEligible && shelfSwipeMode == BookshelfSwipeMode.GROUPS_FIRST
@@ -393,20 +403,23 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
         }
     }
 
-    private fun isTouchInsideBookshelfFloatingDock(event: MotionEvent): Boolean {
+    private fun isTouchInsideBookshelfFloatingDock(
+        event: MotionEvent,
+        shelf: BookshelfFragment1?,
+    ): Boolean {
         val floatingDock = binding.root.findViewById<View>(R.id.bookshelf_floating_dock)
             ?.takeIf { it.isShown }
         val bounds = Rect()
         if (floatingDock?.getGlobalVisibleRect(bounds) == true) {
             return bounds.contains(event.rawX.toInt(), event.rawY.toInt())
         }
-        val composeBounds = binding.root.findViewById<View>(R.id.bookshelf_screen)
-            ?.getTag(R.id.bookshelf_floating_dock) as? Rect
-            ?: return false
-        return composeBounds.contains(event.rawX.toInt(), event.rawY.toInt())
+        return shelf?.isTouchInFloatingDock(event.rawX, event.rawY) == true
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean = binding.run {
+        if (AppConfig.autoHideMainBottomBar) {
+            revealActiveBottomBarTemporarily(scheduleHide = true)
+        }
         when (item.itemId) {
             R.id.menu_bookshelf ->
                 viewPagerMain.setCurrentItem(realPositions.indexOf(idBookshelf), false)
@@ -435,6 +448,9 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     }
 
     private fun handleNavigationReselected(pageId: Int) {
+        if (AppConfig.autoHideMainBottomBar) {
+            revealActiveBottomBarTemporarily(scheduleHide = true)
+        }
         when (pageId) {
             idBookshelf -> {
                 if (System.currentTimeMillis() - bookshelfReselected > 300) {
@@ -475,6 +491,8 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             val height = windowInsets.navigationBarHeight
             bottomNavigationView.bottomPadding = height
             floatingBottomNavigationContainer.bottomPadding = height
+            syncTraditionalBottomBarContentMargin()
+            notifyBottomContentInsetChanged()
             windowInsets
         }
         updateFloatingBottomMenu()
@@ -645,6 +663,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     }
 
     override fun onDestroy() {
+        cancelAutoHideBottomBar()
         super.onDestroy()
         Coroutine.async {
             BookHelp.clearInvalidCache()
@@ -765,6 +784,9 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             items = items,
             selectedIndex = pagePosition.coerceIn(items.indices)
         ) { position ->
+            if (AppConfig.autoHideMainBottomBar) {
+                revealActiveBottomBarTemporarily(scheduleHide = true)
+            }
             if (position == pagePosition) {
                 handleNavigationReselected(realPositions[position])
             } else {
@@ -791,11 +813,110 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
                 ?: getDrawable(R.drawable.ic_bottom_person)
         }
 
+    private fun activeBottomBarView(): View = binding.run {
+        if (AppConfig.useFloatingBottomBar) floatingBottomNavigationContainer else bottomNavigationView
+    }
+
+    private fun inactiveBottomBarView(): View = binding.run {
+        if (AppConfig.useFloatingBottomBar) bottomNavigationView else floatingBottomNavigationContainer
+    }
+
+    private fun cancelAutoHideBottomBar() {
+        binding.root.removeCallbacks(autoHideBottomBarRunnable)
+    }
+
+    private fun scheduleAutoHideBottomBar() {
+        cancelAutoHideBottomBar()
+        if (!AppConfig.autoHideMainBottomBar) return
+        val delayMs = AppConfig.autoHideMainBottomBarDelaySeconds * 1000L
+        binding.root.postDelayed(autoHideBottomBarRunnable, delayMs)
+    }
+
+    private fun revealActiveBottomBarTemporarily(scheduleHide: Boolean) {
+        if (!AppConfig.autoHideMainBottomBar) return
+        cancelAutoHideBottomBar()
+        val bar = activeBottomBarView()
+        bar.animate().cancel()
+        if (bottomBarAutoHidden || bar.visibility != View.VISIBLE || bar.alpha < 1f || bar.translationY != 0f) {
+            bottomBarAutoHidden = false
+            notifyBottomContentInsetChanged()
+            val startOffset = bar.height.takeIf { it > 0 }?.toFloat() ?: 72.dpToPx().toFloat()
+            if (bar.visibility != View.VISIBLE) {
+                bar.translationY = startOffset
+                bar.alpha = 0f
+                bar.visibility = View.VISIBLE
+            }
+            bar.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(180L)
+                .start()
+        }
+        if (scheduleHide) {
+            scheduleAutoHideBottomBar()
+        }
+    }
+
+    private fun hideActiveBottomBar(animate: Boolean) {
+        cancelAutoHideBottomBar()
+        val bar = activeBottomBarView()
+        bar.animate().cancel()
+        bottomBarAutoHidden = true
+        notifyBottomContentInsetChanged()
+        if (!animate) {
+            bar.alpha = 0f
+            bar.translationY = bar.height.takeIf { it > 0 }?.toFloat() ?: 72.dpToPx().toFloat()
+            bar.visibility = View.GONE
+            return
+        }
+        val targetOffset = bar.height.takeIf { it > 0 }?.toFloat() ?: 72.dpToPx().toFloat()
+        bar.animate()
+            .translationY(targetOffset)
+            .alpha(0f)
+            .setDuration(200L)
+            .withEndAction {
+                if (bottomBarAutoHidden && AppConfig.autoHideMainBottomBar) {
+                    bar.visibility = View.GONE
+                }
+            }
+            .start()
+    }
+
+    private fun syncTraditionalBottomBarContentMargin() = binding.run {
+        val reserveSpace = !AppConfig.useFloatingBottomBar && !AppConfig.autoHideMainBottomBar
+        val applyMargin: (Int) -> Unit = { marginBottom ->
+            (viewPagerMain.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
+                if (params.bottomMargin != marginBottom) {
+                    params.bottomMargin = marginBottom
+                    viewPagerMain.layoutParams = params
+                }
+            }
+        }
+        if (!reserveSpace) {
+            applyMargin(0)
+            return@run
+        }
+        if (bottomNavigationView.height == 0 || bottomNavigationView.isLayoutRequested) {
+            bottomNavigationView.doOnNextLayout {
+                if (!AppConfig.useFloatingBottomBar && !AppConfig.autoHideMainBottomBar) {
+                    applyMargin(bottomNavigationView.height)
+                }
+            }
+        } else {
+            applyMargin(bottomNavigationView.height)
+        }
+    }
+
     private fun updateBottomNavigationStyle() = binding.run {
         val useFloating = AppConfig.useFloatingBottomBar
-        bottomNavigationView.visibility = if (useFloating) View.GONE else View.VISIBLE
-        floatingBottomNavigationContainer.visibility =
-            if (useFloating) View.VISIBLE else View.GONE
+        val autoHide = AppConfig.autoHideMainBottomBar
+        cancelAutoHideBottomBar()
+        inactiveBottomBarView().apply {
+            animate().cancel()
+            alpha = 1f
+            translationY = 0f
+            visibility = View.GONE
+        }
         if (useFloating) {
             val bottomDistancePx = FloatingBottomBarConfig.resolveBottomDistancePx(
                 storedDistancePx = AppConfig.floatingBottomBarBottomDistancePx,
@@ -815,23 +936,57 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             )
             floatingBottomNavigation.select(pagePosition, notify = false)
         }
+        if (autoHide) {
+            hideActiveBottomBar(animate = false)
+        } else {
+            bottomBarAutoHidden = false
+            activeBottomBarView().apply {
+                animate().cancel()
+                alpha = 1f
+                translationY = 0f
+                visibility = View.VISIBLE
+            }
+        }
+        syncTraditionalBottomBarContentMargin()
+        notifyBottomContentInsetChanged()
+    }
+
+    private fun computeBottomContentInsetPx(): Int = binding.run {
+        when {
+            AppConfig.autoHideMainBottomBar && bottomBarAutoHidden ->
+                floatingBottomNavigationContainer.paddingBottom
+            AppConfig.useFloatingBottomBar ->
+                floatingBottomNavigationContainer.height
+            AppConfig.autoHideMainBottomBar ->
+                bottomNavigationView.height
+            else -> 0
+        }
+    }
+
+    private fun notifyBottomContentInsetChanged() = binding.run {
+        val activeBar = activeBottomBarView()
+        val needsBarHeight = !(AppConfig.autoHideMainBottomBar && bottomBarAutoHidden) &&
+            (AppConfig.useFloatingBottomBar || AppConfig.autoHideMainBottomBar)
+        if (needsBarHeight && (activeBar.height == 0 || activeBar.isLayoutRequested)) {
+            activeBar.doOnNextLayout {
+                _bottomContentInsetPx.value = computeBottomContentInsetPx()
+            }
+        } else {
+            _bottomContentInsetPx.value = computeBottomContentInsetPx()
+        }
     }
 
     fun resolveFloatingBottomContentInset(onResolved: (Int) -> Unit) = binding.run {
         fun resolve() {
-            onResolved(
-                if (AppConfig.useFloatingBottomBar) {
-                    floatingBottomNavigationContainer.height
-                } else {
-                    0
-                }
-            )
+            val inset = computeBottomContentInsetPx()
+            _bottomContentInsetPx.value = inset
+            onResolved(inset)
         }
-        if (AppConfig.useFloatingBottomBar &&
-            (floatingBottomNavigationContainer.height == 0 ||
-                    floatingBottomNavigationContainer.isLayoutRequested)
-        ) {
-            floatingBottomNavigationContainer.doOnNextLayout { resolve() }
+        val activeBar = activeBottomBarView()
+        val needsBarHeight = !(AppConfig.autoHideMainBottomBar && bottomBarAutoHidden) &&
+            (AppConfig.useFloatingBottomBar || AppConfig.autoHideMainBottomBar)
+        if (needsBarHeight && (activeBar.height == 0 || activeBar.isLayoutRequested)) {
+            activeBar.doOnNextLayout { resolve() }
         } else {
             resolve()
         }
@@ -886,16 +1041,27 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             mainPagerScrollState = state
             if (state == ViewPager.SCROLL_STATE_IDLE) {
                 bindFloatingBottomBackdropToCurrentPage()
+                if (AppConfig.autoHideMainBottomBar && !bottomBarAutoHidden) {
+                    scheduleAutoHideBottomBar()
+                }
             } else {
                 // Sample both pages as they move across the viewport.
                 binding.floatingBottomNavigation.setLiquidBackdropSource(
                     binding.viewPagerMain.parent as View,
                 )
+                if (AppConfig.autoHideMainBottomBar) {
+                    revealActiveBottomBarTemporarily(scheduleHide = false)
+                }
             }
         }
 
         override fun onPageSelected(position: Int) {
             syncPageSelection(position)
+            if (AppConfig.autoHideMainBottomBar) {
+                revealActiveBottomBarTemporarily(
+                    scheduleHide = mainPagerScrollState == ViewPager.SCROLL_STATE_IDLE
+                )
+            }
         }
 
     }

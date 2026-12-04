@@ -136,6 +136,7 @@ class TipConfigDialog : BaseComposeDialogFragment(), FontSelectDialog.CallBack {
         applyNgDialogWindow(marginDp = 20, dimAmount = 0.22f)
         dialog?.window?.apply {
             setGravity(Gravity.CENTER)
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             attributes = attributes.apply { x = 0; y = 0 }
             decorView.setPadding(0, 0, 0, 0)

@@ -56,8 +56,11 @@ import io.legado.app.R
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.help.gsyVideo.VideoDownloadProgress
 import io.legado.app.help.gsyVideo.VideoDownloadStatus
+import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
+import io.legado.app.ui.design.components.compose.NgDrawerContentCardStyle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandle
 import io.legado.app.ui.design.components.compose.NgDrawerDragHandleVariant
+import io.legado.app.ui.design.components.compose.NgSideDrawerSurface
 import io.legado.app.ui.design.components.compose.NgToolbarTranslateButton
 import kotlinx.coroutines.launch
 
@@ -107,8 +110,6 @@ internal fun VideoEpisodeSheet(
     val gridState = rememberLazyGridState(selectedIndex.coerceAtLeast(0))
     val volumeState = rememberLazyListState(groupIndex)
     val scope = rememberCoroutineScope()
-    val colors = videoContentColors()
-    val accent = colors.accent
     val focus = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
     val configuration = LocalConfiguration.current
@@ -141,16 +142,20 @@ internal fun VideoEpisodeSheet(
             // Keep the focused field in one composition position while the keyboard opens/closes.
             val inlineSearch = searching && hasTools && landscape
             Box(Modifier.fillMaxSize().clickable(onClick = onDismiss))
-            val shape = if (landscape) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
-                else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-            Column(
-                (if (landscape) Modifier.align(Alignment.CenterEnd).width(minOf(420.dp, maxWidth * .55f)).fillMaxHeight()
-                else Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .heightIn(max = if (keyboardVisible) maxHeight else maxHeight * .72f))
-                    .clip(shape).background(colors.surface)
-                    .semantics { dismiss { onDismiss(); true } }
-                    .pointerInput(Unit) { detectTapGestures {} },
+            val drawerModifier = (if (landscape) {
+                Modifier.align(Alignment.CenterEnd).width(minOf(420.dp, maxWidth * .55f)).fillMaxHeight()
+            } else {
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .heightIn(max = if (keyboardVisible) maxHeight else maxHeight * .72f)
+            })
+                .semantics { dismiss { onDismiss(); true } }
+                .pointerInput(Unit) { detectTapGestures {} }
+            EpisodeDrawerHost(
+                landscape = landscape,
+                modifier = drawerModifier,
             ) {
+                val colors = videoContentColors()
+                val accent = colors.accent
                 val dismissOnDrag = if (landscape) Modifier else Modifier.pointerInput(onDismiss) {
                     var drag = 0f
                     detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragCancel = { drag = 0f },
@@ -303,6 +308,28 @@ internal fun VideoEpisodeSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EpisodeDrawerHost(
+    landscape: Boolean,
+    modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (landscape) {
+        NgSideDrawerSurface(
+            modifier = modifier,
+            shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+            contentCardStyle = NgDrawerContentCardStyle.ADAPTIVE,
+            content = content,
+        )
+    } else {
+        NgBottomDrawerSurface(
+            modifier = modifier,
+            contentCardStyle = NgDrawerContentCardStyle.ADAPTIVE,
+            content = content,
+        )
     }
 }
 

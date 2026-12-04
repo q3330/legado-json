@@ -66,8 +66,6 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     const val DEFAULT_FILE_PICKER_SYSTEM = "system"
     const val DEFAULT_FILE_PICKER_BUILT_IN = "built_in"
 
-    val isCronet: Boolean
-        get() = appCtx.getPrefBoolean(PreferKey.cronet, true)
     var useAntiAlias = appCtx.getPrefBoolean(PreferKey.antiAlias)
     var userAgent: String = getPrefUserAgent()
     var customHosts = appCtx.getPrefString(PreferKey.customHosts)
@@ -309,6 +307,26 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefInt(
                 PreferKey.floatingBottomBarTransparency,
                 FloatingBottomBarConfig.normalizeTransparencyPercent(value)
+            )
+        }
+
+    var autoHideMainBottomBar: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.autoHideMainBottomBar, false)
+        set(value) {
+            appCtx.putPrefBoolean(PreferKey.autoHideMainBottomBar, value)
+        }
+
+    var autoHideMainBottomBarDelaySeconds: Int
+        get() = FloatingBottomBarConfig.normalizeAutoHideDelaySeconds(
+            appCtx.getPrefInt(
+                PreferKey.autoHideMainBottomBarDelaySeconds,
+                FloatingBottomBarConfig.DEFAULT_AUTO_HIDE_DELAY_SECONDS
+            )
+        )
+        set(value) {
+            appCtx.putPrefInt(
+                PreferKey.autoHideMainBottomBarDelaySeconds,
+                FloatingBottomBarConfig.normalizeAutoHideDelaySeconds(value)
             )
         }
 
@@ -574,6 +592,18 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
         get() = appCtx.getPrefInt("exploreCategoryLayoutMode", 4).coerceIn(0, 4)
         set(value) {
             appCtx.putPrefInt("exploreCategoryLayoutMode", value.coerceIn(0, 4))
+        }
+
+    var exploreSourcePickerLayoutMode: Int
+        get() = appCtx.getPrefInt("exploreSourcePickerLayoutMode", 0).coerceIn(0, 4)
+        set(value) {
+            appCtx.putPrefInt("exploreSourcePickerLayoutMode", value.coerceIn(0, 4))
+        }
+
+    var rssSourcePickerLayoutMode: Int
+        get() = appCtx.getPrefInt("rssSourcePickerLayoutMode", 0).coerceIn(0, 4)
+        set(value) {
+            appCtx.putPrefInt("rssSourcePickerLayoutMode", value.coerceIn(0, 4))
         }
 
     var bookInfoLargeCoverLayout: Boolean
@@ -992,7 +1022,7 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     private fun getPrefUserAgent(): String {
         val ua = appCtx.getPrefString(PreferKey.userAgent)
         if (ua.isNullOrBlank()) {
-            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + BuildConfig.Cronet_Main_Version + " Safari/537.36"
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
         }
         return ua
     }
@@ -1050,11 +1080,46 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefBoolean(PreferKey.disableMangaPageAnim, value)
         }
 
-    //漫画预加载数量
+    //自动缓存配额上限（MB，0表示不限制）
+    var autoCacheQuotaMb: Int
+        get() = appCtx.getPrefInt(PreferKey.autoCacheQuotaMb, 2048).coerceIn(0, 8192)
+        set(value) {
+            appCtx.putPrefInt(PreferKey.autoCacheQuotaMb, value.coerceIn(0, 8192))
+        }
+
+    //漫画预加载数量（0表示按顺序加载全部）
     var mangaPreDownloadNum
         get() = appCtx.getPrefInt(PreferKey.mangaPreDownloadNum, 10)
         set(value) {
             appCtx.putPrefInt(PreferKey.mangaPreDownloadNum, value)
+        }
+
+    //漫画紧邻向后优先预加载张数
+    var mangaPreloadImmediateForward
+        get() = appCtx.getPrefInt(PreferKey.mangaPreloadImmediateForward, 3).coerceIn(0, 20)
+        set(value) {
+            appCtx.putPrefInt(PreferKey.mangaPreloadImmediateForward, value.coerceIn(0, 20))
+        }
+
+    //漫画向前预加载张数
+    var mangaPreloadBackward
+        get() = appCtx.getPrefInt(PreferKey.mangaPreloadBackward, 5).coerceIn(0, 30)
+        set(value) {
+            appCtx.putPrefInt(PreferKey.mangaPreloadBackward, value.coerceIn(0, 30))
+        }
+
+    //漫画预加载同时在途并发数
+    var mangaPreloadConcurrency
+        get() = appCtx.getPrefInt(PreferKey.mangaPreloadConcurrency, 2).coerceIn(1, 8)
+        set(value) {
+            appCtx.putPrefInt(PreferKey.mangaPreloadConcurrency, value.coerceIn(1, 8))
+        }
+
+    //漫画图床单域名最大并发连接数
+    var mangaHostMaxConcurrency
+        get() = appCtx.getPrefInt(PreferKey.mangaHostMaxConcurrency, 4).coerceIn(2, 16)
+        set(value) {
+            appCtx.putPrefInt(PreferKey.mangaHostMaxConcurrency, value.coerceIn(2, 16))
         }
 
     //点击翻页

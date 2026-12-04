@@ -176,6 +176,7 @@ internal class EpubLayoutSurface(
             }
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             domStorageEnabled = false
+            @Suppress("DEPRECATION")
             databaseEnabled = false
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false

@@ -58,7 +58,7 @@ import kotlinx.coroutines.withContext
 
 /** 订阅源规则编辑器。动态规则字段与工具入口完整保留，可见表单使用 Compose。 */
 class RssSourceEditActivity :
-    VMBaseActivity<RssComposeBinding, RssSourceEditViewModel>(imageBg = false),
+    VMBaseActivity<RssComposeBinding, RssSourceEditViewModel>(),
     VariableDialog.Callback {
 
     override val binding by viewBinding(RssComposeBinding::inflate)

@@ -3,6 +3,7 @@ package io.legado.app.ui.book.read.aloud
 internal enum class ListeningCapsuleHost {
     READER,
     MAIN,
+    AUDIO_PLAYER,
     OTHER,
 }
 
@@ -17,7 +18,10 @@ internal object ListeningCapsulePolicy {
         host: ListeningCapsuleHost,
         showOnMain: Boolean,
         suppressOnMain: Boolean = false,
+        audioRunning: Boolean = false,
     ): Boolean {
+        if (host == ListeningCapsuleHost.AUDIO_PLAYER) return false
+        if (audioRunning) return true
         return host == ListeningCapsuleHost.READER ||
             host == ListeningCapsuleHost.MAIN && showOnMain && !suppressOnMain
     }
@@ -30,9 +34,18 @@ internal object ListeningCapsulePolicy {
         audioPlaying: Boolean,
         preferred: ListeningPlayback?,
     ): ListeningPlayback? {
-        if (host == ListeningCapsuleHost.OTHER) return null
+        if (host == ListeningCapsuleHost.AUDIO_PLAYER) return null
+        if (host == ListeningCapsuleHost.OTHER) {
+            return ListeningPlayback.AUDIO.takeIf { audioRunning }
+        }
         if (host == ListeningCapsuleHost.READER) {
-            return ListeningPlayback.READ_ALOUD.takeIf { readAloudRunning }
+            return when {
+                readAloudRunning && readAloudPlaying -> ListeningPlayback.READ_ALOUD
+                audioRunning && audioPlaying -> ListeningPlayback.AUDIO
+                readAloudRunning -> ListeningPlayback.READ_ALOUD
+                audioRunning -> ListeningPlayback.AUDIO
+                else -> null
+            }
         }
         val readAloudIsPlaying = readAloudRunning && readAloudPlaying
         val audioIsPlaying = audioRunning && audioPlaying

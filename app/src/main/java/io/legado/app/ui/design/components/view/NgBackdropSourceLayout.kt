@@ -62,12 +62,14 @@ internal open class NgBackdropSourceLayout @JvmOverloads constructor(
         super.invalidate()
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun invalidate(dirty: Rect) {
         contentRevision++
         super.invalidate(dirty)
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun invalidate(left: Int, top: Int, right: Int, bottom: Int) {
         contentRevision++
@@ -79,6 +81,7 @@ internal open class NgBackdropSourceLayout @JvmOverloads constructor(
         super.invalidateDrawable(drawable)
     }
 
+    @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun setBackgroundDrawable(background: Drawable?) {
         if (getBackground() !== background) contentRevision++

@@ -66,9 +66,7 @@ enum class AiProviderType(val prefValue: String, val displayName: String) {
     @SerializedName(value = "GOOGLE", alternate = ["Y", "google"])
     GOOGLE("google", "Google Gemini"),
     @SerializedName(value = "CLAUDE", alternate = ["Z", "claude"])
-    CLAUDE("claude", "Anthropic compatible"),
-    @SerializedName(value = "LOCAL_GGUF", alternate = ["local_gguf"])
-    LOCAL_GGUF("local_gguf", "本地模型 (GGUF)");
+    CLAUDE("claude", "Anthropic compatible");
 
     companion object {
         fun from(value: String?): AiProviderType {

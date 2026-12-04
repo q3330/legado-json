@@ -1,69 +1,85 @@
-# [English](English.md) [中文](README.md)
-
 <div align="center">
-<img width="125" height="125" src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="legado"/>
-<br>
-Reading NG - Next Generation Legado
-<br>
-An independent reader fork evolved from Reading Sigma.
+
+<img width="128" height="128" src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Legado NG" />
+
+# Legado NG
+
+### Next Generation Legado
+
+**Building the next-generation Android reading experience**
+
+An Android reader supporting custom book sources and local books.<br>
+Customize reading layouts freely, read with AI assistance, cast distinct voices for characters, and personalize the UI with dynamic themes.
+
+[![GitHub Stars](https://img.shields.io/github/stars/joestar817/legado_NG?style=flat-square&logo=github)](https://github.com/joestar817/legado_NG/stargazers)
+[![GitHub Release](https://img.shields.io/github/v/release/joestar817/legado_NG?include_prereleases&style=flat-square&label=release)](https://github.com/joestar817/legado_NG/releases/latest)
+[![GitHub Downloads](https://img.shields.io/github/downloads/joestar817/legado_NG/total?style=flat-square&label=downloads)](https://github.com/joestar817/legado_NG/releases)
+[![License](https://img.shields.io/github/license/joestar817/legado_NG?style=flat-square)](LICENSE)
+
+**[Latest Release](https://github.com/joestar817/legado_NG/releases/latest)** ·
+**[Help Guide](app/src/main/assets/web/help/md/appHelp.md)** ·
+**[Changelog](CHANGELOG.md)** ·
+**[中文](README.md)**
+
 </div>
+
+## Why Legado NG
+
+- **Modern UI & Dynamic Themes**: Redesigned Compose + NG surfaces with translucent glass, liquid glass, soft glow, and animated backgrounds.
+- **AI-Assisted Reading**: Purify text, generate replacement rules, analyze books, build character cards, and chat with AI around what you are reading.
+- **Expressive Listening & Native Video**: Manage TTS engines and voices, cast multi-character audio playback, and watch source videos with a native dual-core player.
+
+## Core Capabilities
+
+|  | Feature | Description |
+| :---: | --- | --- |
+| 📖 | Online & Local Reading | Import custom book sources to search, explore, and switch sources; scan or import local TXT, EPUB, and MOBI files |
+| 🗂️ | Bookshelf & History | List/grid layouts, groups, sorting, typed browse history, bookmarks, related works, and hero-cover book detail layout |
+| 🎨 | Themes & Visual Systems | Translucent glass, liquid glass, soft glow, animated theme plugins, independent reading color schemes, and floating controls |
+| 🌐 | Translation & Glossary | Offline fallback via Google ML Kit, remote AI APIs, and Google Translate; built-in Translation Manager (category dictionary + translation history) synced per source |
+| ✨ | AI Reading Assistant | Paragraph/chapter purification, replacement rule generation, book scan & character cards, one-click source debugging/repair, persistent background chat sessions |
+| 🎧 | Multi-Role TTS & Native Video | Multi-character TTS with Media3 `Sonic` pitch-preserving speed control, audiobooks, and Media3 + IJKPlayer dual-core native video player (HW/SW toggle, replay/refresh resume, intro/outro skip, OSD, PiP) |
+| 🧩 | Sources & Rules | Import, edit, login, group, check, and batch-manage book/RSS sources; manage replacement rules with groups, scopes, and preview |
+| 🔌 | AI Services & MCP | Multi-provider AI management, extensible Skills & tool calling, and a built-in localhost/LAN-restricted MCP server ([MCP API](docs/MCP_API.md)) |
+| ☁️ | Backup & Smart Cache | WebDAV/local backup & restore (including translation configs, glossaries, and encrypted AI keys); automatic quota-based smart cache cleanup |
+| 🛠️ | Debugging & Logs | Step-by-step rule debugger with syntax highlighting, structured debug timelines, sensitive-data-redacted network logs, and log export |
+
+## System Requirements & Package Names
+
+- **Requirements**: **Android 13+ (`minSdk = 33`)**, targeting **Android 16 (`targetSdk = 36`)** with 16 KB ELF/ZIP alignment, predictive back navigation, modern Edge-to-Edge insets, and `arm64-v8a` ABI.
+- Coexists independently with original Legado, Reading Sigma, and upstream Legado NG builds (isolated app data).
+
+| Build | Application ID |
+| --- | --- |
+| Release | `io.legado.json` |
+| Debug | `io.legado.json.debug` |
+
+> For developer architecture and module navigation, see [PROJECT_MAP.md](PROJECT_MAP.md).
 
 ## Notice
 
-Reading NG only provides a reader, rule engine, and management tools. It does not provide content. Users need to import their own book sources, RSS sources, or local files and are responsible for the legality of their content sources.
+Legado NG provides only the reader, rule engine, and management tools. It does not supply books, book sources, RSS feeds, or third-party content. Users import and configure all external sources themselves and are solely responsible for complying with local laws and verifying source legality.
 
-## Package Names
+## Dynamic Theme & Motion Asset Attribution
 
-Reading NG uses the independent package prefix `io.legado.app.ng`.
+The "Lakeside Sakura" and "Curious Cats" dynamic themes and the optional "Rain Night" player motion effect adapt community scenes from Steam Wallpaper Engine. This project is free and open-source and does not sell these assets:
 
-- Beta: `io.legado.app.ng.release`
-- Debug: `io.legado.app.ng.debug`
+- **Lakeside Sakura**: Adapted from [Workshop 3056182945](https://steamcommunity.com/sharedfiles/filedetails/?id=3056182945)
+- **Curious Cats**: Adapted from [Workshop 3455074362](https://steamcommunity.com/sharedfiles/filedetails/?id=3455074362)
+- **Rain Night**: Adapted from [Workshop 3503882817](https://steamcommunity.com/sharedfiles/filedetails/?id=3503882817)
 
-It can coexist with the original Legado and Reading Sigma. App data is isolated between versions.
+Copyright remains with the respective original authors. If any rights holder objects, please open an issue or contact us and we will remove or replace the assets promptly.
 
-## Features
+## Acknowledgements
 
-- Custom book source rules for search, explore, book info, table of contents, and chapter content.
-- Bookshelf list/grid views, grouping, sorting, and reading history.
-- Local TXT and EPUB reading with scan and manual import.
-- RSS, replacement rules, text TOC rules, online TTS engines, themes, and read config import.
-- Highly customizable reading UI with fonts, colors, backgrounds, spacing, conversion, and page-turning modes.
-- WebDAV backup/restore, replacement purification, book source debugging, and built-in help documents.
+- [gedoor/legado](https://github.com/gedoor/legado) — Original Legado project and rule ecosystem
+- [Luoyacheng/legado-E](https://github.com/Luoyacheng/legado-E) — Reading Sigma, direct upstream codebase
+- [Rimchars/legado](https://github.com/Rimchars/legado) — Inspiration for AI multi-character storyboarding and voice casting
+- [LegadoTeam/legado](https://github.com/LegadoTeam/legado) & [skybbk1001/legadoT](https://github.com/skybbk1001/legadoT) — Single-file JavaScript book source references
+- [HapeLee/legado-with-MD3](https://github.com/HapeLee/legado-with-MD3) — Theme system design references
+- [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub) — AI provider management and chat UX references
+- All open-source dependencies, asset creators, contributors, and testers
 
-## NG Changes
+## License
 
-Compared with Reading Sigma, Reading NG currently adds and adjusts the following areas:
-
-### UI
-
-1. Global visual updates, transparent top bars, and 3 built-in themes.
-2. Search progress display in the search bar.
-3. Replacement purification rules support group and scope views.
-
-### Book Source And Debugging
-
-1. Reworked book source management with multiple views and source type display.
-2. Improved book source debugging with visualized steps and more detailed logs.
-3. Runtime network log capture, enabled from Other Settings.
-4. One-click source group clearing and automatic grouping by source type.
-5. Syntax highlighting for book source code.
-
-### AI
-
-1. Built-in native MCP service (more APIs to be improved).
-2. Multiple AI provider support (more providers to be improved).
-3. AI paragraph purification (generates replacement rules for typo replacement and abnormal character removal).
-4. AI chapter purification (generates replacement rules for typo replacement, abnormal character removal, and ad removal).
-
-## Links
-
-- [Releases](https://github.com/joestar817/legado_NG/releases)
-- [Update log](app/src/main/assets/updateLog.md)
-- [Help document](app/src/main/assets/web/help/md/appHelp.md)
-
-## Thanks
-
-- [gedoor/legado](https://github.com/gedoor/legado) - original Legado project
-- [Luoyacheng/legado](https://github.com/Luoyacheng/legado) - Reading Sigma, direct upstream of Reading NG
-- [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub) - AI provider management and model configuration reference
-- All open source dependencies used by this project
+Source code is licensed under [GNU General Public License v3.0](LICENSE). Third-party assets remain subject to their respective authors' rights as noted above.

@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import io.legado.app.ui.design.components.NgDialogVariant
+import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -182,23 +184,33 @@ private fun ReadRecordPanel(
         }
     }
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text(stringResource(R.string.read_record)) },
-            text = {
-                Text("${stringResource(R.string.sure_del)}\n${records.size} ${stringResource(R.string.read_record)}")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    onClear()
-                }) { Text(stringResource(R.string.ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
+        Dialog(onDismissRequest = { confirmClear = false }) {
+            NgDialog(
+                title = stringResource(R.string.read_record),
+                variant = NgDialogVariant.CLASSIC_CONFIRMATION,
+                actions = {
+                    NgDialogTextActionButton(
+                        text = stringResource(R.string.cancel),
+                        onClick = { confirmClear = false },
+                        secondary = true,
+                    )
+                    NgDialogTextActionButton(
+                        text = stringResource(R.string.ok),
+                        danger = true,
+                        onClick = {
+                            confirmClear = false
+                            onClear()
+                        },
+                    )
+                },
+            ) {
+                Text(
+                    text = "${stringResource(R.string.sure_del)}\n${records.size} ${stringResource(R.string.read_record)}",
+                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                )
             }
-        )
+        }
     }
 }

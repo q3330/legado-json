@@ -119,12 +119,7 @@ object RssSourceChecker {
         synchronized(this) {
             if (receiverRegistered) return
             val filter = IntentFilter(ACTION_STOP_RSS_CHECK)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appCtx.registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                appCtx.registerReceiver(stopReceiver, filter)
-            }
+            appCtx.registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
         }
     }

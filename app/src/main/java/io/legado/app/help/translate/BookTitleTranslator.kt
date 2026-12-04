@@ -157,7 +157,6 @@ object BookTitleTranslator {
 
     suspend fun <T> withTranslationSession(block: suspend () -> T): T {
         activeTranslationSessions.incrementAndGet()
-        LocalHyMtTranslator.cancelScheduledUnload()
         return try {
             block()
         } finally {
@@ -172,8 +171,6 @@ object BookTitleTranslator {
     fun releaseLocalModelsAsync() {
         persistScope.launch {
             if (activeTranslationSessions.get() <= 0) {
-                LocalHyMtTranslator.scheduleUnloadAfterSession()
-                LocalNmtTranslator.unloadAllAsync()
                 MlKitTranslator.closeAllClientsAsync()
             }
         }
@@ -663,9 +660,7 @@ object BookTitleTranslator {
         }
         return when (normalized.type) {
             TranslateProvider.AI_LLM -> translateWithAiLlm(normalized, texts, effectiveLang, onItemTranslated)
-            TranslateProvider.HY_MT_OFFLINE -> LocalHyMtTranslator.translate(normalized, texts, effectiveLang, onItemTranslated)
-            TranslateProvider.LOCAL_NMT,
-            TranslateProvider.MLKIT_OFFLINE -> emptyMap()
+            TranslateProvider.MLKIT_OFFLINE -> MlKitTranslator.translate(normalized, texts, effectiveLang, onItemTranslated)
             TranslateProvider.GOOGLE -> translateWithGoogle(normalized, texts, effectiveLang, onItemTranslated)
         }
     }

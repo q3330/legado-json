@@ -317,6 +317,7 @@ class ReadStyleDialog : BaseComposeDialogFragment() {
         dialog?.window?.run {
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setBackgroundDrawableResource(R.color.transparent)
+            @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             decorView.setPadding(0, 0, 0, 0)
             attributes = attributes.apply {

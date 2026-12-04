@@ -47,9 +47,10 @@ import io.legado.app.help.ai.AiSkillRegistry
 import io.legado.app.help.ai.AiSkillScope
 import io.legado.app.help.ai.aiProviderHost
 import io.legado.app.help.config.LocalConfig
-import io.legado.app.help.translate.LocalHyMtModelManager
+import io.legado.app.help.translate.MlKitTranslator
 import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.ui.code.CodeEditActivity
+import io.legado.app.ui.config.translate.CategoryDictionaryActivity
 import io.legado.app.ui.design.components.NgStatusTagSpec
 import io.legado.app.ui.design.components.NgStatusTagStyle
 import io.legado.app.ui.design.components.NgStatusTagVariant
@@ -70,6 +71,7 @@ import io.legado.app.utils.openUrl
 import io.legado.app.utils.share
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.showWithAppNavigationBarVisibility
+import io.legado.app.utils.startActivity
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -87,7 +89,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     companion object {
         const val EXTRA_INITIAL_PAGE = "initialPage"
         const val PAGE_PROVIDERS = "providers"
-        const val PAGE_LOCAL_MODELS = "localModels"
         const val PAGE_PROMPTS = "prompts"
         const val PAGE_PURIFY = "purify"
         const val PAGE_READ_ALOUD = "readAloud"
@@ -110,7 +111,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     private enum class Page {
         MAIN,
         PROVIDERS,
-        LOCAL_MODELS,
         DETAIL,
         PROMPTS,
         PROMPT_DETAIL,
@@ -203,32 +203,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     private var entryPage = Page.MAIN
     private var returnToMenuOnEntryBack = false
     private val balanceNumberFormat by lazy { DecimalFormat("0.####") }
-    private val importLocalGgufLauncher = registerForActivityResult(
-        SelectFileContract()
-    ) { uri ->
-        uri ?: return@registerForActivityResult
-        viewLifecycleOwner.lifecycleScope.launch {
-            Toast.makeText(requireContext(), "正在导入本地 GGUF 模型…", Toast.LENGTH_SHORT).show()
-            val result = withContext(Dispatchers.IO) {
-                LocalHyMtModelManager.importAnyGgufFile(requireContext(), uri)
-            }
-            if (view == null) return@launch
-            result.fold(
-                onSuccess = { spec ->
-                    Toast.makeText(requireContext(), "已导入本地模型：${spec.name}", Toast.LENGTH_SHORT).show()
-                    refreshMain()
-                    refreshTranslateSettings()
-                },
-                onFailure = { err ->
-                    Toast.makeText(
-                        requireContext(),
-                        "导入失败：${err.localizedMessage ?: err.javaClass.simpleName}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            )
-        }
-    }
     private val importSkillFileLauncher = registerForActivityResult(
         SelectFileContract()
     ) { uri ->
@@ -255,7 +229,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         returnToMenuOnEntryBack = arguments?.getBoolean(ARG_RETURN_TO_MENU) == true
         entryPage = when (initialPage) {
             PAGE_PROVIDERS -> Page.PROVIDERS
-            PAGE_LOCAL_MODELS -> Page.LOCAL_MODELS
             PAGE_PROMPTS -> Page.PROMPTS
             PAGE_PURIFY -> Page.PURIFY_MODEL_SETTINGS
             PAGE_READ_ALOUD -> Page.READ_ALOUD_MODEL_SETTINGS
@@ -265,7 +238,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         }
         when (entryPage) {
             Page.PROVIDERS -> showProviderList()
-            Page.LOCAL_MODELS -> showLocalModels()
             Page.PROMPTS -> showPromptList()
             Page.PURIFY_MODEL_SETTINGS -> showPurifyModelSettings()
             Page.READ_ALOUD_MODEL_SETTINGS -> showReadAloudModelSettings()
@@ -345,7 +317,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             binding.composeReadAloudModelSettings.isVisible -> Page.READ_ALOUD_MODEL_SETTINGS
             binding.composePurifyModelSettings.isVisible -> Page.PURIFY_MODEL_SETTINGS
             binding.composePurifySettings.isVisible -> Page.PURIFY_SETTINGS
-            binding.composeLocalModels.isVisible -> Page.LOCAL_MODELS
             binding.composeTranslateSettings.isVisible -> Page.TRANSLATE_SETTINGS
             binding.composeProviders.isVisible -> Page.PROVIDERS
             else -> Page.MAIN
@@ -357,7 +328,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             Page.DETAIL -> showProviderList()
             Page.PROMPT_DETAIL -> showPromptList()
             Page.PROVIDERS -> showMain()
-            Page.LOCAL_MODELS -> showMain()
             Page.PROMPTS -> showMain()
             Page.PURIFY_MODEL_SETTINGS -> showMain()
             Page.READ_ALOUD_MODEL_SETTINGS -> showMain()
@@ -370,7 +340,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
 
     internal fun usesFloatingSettingsTitleBar(): Boolean = when (currentPage) {
         Page.MAIN,
-        Page.LOCAL_MODELS,
         Page.PURIFY_MODEL_SETTINGS,
         Page.READ_ALOUD_MODEL_SETTINGS,
         Page.ASSISTANT_MODEL_SETTINGS,
@@ -536,15 +505,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         refreshPurifySettings()
     }
 
-    private fun showLocalModels() {
-        currentPage = Page.LOCAL_MODELS
-        setFeatureComposePage(Page.LOCAL_MODELS)
-        currentProviderId = null
-        currentSkill = null
-        currentPrompt = null
-        setPageTitle("本地模型")
-    }
-
     private fun showTranslateSettings() {
         currentPage = Page.TRANSLATE_SETTINGS
         setFeatureComposePage(Page.TRANSLATE_SETTINGS)
@@ -553,6 +513,11 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         currentPrompt = null
         setPageTitle("AI翻译")
         refreshTranslateSettings()
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                MlKitTranslator.refreshDownloadedModels()
+            }
+        }
     }
 
     private fun setFeatureComposePage(page: Page?) {
@@ -565,7 +530,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         binding.composeReadAloudModelSettings.isVisible = page == Page.READ_ALOUD_MODEL_SETTINGS
         binding.composeAssistantModelSettings.isVisible = page == Page.ASSISTANT_MODEL_SETTINGS
         binding.composePurifySettings.isVisible = page == Page.PURIFY_SETTINGS
-        binding.composeLocalModels.isVisible = page == Page.LOCAL_MODELS
         binding.composeTranslateSettings.isVisible = page == Page.TRANSLATE_SETTINGS
         activity?.findViewById<TitleBar>(R.id.title_bar)
             ?.setTemporarySolidSurface(page == Page.PROMPT_DETAIL)
@@ -575,7 +539,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         when (currentPage) {
             Page.MAIN -> refreshMain()
             Page.PROVIDERS -> refreshProviders()
-            Page.LOCAL_MODELS -> Unit
             Page.DETAIL -> refreshCurrentDetail()
             Page.PROMPTS -> refreshPrompts()
             Page.PROMPT_DETAIL -> refreshPromptDetail()
@@ -643,21 +606,14 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     }
 
     private fun refreshMain() {
-        val remoteProviders = AiProviderStore.providers()
-        val providers = AiProviderStore.providersWithLocal()
-        val installedLocalCount = LocalHyMtModelManager.installedModels().size
+        val providers = AiProviderStore.providers()
         refreshSkillSummary()
         refreshAiMemorySummary()
         aiMenuScreenState = AiConfigMenuScreenState(
             providerSummary = getString(
                 R.string.ai_provider_menu_summary,
-                remoteProviders.size.toString(),
+                providers.size.toString(),
             ),
-            localModelSummary = if (installedLocalCount > 0) {
-                "已就绪 $installedLocalCount 个端侧 GGUF 模型"
-            } else {
-                "导入或下载本地 GGUF 模型供离线使用"
-            },
             skillSummary = aiMenuScreenState.skillSummary,
             chatEntryStyle = AiConfig.chatEntryStyle,
             installedPets = PetPluginStore.installedChoices(),
@@ -681,29 +637,43 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     }
 
     private fun refreshTranslateSettings() {
-        val providers = AiProviderStore.providersWithLocal()
+        val providers = AiProviderStore.providers()
         translateSettingsScreenState = AiTranslateSettingsScreenState(
             enabled = TranslateConfig.enabled,
             targetLang = TranslateConfig.targetLang,
             modelSummary = translateModelSummaryText(providers),
             googleFallbackEnabled = TranslateConfig.googleFallbackEnabled,
+            mlkitFallbackEnabled = TranslateConfig.mlkitFallbackEnabled,
+            mlkitWifiOnly = TranslateConfig.mlkitWifiOnly,
         )
     }
 
     private fun translateMenuSummaryText(providers: List<AiProviderSetting>): String {
         if (!TranslateConfig.enabled) return "已关闭"
         val selected = selectedTranslateModel(providers)
+        val fallbacks = buildList {
+            if (TranslateConfig.googleFallbackEnabled) add("Google")
+            if (TranslateConfig.mlkitFallbackEnabled) add("ML Kit 离线")
+        }
         val modelLabel = selected?.model?.displayName()
-            ?: if (TranslateConfig.googleFallbackEnabled) "Google 兜底" else "未选择模型"
-        val fallbackLabel = if (TranslateConfig.googleFallbackEnabled) " · Google 兜底" else ""
+            ?: if (fallbacks.isNotEmpty()) "${fallbacks.joinToString("/")} 兜底" else "未选择模型"
+        val fallbackLabel = if (selected != null && fallbacks.isNotEmpty()) {
+            " · ${fallbacks.joinToString("/")} 兜底"
+        } else {
+            ""
+        }
         return "${TranslateConfig.targetLangSpec().label} · $modelLabel$fallbackLabel"
     }
 
     private fun translateModelSummaryText(providers: List<AiProviderSetting>? = null): String {
         val selected = selectedTranslateModel(providers)
+        val fallbacks = buildList {
+            if (TranslateConfig.googleFallbackEnabled) add("Google")
+            if (TranslateConfig.mlkitFallbackEnabled) add("ML Kit 离线")
+        }
         return when {
             selected == null && AiConfig.translateModelId.isBlank() ->
-                if (TranslateConfig.googleFallbackEnabled) "未选择（仅使用 Google 翻译兜底）" else "未选择翻译模型"
+                if (fallbacks.isNotEmpty()) "未选择（仅使用 ${fallbacks.joinToString(" / ")} 兜底）" else "未选择 API 翻译模型"
             selected == null -> "所选模型不可用（请重新选择）"
             else -> getString(
                 R.string.ai_purify_model_selected_summary,
@@ -1149,28 +1119,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                 }
             }
         }
-        binding.composeLocalModels.apply {
-            setViewCompositionStrategy(
-                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-            )
-            setContent {
-                NgAppTheme {
-                    AiLocalModelsScreen(
-                        onImportAnyGguf = {
-                            importLocalGgufLauncher.launch(
-                                arrayOf("application/octet-stream", "*/*")
-                            )
-                        },
-                        onOpenUrl = { url ->
-                            requireContext().openUrl(url)
-                        },
-                        onToast = { msg ->
-                            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                }
-            }
-        }
         binding.composeTranslateSettings.apply {
             setViewCompositionStrategy(
                 ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
@@ -1205,6 +1153,21 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
                 TranslateConfig.googleFallbackEnabled = action.enabled
                 refreshTranslateSettings()
                 refreshMain()
+            }
+            is AiTranslateSettingsAction.ToggleMlKitFallback -> {
+                TranslateConfig.mlkitFallbackEnabled = action.enabled
+                refreshTranslateSettings()
+                refreshMain()
+            }
+            is AiTranslateSettingsAction.ToggleMlKitWifiOnly -> {
+                TranslateConfig.mlkitWifiOnly = action.enabled
+                refreshTranslateSettings()
+            }
+            AiTranslateSettingsAction.OpenTranslationManager -> {
+                startActivity<CategoryDictionaryActivity>()
+            }
+            is AiTranslateSettingsAction.ShowToast -> {
+                Toast.makeText(requireContext(), action.message, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1289,7 +1252,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     private fun handleAiMainOpenPage(page: String) {
         when (page) {
             PAGE_PROVIDERS -> showProviderList()
-            PAGE_LOCAL_MODELS -> showLocalModels()
             PAGE_PROMPTS -> showPromptList()
             PAGE_PURIFY -> showPurifyModelSettings()
             PAGE_READ_ALOUD -> showReadAloudModelSettings()
@@ -2288,7 +2250,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
         if (target == AiModelSelectionTarget.ASSISTANT) {
             return assistantModelSelectionProviders()
         }
-        return AiProviderStore.providersWithLocal().modelSelectionEligibleProviders().map { provider ->
+        return AiProviderStore.providers().modelSelectionEligibleProviders().map { provider ->
             provider.toModelSelectionProviderUiModel(provider.purifyEligibleModels())
         }
     }
@@ -2432,7 +2394,7 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
     }
 
     private fun purifyModelProviders(): List<AiProviderSetting> {
-        return AiProviderStore.providersWithLocal().filter { provider ->
+        return AiProviderStore.providers().filter { provider ->
             provider.enabled && provider.purifyEligibleModels().isNotEmpty()
         }
     }
@@ -3147,7 +3109,6 @@ class AiConfigFragment : BaseFragment(R.layout.fragment_ai_config), ConfigBackHa
             AiProviderType.OPENAI -> getString(R.string.ai_add_provider_openai)
             AiProviderType.CLAUDE -> getString(R.string.ai_add_provider_anthropic)
             AiProviderType.GOOGLE -> displayName
-            AiProviderType.LOCAL_GGUF -> displayName
         }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.edit
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -35,7 +36,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 internal data class SourceEditorAppearance(
-    val theme: SourceEditorTheme = SourceEditorTheme.WHITE,
+    val theme: SourceEditorTheme = SourceEditorTheme.FOLLOW_APP,
     val image: File? = null,
     val showImage: Boolean = true,
 ) {
@@ -52,7 +53,7 @@ internal object SourceEditorAppearanceStore {
     fun read(context: Context): SourceEditorAppearance {
         val prefs = context.defaultSharedPreferences
         val modeKey = prefs.getString(MODE, null)
-        val theme = SourceEditorTheme.entries.firstOrNull { it.key == modeKey } ?: SourceEditorTheme.WHITE
+        val theme = SourceEditorTheme.entries.firstOrNull { it.key == modeKey } ?: SourceEditorTheme.FOLLOW_APP
         val name = prefs.getString(IMAGE, null)
         val image = name?.takeIf { it.isNotEmpty() && it != "." && it != ".." && File(it).name == it }
             ?.let { File(File(context.filesDir, DIRECTORY), it) }
@@ -114,12 +115,29 @@ internal fun SourceEditorHost(content: @Composable () -> Unit) {
         appearance = SourceEditorAppearanceStore.read(context)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    val rootView = LocalView.current.rootView
+    val hasHostBackdrop = remember(rootView) {
+        rootView.findViewById<android.view.View>(R.id.ng_liquid_glass_backdrop_source) != null
+    }
     NgAppTheme(snapshot = appearance.theme.snapshot) {
+        val resolvedSyntax = appearance.theme.syntax ?: if (NgTheme.snapshot.isDark) {
+            SourceEditorTheme.ONE_DARK.syntax
+        } else {
+            null
+        }
+        val passthroughHostBackdrop =
+            hasHostBackdrop && appearance.theme == SourceEditorTheme.FOLLOW_APP && appearance.visibleImage == null
         CompositionLocalProvider(
             LocalSourceEditorAppearance provides appearance,
-            LocalNgCodePalette provides appearance.theme.syntax,
+            LocalNgCodePalette provides resolvedSyntax,
         ) {
-            Box(Modifier.fillMaxSize().background(Color(NgTheme.colors.background))) {
+            Box(
+                modifier = if (passthroughHostBackdrop) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier.fillMaxSize().background(Color(NgTheme.colors.background))
+                },
+            ) {
                 appearance.visibleImage?.let { file ->
                     GlideImage(
                         model = file, contentDescription = null,

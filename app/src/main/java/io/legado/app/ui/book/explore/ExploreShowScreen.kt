@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +62,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,9 +72,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.BookSource
@@ -109,6 +117,7 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val ExploreCategoryTileHeight = 62.dp
 private val ExploreCategoryRowSpacing = 6.dp
@@ -175,6 +184,10 @@ internal fun ExploreShowScreen(
                     onRefresh()
                 },
                 isRefreshing = state.isRefreshing || state.isKindsLoading,
+                onTranslateBooks = {
+                    categoriesExpanded = false
+                    onTranslateBooks()
+                },
                 onRefreshKinds = onRefreshKinds,
                 onSelectKind = onSelectKind,
                 onLayoutModeChange = onLayoutModeChange,
@@ -200,6 +213,9 @@ internal fun ExploreShowContentCard(
     categoryAnchorX: Float?,
     onRefresh: (() -> Unit)? = null,
     isRefreshing: Boolean = false,
+    onTranslateBooks: (() -> Unit)? = null,
+    canNavigateBack: Boolean = false,
+    onNavigateBack: (() -> Unit)? = null,
     onRefreshKinds: () -> Unit,
     onSelectKind: (ExploreKind) -> Unit,
     onLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
@@ -297,6 +313,11 @@ internal fun ExploreShowContentCard(
         }
     }
     val lastBookPage = remember(state.bookPages) { state.bookPages.values.maxOrNull() ?: 0 }
+    val canScrollToTop by remember(gridState) {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+        }
+    }
     LaunchedEffect(currentPage) {
         onCurrentPageChanged(currentPage)
     }
@@ -321,12 +342,11 @@ internal fun ExploreShowContentCard(
     val categoryShape = remember(categoryAnchorX, categoryPanelLeft, categoryCorner) {
         ExploreCategoryBubbleShape(categoryCorner, categoryAnchorX?.minus(categoryPanelLeft))
     }
-    val categoryVisibility = remember { MutableTransitionState(false) }
-    categoryVisibility.targetState = categoriesExpanded
-    val categoryPanelVisible = categoryVisibility.currentState || categoryVisibility.targetState
     val context = androidx.compose.ui.platform.LocalContext.current
     var browserMode by remember(sourceUrlKey) { mutableStateOf(false) }
     var browserCurrentUrl by remember(sourceUrlKey) { mutableStateOf(sourceUrlKey) }
+    var browserWebView by remember(sourceUrlKey) { mutableStateOf<android.webkit.WebView?>(null) }
+    var browserCanGoBack by remember(sourceUrlKey) { mutableStateOf(false) }
     val exitBrowserAndSave: () -> Unit = {
         val src = state.source
         if (src != null) {
@@ -338,7 +358,20 @@ internal fun ExploreShowContentCard(
             ).show()
         }
         browserMode = false
+        browserWebView = null
+        browserCanGoBack = false
         onRefresh?.invoke()
+    }
+    val effectiveCanNavigateBack = browserMode && browserCanGoBack
+    val effectiveOnNavigateBack: (() -> Unit)? = if (browserMode) {
+        {
+            val wv = browserWebView
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack()
+            }
+        }
+    } else {
+        null
     }
     BackHandler(enabled = browserMode) { exitBrowserAndSave() }
     BackHandler(enabled = categoriesExpanded && !browserMode) { onCategoriesExpandedChange(false) }
@@ -365,60 +398,85 @@ internal fun ExploreShowContentCard(
         }
     }
 
-    Box(modifier = modifier) {
-        NgGlassSurface(
-            modifier = Modifier.fillMaxSize()
-                .then(if (useNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = cardBottomPadding),
-            role = NgMaterialRole.CONTENT,
-            liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card)
-            )
-        ) {
-            // Keep the header's space while the category overlay is visible.
-            if (categoryPanelVisible) {
-                Spacer(Modifier.fillMaxWidth().height(44.5.dp))
-            } else {
-                ExploreContentToolbar(
-                    selectedKindLabel = state.headerLabelOverride ?: state.selectedKind?.title
-                        ?.let(translateCategoryLabel)
-                        .orEmpty(),
-                    page = currentPage,
-                    layoutMode = layoutMode,
-                    onToggleCategories = { onCategoriesExpandedChange(!categoriesExpanded) },
-                    onSelectPage = { onSelectPage(currentPage) },
-                    navigationAvailable = navigationAvailable,
-                    gridState = gridState,
-                    canGoPrevious = currentPage > 1,
-                    canGoNext = currentPage < Int.MAX_VALUE &&
-                        (state.hasMore || currentPage < lastBookPage),
-                    onPrevious = { navigate(currentPage - 1) },
-                    onNext = { navigate(currentPage + 1) },
-                    onRefresh = onRefresh,
-                    isRefreshing = isRefreshing,
-                    browserMode = browserMode,
-                    onToggleBrowser = if (state.source != null && sourceUrlKey.startsWith("http", ignoreCase = true)) {
-                        {
-                            if (browserMode) {
-                                exitBrowserAndSave()
-                            } else {
-                                browserCurrentUrl = sourceUrlKey
-                                browserMode = true
-                            }
+    NgContentCardWithOverlayPanel(
+        panelExpanded = categoriesExpanded,
+        onDismissPanel = { onCategoriesExpandedChange(false) },
+        cardBottomPadding = cardBottomPadding,
+        modifier = modifier,
+        useNavigationBarsPadding = useNavigationBarsPadding,
+        overlayTopPadding = 0.dp,
+        overlayShape = categoryShape,
+        onOverlayLeftPositioned = { categoryPanelLeft = it },
+        toolbar = {
+            ExploreContentToolbar(
+                selectedKindLabel = state.headerLabelOverride ?: state.selectedKind?.title
+                    ?.let(translateCategoryLabel)
+                    .orEmpty(),
+                page = currentPage,
+                layoutMode = layoutMode,
+                onToggleCategories = { onCategoriesExpandedChange(!categoriesExpanded) },
+                onSelectPage = { onSelectPage(currentPage) },
+                navigationAvailable = navigationAvailable,
+                gridState = gridState,
+                canGoPrevious = currentPage > 1,
+                canGoNext = currentPage < Int.MAX_VALUE &&
+                    (state.hasMore || currentPage < lastBookPage),
+                onPrevious = { navigate(currentPage - 1) },
+                onNext = { navigate(currentPage + 1) },
+                canScrollToTop = canScrollToTop,
+                onScrollToTop = {
+                    scope.launch {
+                        if (gridState.firstVisibleItemIndex > 20) {
+                            gridState.scrollToItem(0)
+                        } else {
+                            gridState.animateScrollToItem(0)
                         }
-                    } else {
-                        null
-                    },
-                    onLayoutModeChange = onLayoutModeChange
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    thickness = 0.5.dp,
-                    color = colorResource(R.color.secondaryText).copy(alpha = 0.12f)
-                )
-            }
+                    }
+                },
+                onRefresh = onRefresh,
+                isRefreshing = isRefreshing,
+                isTranslating = state.isTranslating,
+                onTranslateBooks = onTranslateBooks,
+                canNavigateBack = effectiveCanNavigateBack,
+                onNavigateBack = effectiveOnNavigateBack,
+                browserMode = browserMode,
+                onToggleBrowser = if (state.source != null && sourceUrlKey.startsWith("http", ignoreCase = true)) {
+                    {
+                        if (browserMode) {
+                            exitBrowserAndSave()
+                        } else {
+                            browserCurrentUrl = sourceUrlKey
+                            browserMode = true
+                        }
+                    }
+                } else {
+                    null
+                },
+                onLayoutModeChange = onLayoutModeChange,
+            )
+        },
+        overlayContent = {
+            ExploreCategoryPanel(
+                state = state,
+                kindSections = kindSections,
+                visibleSections = visibleSections,
+                controlRows = controlRows,
+                activeSectionIndex = activeSectionIndex,
+                categoryLayoutMode = categoryLayoutMode,
+                onCategoryLayoutModeChange = { next ->
+                    categoryLayoutMode = next
+                    AppConfig.exploreCategoryLayoutMode = next.value
+                },
+                isCategoryTranslateEnabled = categoryTranslateEnabled,
+                onToggleCategoryTranslate = onToggleCategoryTranslate,
+                translateCategoryLabel = translateCategoryLabel,
+                onSelectKind = onSelectKind,
+                onOpenKind = selectKind,
+                onRefreshKinds = onRefreshKinds,
+                onShowError = onShowError,
+            )
+        },
+    ) {
 
             if (browserMode && state.source != null) {
                 io.legado.app.ui.login.SourceVerifyBrowserPanel(
@@ -427,6 +485,8 @@ internal fun ExploreShowContentCard(
                         .weight(1f)
                         .fillMaxWidth(),
                     onCurrentUrlChange = { browserCurrentUrl = it },
+                    onWebViewReady = { browserWebView = it },
+                    onCanGoBackChange = { browserCanGoBack = it },
                 )
             } else {
             LazyVerticalGrid(
@@ -540,48 +600,6 @@ internal fun ExploreShowContentCard(
                 }
             }
             }
-        }
-        if (categoryPanelVisible) {
-            Box(Modifier.matchParentSize().pointerInput(Unit) {
-                detectTapGestures { onCategoriesExpandedChange(false) }
-            })
-        }
-        androidx.compose.animation.AnimatedVisibility(visibleState = categoryVisibility) {
-            NgGlassSurface(
-                modifier = Modifier.fillMaxWidth()
-                    .then(if (useNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                    .padding(start = 14.dp, end = 14.dp, bottom = cardBottomPadding)
-                    .onGloballyPositioned { categoryPanelLeft = it.boundsInRoot().left }
-                    .pointerInput(Unit) { detectTapGestures { } },
-                role = NgMaterialRole.CONTROL,
-                liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-                shape = categoryShape,
-                contentPadding = PaddingValues(top = 4.dp),
-                style = NgGlassDefaults.bookDetailStyle(
-                    containerColor = colorResource(R.color.ng_surface_card)
-                )
-            ) {
-                ExploreCategoryPanel(
-                    state = state,
-                    kindSections = kindSections,
-                    visibleSections = visibleSections,
-                    controlRows = controlRows,
-                    activeSectionIndex = activeSectionIndex,
-                    categoryLayoutMode = categoryLayoutMode,
-                    onCategoryLayoutModeChange = { next ->
-                        categoryLayoutMode = next
-                        AppConfig.exploreCategoryLayoutMode = next.value
-                    },
-                    isCategoryTranslateEnabled = categoryTranslateEnabled,
-                    onToggleCategoryTranslate = onToggleCategoryTranslate,
-                    translateCategoryLabel = translateCategoryLabel,
-                    onSelectKind = onSelectKind,
-                    onOpenKind = selectKind,
-                    onRefreshKinds = onRefreshKinds,
-                    onShowError = onShowError
-                )
-            }
-        }
     }
 }
 
@@ -828,27 +846,6 @@ private fun ExploreShowTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Start
-            )
-            NgToolbarTranslateButton(
-                isTranslating = isTranslating,
-                onClick = onTranslateBooks,
-                contentDescription = "翻译当前列表书名",
-                idleTint = contentColor,
-                borderColor = colorResource(R.color.primaryText),
-            )
-            Spacer(Modifier.width(2.dp))
-            ExploreToolbarButton(
-                iconRes = R.drawable.ic_screen,
-                iconSize = 15.dp,
-                description = stringResource(if (categoriesExpanded)
-                    R.string.explore_hide_categories else R.string.explore_show_categories),
-                tint = if (categoriesExpanded) Color(NgTheme.colors.primary) else contentColor,
-                onClick = onToggleCategories,
-                modifier = Modifier.onGloballyPositioned {
-                    onCategoryAnchorPosition(it.boundsInRoot().center.x)
-                }.background(
-                    if (categoriesExpanded) Color(NgTheme.colors.primary).copy(alpha = 0.13f)
-                    else Color.Transparent, RoundedCornerShape(10.dp))
             )
         }
     }
@@ -1116,11 +1113,19 @@ internal fun ExploreContentToolbar(
     canGoNext: Boolean = false,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
+    canScrollToTop: Boolean = false,
+    onScrollToTop: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     isRefreshing: Boolean = false,
+    isTranslating: Boolean = false,
+    onTranslateBooks: (() -> Unit)? = null,
+    translateContentDescription: String = "翻译当前列表书名",
+    canNavigateBack: Boolean = false,
+    onNavigateBack: (() -> Unit)? = null,
     browserMode: Boolean = false,
     onToggleBrowser: (() -> Unit)? = null,
-    onLayoutModeChange: (ExploreShowLayoutMode) -> Unit,
+    onOpenFullscreen: (() -> Unit)? = null,
+    onLayoutModeChange: ((ExploreShowLayoutMode) -> Unit)? = null,
     showPagination: Boolean = true,
     trailingSummary: String? = null,
 ) {
@@ -1153,30 +1158,26 @@ internal fun ExploreContentToolbar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        if (showPagination) {
-            ExplorePageButton(
-                iconRes = R.drawable.ic_chevron_left_20,
-                description = stringResource(R.string.prev_page),
-                enabled = navigationEnabled && canGoPrevious,
-                onClick = onPrevious
+        if (!browserMode && onTranslateBooks != null) {
+            NgToolbarTranslateButton(
+                isTranslating = isTranslating,
+                onClick = onTranslateBooks,
+                contentDescription = translateContentDescription,
+                size = 32.dp,
+                iconSize = 16.dp,
+                cornerRadius = 9.dp,
+                idleTint = colorResource(R.color.secondaryText),
             )
-            Text(
-                text = stringResource(R.string.menu_page, page),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = navigationEnabled, onClick = onSelectPage)
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                color = colorResource(R.color.secondaryText),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            ExplorePageButton(
-                iconRes = R.drawable.ic_chevron_right_20,
-                description = stringResource(R.string.next_page),
-                enabled = navigationEnabled && canGoNext,
-                onClick = onNext
-            )
+            Spacer(Modifier.width(2.dp))
+        }
+        if (showPagination && !browserMode) {
+            if (onScrollToTop != null) {
+                ExploreScrollToTopButton(
+                    enabled = canScrollToTop,
+                    onClick = onScrollToTop,
+                )
+                Spacer(Modifier.width(2.dp))
+            }
         } else if (!trailingSummary.isNullOrBlank()) {
             Text(
                 text = trailingSummary,
@@ -1193,6 +1194,15 @@ internal fun ExploreContentToolbar(
                 iconRes = R.drawable.ic_web_outline,
                 description = if (browserMode) "退出浏览器并保存Cookie" else "内置浏览器验证",
                 onClick = onToggleBrowser,
+            )
+            Spacer(Modifier.width(2.dp))
+        }
+        if (onNavigateBack != null) {
+            ExplorePageButton(
+                iconRes = R.drawable.ic_arrow_back,
+                description = "返回上一级",
+                enabled = canNavigateBack,
+                onClick = onNavigateBack,
             )
             Spacer(Modifier.width(2.dp))
         }
@@ -1215,10 +1225,23 @@ internal fun ExploreContentToolbar(
             }
             Spacer(Modifier.width(2.dp))
         }
-        ExploreLayoutModePopupButton(
-            layoutMode = layoutMode,
-            onLayoutModeChange = onLayoutModeChange,
-        )
+        if (browserMode && onOpenFullscreen != null) {
+            ExploreLayoutButton(
+                selected = false,
+                iconRes = R.drawable.ic_web_outline,
+                description = "全屏打开",
+                onClick = onOpenFullscreen,
+            )
+            if (onLayoutModeChange != null) {
+                Spacer(Modifier.width(2.dp))
+            }
+        }
+        if (onLayoutModeChange != null) {
+            ExploreLayoutModePopupButton(
+                layoutMode = layoutMode,
+                onLayoutModeChange = onLayoutModeChange,
+            )
+        }
     }
 }
 
@@ -1243,7 +1266,20 @@ internal fun ExploreLayoutModePopupButton(
     val primaryText = colorResource(R.color.primaryText)
     val secondaryText = colorResource(R.color.secondaryText)
 
-    Box {
+    val hostView = LocalView.current
+    var anchorInRoot by remember { mutableStateOf<IntRect?>(null) }
+
+    Box(
+        modifier = Modifier.onGloballyPositioned { coordinates ->
+            val bounds = coordinates.boundsInRoot()
+            anchorInRoot = IntRect(
+                left = bounds.left.roundToInt(),
+                top = bounds.top.roundToInt(),
+                right = bounds.right.roundToInt(),
+                bottom = bounds.bottom.roundToInt(),
+            )
+        },
+    ) {
         ExploreLayoutButton(
             selected = menuState.expanded,
             iconRes = currentIconRes,
@@ -1251,11 +1287,46 @@ internal fun ExploreLayoutModePopupButton(
             onClick = menuState::onAnchorClick,
         )
         if (menuState.expanded) {
+            val density = LocalDensity.current
+            val positionProvider = remember(density, hostView) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize,
+                    ): IntOffset {
+                        val resolvedAnchor = anchorInRoot?.let { rootRect ->
+                            val loc = IntArray(2)
+                            hostView.getLocationInWindow(loc)
+                            IntRect(
+                                left = loc[0] + rootRect.left,
+                                top = loc[1] + rootRect.top,
+                                right = loc[0] + rootRect.right,
+                                bottom = loc[1] + rootRect.bottom,
+                            )
+                        } ?: anchorBounds
+                        val gapPx = with(density) { 6.dp.roundToPx() }
+                        val marginPx = with(density) { 10.dp.roundToPx() }
+                        val maxX = (windowSize.width - popupContentSize.width - marginPx)
+                            .coerceAtLeast(marginPx)
+                        val x = (resolvedAnchor.right - popupContentSize.width)
+                            .coerceIn(marginPx, maxX)
+                        val belowY = resolvedAnchor.bottom + gapPx
+                        val aboveY = resolvedAnchor.top - popupContentSize.height - gapPx
+                        val y = if (belowY + popupContentSize.height <= windowSize.height - marginPx) {
+                            belowY
+                        } else {
+                            aboveY.coerceAtLeast(marginPx)
+                        }
+                        return IntOffset(x, y)
+                    }
+                }
+            }
             Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, 96),
+                popupPositionProvider = positionProvider,
                 onDismissRequest = menuState::onDismissRequest,
-                properties = PopupProperties(focusable = true, clippingEnabled = false),
+                properties = PopupProperties(focusable = true),
             ) {
                 NgGlassSurface(
                     modifier = Modifier.width(214.dp),
@@ -1394,6 +1465,28 @@ internal fun ExploreLayoutModePopupButton(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ExploreScrollToTopButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val tint = colorResource(R.color.secondaryText)
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.VerticalAlignTop,
+            contentDescription = "回到顶部",
+            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

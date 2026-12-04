@@ -141,8 +141,9 @@ internal object NgInterfaceFontStore {
             }
         } else {
             // AndroidX's public API handles API 21-25 descriptors; any internal temporary file is removed.
-            requireNotNull(FontsContractCompat.buildTypeface(context, null,
-                arrayOf(FontsContractCompat.FontInfo(uri, 0, 400, false, 0)))) { "字体文件无法解析" }
+            @Suppress("DEPRECATION")
+            val fontInfo = FontsContractCompat.FontInfo(uri, 0, 400, false, 0)
+            requireNotNull(FontsContractCompat.buildTypeface(context, null, arrayOf(fontInfo))) { "字体文件无法解析" }
         }
     }
 

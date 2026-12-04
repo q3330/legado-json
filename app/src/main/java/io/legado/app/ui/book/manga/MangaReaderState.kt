@@ -27,9 +27,10 @@ internal enum class MangaAction {
     SOURCE_LOGIN, SOURCE_EDIT, SOURCE_DISABLE, SOURCE_ENABLE, CHAPTER_PAY,
 }
 internal enum class MangaSetting {
-    MODE, LAYOUT, DIRECTION, EFFECT, BOOK_STYLE, AUTO, INTERVAL, SPEED, SCALE, CLICK, PRELOAD, HINTS,
-    SKIP_HEAD, SKIP_TAIL,
-    COLOR, THRESHOLD, BRIGHTNESS, RED, GREEN, BLUE, ALPHA,
+    MODE, LAYOUT, DIRECTION, EFFECT, BOOK_STYLE, AUTO, INTERVAL, SPEED, SCALE, CLICK,
+    PRELOAD, PRELOAD_IMMEDIATE_FORWARD, PRELOAD_BACKWARD, PRELOAD_CONCURRENCY, HOST_MAX_CONCURRENCY,
+    HINTS, SKIP_HEAD, SKIP_TAIL,
+    COLOR, THRESHOLD, BRIGHTNESS, RED, GREEN, BLUE, ALPHA, IMAGE_ROTATION,
     FOOTER, FOOTER_LEFT, FOOTER_MIDDLE, FOOTER_RIGHT, CATALOG_STYLE,
 }
 
@@ -71,9 +72,14 @@ internal class MangaReaderState {
     var touchUpRevision by mutableIntStateOf(0)
     var externalModal by mutableStateOf(false)
     var preload by mutableIntStateOf(AppConfig.mangaPreDownloadNum.coerceAtLeast(0))
+    var preloadImmediateForward by mutableIntStateOf(AppConfig.mangaPreloadImmediateForward)
+    var preloadBackward by mutableIntStateOf(AppConfig.mangaPreloadBackward)
+    var preloadConcurrency by mutableIntStateOf(AppConfig.mangaPreloadConcurrency)
+    var hostMaxConcurrency by mutableIntStateOf(AppConfig.mangaHostMaxConcurrency)
     var chapterHints by mutableStateOf(!AppConfig.hideMangaTitle)
     var skipHead by mutableIntStateOf(0)
     var skipTail by mutableIntStateOf(0)
+    var imageRotation by mutableIntStateOf(0)
     var colorMode by mutableStateOf(when {
         AppConfig.enableMangaEInk -> MangaColorMode.INK
         AppConfig.enableMangaGray -> MangaColorMode.GRAY
@@ -118,6 +124,14 @@ internal fun mangaTailPage(pages: List<BaseMangaPage>): BaseMangaPage? {
     return pages.asReversed().asSequence().takeWhile { it.chapterIndex == last.chapterIndex }
         .filterIsInstance<MangaPage>().firstOrNull() ?: last
 }
+
+internal fun normalizeMangaRotation(degrees: Int): Int {
+    val positive = ((degrees % 360) + 360) % 360
+    return (positive / 90) * 90
+}
+
+internal fun nextMangaRotation(degrees: Int): Int =
+    (normalizeMangaRotation(degrees) + 90) % 360
 
 internal fun mangaTapAction(x: Float, y: Float, width: Float, height: Float,
     clickTurn: Boolean, rtl: Boolean): MangaTap {

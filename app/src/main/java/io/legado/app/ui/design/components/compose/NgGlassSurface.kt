@@ -167,19 +167,21 @@ data class NgGlassMaterialViewport(
 
 object NgGlassDefaults {
 
-    /** 漫画工具面：不透明浅色渐变与轻阴影，避免正文纹理干扰操作。 */
+    /** 漫画工具面：不透明中性渐变与轻阴影，随深浅色调整高光，避免正文纹理干扰操作。 */
     @Composable
     fun mangaPanelStyle(): NgGlassStyle {
         val base = style(containerAlpha = 1f)
-        if (NgTheme.snapshot.isEInk) return base
-        val colors = NgTheme.colors
-        return remember(base, colors) {
+        val snapshot = NgTheme.snapshot
+        if (snapshot.isEInk) return base
+        val colors = snapshot.colors
+        val isDark = snapshot.isDark
+        return remember(base, colors, isDark) {
             base.copy(
                 containerTop = Color(colors.surfaceContainerLow),
                 containerBottom = Color(colors.drawerContainer),
                 accentGlow = Color.Transparent,
                 borderColor = Color(colors.outlineVariant).copy(alpha = 0.35f),
-                edgeHighlight = Color.White.copy(alpha = 0.65f),
+                edgeHighlight = Color.White.copy(alpha = if (isDark) 0.10f else 0.65f),
                 surfaceGloss = Color.Transparent,
                 depthEdge = Color.Transparent,
                 blurRadius = 0.dp,

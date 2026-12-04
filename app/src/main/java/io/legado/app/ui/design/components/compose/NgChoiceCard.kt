@@ -2,6 +2,9 @@ package io.legado.app.ui.design.components.compose
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -51,24 +55,61 @@ fun NgChoiceCard(
     modifier: Modifier = Modifier,
     variant: NgChoiceCardVariant = NgChoiceCardVariant.HORIZONTAL,
 ) {
-    val colors = NgTheme.colors
+    val snapshot = NgTheme.snapshot
+    val colors = snapshot.colors
     val isFormatCard = variant == NgChoiceCardVariant.FORMAT
     val isTextCard = variant == NgChoiceCardVariant.TEXT
-    val shape = RoundedCornerShape(
-        if (isFormatCard) NgTheme.shapes.largeDp.dp else NgTheme.shapes.mediumDp.dp
-    )
-    val containerColor = when {
-        isTextCard && selected -> Color(colors.selectedContainer)
-        isTextCard -> ngDrawerContentCardColor()
-        !isFormatCard -> Color(colors.cardContainer).copy(
-            alpha = NgTheme.effects.containerAlpha
+    val cornerRadius = if (isFormatCard) NgTheme.shapes.largeDp.dp else NgTheme.shapes.mediumDp.dp
+    val shape = RoundedCornerShape(cornerRadius)
+    if (isTextCard) {
+        val selectedOverlay = Color(colors.selectedContainer).copy(
+            alpha = if (snapshot.isEInk) 1f else 0.72f
         )
-        else -> ngDrawerContentCardColor()
+        val borderColor = Color(
+            if (selected) colors.primary
+            else if (snapshot.isEInk) colors.outline
+            else colors.outlineVariant
+        ).copy(alpha = if (selected) 0.88f else if (snapshot.isEInk) 0.9f else 0.24f)
+        NgSettingsCardSurface(
+            modifier = modifier
+                .clip(shape)
+                .border(
+                    width = if (selected) 1.5.dp else 0.7.dp,
+                    color = borderColor,
+                    shape = shape,
+                ),
+            cornerRadius = cornerRadius,
+            shape = shape,
+            role = NgMaterialRole.CONTROL,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .then(if (selected) Modifier.background(selectedOverlay) else Modifier)
+                    .semantics {
+                        role = Role.RadioButton
+                        this.selected = selected
+                    }
+                    .clickable(onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                NgTextChoiceCardContent(
+                    title = title,
+                    iconRes = iconRes,
+                    selected = selected,
+                )
+            }
+        }
+        return
     }
+    val containerColor = Color(colors.cardContainer).copy(
+        alpha = if (snapshot.isEInk) 1f else NgTheme.effects.containerAlpha
+    )
     Surface(
         onClick = onClick,
         modifier = modifier
-            .heightIn(min = if (isTextCard) 60.dp else if (isFormatCard) 88.dp else 82.dp)
+            .heightIn(min = if (isFormatCard) 88.dp else 82.dp)
             .semantics {
                 role = Role.RadioButton
                 this.selected = selected
@@ -82,11 +123,9 @@ fun NgChoiceCard(
                 alpha = if (selected) 0.9f else 0.22f
             )
         ),
-        shadowElevation = if (isTextCard) 0.dp else NgTheme.effects.cardElevationDp.dp,
+        shadowElevation = NgTheme.effects.cardElevationDp.dp,
     ) {
-        if (isTextCard) {
-            NgTextChoiceCardContent(title = title, selected = selected)
-        } else if (isFormatCard) {
+        if (isFormatCard) {
             NgFormatChoiceCardContent(
                 title = title,
                 summary = summary,
@@ -238,27 +277,46 @@ private fun NgFormatChoiceCardContent(
 }
 
 @Composable
-private fun NgTextChoiceCardContent(title: String, selected: Boolean) {
+private fun NgTextChoiceCardContent(
+    title: String,
+    @DrawableRes iconRes: Int?,
+    selected: Boolean,
+) {
     val colors = NgTheme.colors
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = title,
-            modifier = Modifier.padding(vertical = 20.dp),
-            color = Color(if (selected) colors.primary else colors.onSurface),
-            fontSize = 14.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (iconRes != null) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = Color(if (selected) colors.primary else colors.onSurfaceVariant),
+                )
+            }
+            Text(
+                text = title,
+                color = Color(if (selected) colors.primary else colors.onSurface),
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (selected) {
             Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp).size(16.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(16.dp),
                 shape = CircleShape,
                 color = Color(colors.primary),
             ) {
@@ -266,7 +324,7 @@ private fun NgTextChoiceCardContent(title: String, selected: Boolean) {
                     painter = painterResource(R.drawable.ic_check),
                     contentDescription = null,
                     modifier = Modifier.padding(3.dp),
-                    tint = Color.White,
+                    tint = Color(colors.onPrimary),
                 )
             }
         }

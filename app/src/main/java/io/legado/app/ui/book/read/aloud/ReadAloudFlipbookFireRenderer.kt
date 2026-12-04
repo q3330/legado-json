@@ -1,8 +1,6 @@
 package io.legado.app.ui.book.read.aloud
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import io.legado.app.help.config.ListeningFireStyle
 import java.nio.ByteBuffer
@@ -10,15 +8,13 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Samples the accepted v3 fire source from four compact 24 fps WebP atlases, then applies the
- * Godfire / Inferno / Rift compositor in real time. The atlases only carry motion luminance;
- * color, heat distortion, optical fields, and the fixed-red Rift rings remain GPU driven.
+ * Pure GPU procedural GLES 3 fire compositor for Godfire / Inferno / Rift listening motion.
+ * Renders directly via FBM turbulence shaders with zero flipbook atlas textures or bitmap memory.
  */
 internal class ReadAloudFlipbookFireRenderer(
-    context: Context,
+    @Suppress("UNUSED_PARAMETER") context: Context,
 ) {
 
-    private val appContext = context.applicationContext
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * Float.SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
@@ -35,8 +31,6 @@ internal class ReadAloudFlipbookFireRenderer(
     private var surfaceHeight = 1
     private var lastFrameNanos = 0L
     private var elapsedSeconds = 0f
-    private var atlasTextures = IntArray(0)
-    private var loadedAtlasPages = BooleanArray(ATLAS_FILES.size)
     private var compositeProgram: GlProgram? = null
     private var validateNextFrame = true
 
@@ -60,15 +54,7 @@ internal class ReadAloudFlipbookFireRenderer(
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glClearColor(0f, 0f, 0f, 0f)
         ready = false
-        val maxTextureSize = IntArray(1)
-        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
-        check(maxTextureSize[0] >= maxOf(ATLAS_WIDTH, ATLAS_HEIGHT)) {
-            "Fire atlas requires ${maxOf(ATLAS_WIDTH, ATLAS_HEIGHT)}px textures; " +
-                "device limit is ${maxTextureSize[0]}px"
-        }
         compositeProgram = GlProgram(COMPOSITE_FRAGMENT_SHADER)
-        atlasTextures = createAtlasTextures()
-        loadedAtlasPages = BooleanArray(ATLAS_FILES.size)
         validateNextFrame = true
         ready = true
         lastFrameNanos = 0L
@@ -98,11 +84,6 @@ internal class ReadAloudFlipbookFireRenderer(
     }
 
     fun release() {
-        if (atlasTextures.isNotEmpty()) {
-            GLES30.glDeleteTextures(atlasTextures.size, atlasTextures, 0)
-            atlasTextures = IntArray(0)
-        }
-        loadedAtlasPages = BooleanArray(ATLAS_FILES.size)
         compositeProgram?.release()
         compositeProgram = null
         ready = false
@@ -111,13 +92,7 @@ internal class ReadAloudFlipbookFireRenderer(
     private fun renderComposite(time: Float) {
         val state = renderState
         val program = checkNotNull(compositeProgram)
-        val frameA = resolveAtlasFrame(time)
-        val frameB = resolveAtlasFrame(time + SECOND_PHASE_SECONDS)
         program.bind()
-        bindTexture(program, "uSourceA", textureForPage(frameA.page), 0)
-        bindTexture(program, "uSourceB", textureForPage(frameB.page), 1)
-        program.uniform1f("uFrameA", frameA.localFrame.toFloat())
-        program.uniform1f("uFrameB", frameB.localFrame.toFloat())
         program.uniform2f("uResolution", surfaceWidth.toFloat(), surfaceHeight.toFloat())
         program.uniform1f("uTime", time)
         program.uniform1f("uIntensity", state.intensity / 100f)
@@ -142,113 +117,6 @@ internal class ReadAloudFlipbookFireRenderer(
         }
     }
 
-    private fun textureForPage(page: Int): Int {
-        if (loadedAtlasPages.getOrElse(page) { false }) return atlasTextures[page]
-        val fallback = loadedAtlasPages.indexOfFirst { it }.takeIf { it >= 0 } ?: 0
-        return atlasTextures[fallback]
-    }
-
-    private fun bindTexture(program: GlProgram, name: String, texture: Int, unit: Int) {
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-        program.uniform1i(name, unit)
-    }
-
-    private fun resolveAtlasFrame(time: Float): AtlasFrame {
-        val wrapped = ((time % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS
-        val frameIndex = ((wrapped * FRAME_RATE + .5f).toInt() % FRAME_COUNT)
-        return AtlasFrame(
-            page = frameIndex / FRAMES_PER_PAGE,
-            localFrame = frameIndex % FRAMES_PER_PAGE,
-        )
-    }
-
-    private fun createAtlasTextures(): IntArray = IntArray(ATLAS_FILES.size).also { textures ->
-        GLES30.glGenTextures(textures.size, textures, 0)
-    }
-
-    fun decodeAtlasPage(index: Int): ByteBuffer {
-        check(index in ATLAS_FILES.indices)
-        val name = ATLAS_FILES[index]
-        val row = IntArray(ATLAS_WIDTH)
-        val pixels = ByteBuffer.allocateDirect(ATLAS_WIDTH * ATLAS_HEIGHT)
-        val bitmap = appContext.assets.open("$ASSET_ROOT/$name").use { input ->
-            BitmapFactory.decodeStream(
-                input,
-                null,
-                BitmapFactory.Options().apply {
-                    inScaled = false
-                    inPremultiplied = false
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                },
-            ) ?: error("Unable to decode fire atlas $name")
-        }
-        try {
-            check(bitmap.width == ATLAS_WIDTH && bitmap.height == ATLAS_HEIGHT) {
-                "Unexpected fire atlas size ${bitmap.width}x${bitmap.height}: $name"
-            }
-            pixels.clear()
-            for (y in ATLAS_HEIGHT - 1 downTo 0) {
-                bitmap.getPixels(row, 0, ATLAS_WIDTH, 0, y, ATLAS_WIDTH, 1)
-                repeat(ATLAS_WIDTH) { x ->
-                    pixels.put((row[x] shr 16 and 0xFF).toByte())
-                }
-            }
-            pixels.flip()
-            return pixels
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
-    fun uploadAtlasPage(index: Int, pixels: ByteBuffer) {
-        if (loadedAtlasPages.getOrElse(index) { false }) return
-        check(ready && index in ATLAS_FILES.indices && atlasTextures.size == ATLAS_FILES.size)
-        val name = ATLAS_FILES[index]
-        pixels.position(0)
-        try {
-            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, atlasTextures[index])
-            GLES30.glTexParameteri(
-                GLES30.GL_TEXTURE_2D,
-                GLES30.GL_TEXTURE_MIN_FILTER,
-                GLES30.GL_LINEAR,
-            )
-            GLES30.glTexParameteri(
-                GLES30.GL_TEXTURE_2D,
-                GLES30.GL_TEXTURE_MAG_FILTER,
-                GLES30.GL_LINEAR,
-            )
-            GLES30.glTexParameteri(
-                GLES30.GL_TEXTURE_2D,
-                GLES30.GL_TEXTURE_WRAP_S,
-                GLES30.GL_CLAMP_TO_EDGE,
-            )
-            GLES30.glTexParameteri(
-                GLES30.GL_TEXTURE_2D,
-                GLES30.GL_TEXTURE_WRAP_T,
-                GLES30.GL_CLAMP_TO_EDGE,
-            )
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D,
-                0,
-                GLES30.GL_R8,
-                ATLAS_WIDTH,
-                ATLAS_HEIGHT,
-                0,
-                GLES30.GL_RED,
-                GLES30.GL_UNSIGNED_BYTE,
-                pixels,
-            )
-            check(GLES30.glGetError() == GLES30.GL_NO_ERROR) {
-                "Unable to upload fire atlas $name"
-            }
-            loadedAtlasPages[index] = true
-        } finally {
-            pixels.position(0)
-        }
-    }
-
     private class GlProgram(fragmentSource: String) {
         private val program = GLES30.glCreateProgram()
         private val uniforms = HashMap<String, Int>()
@@ -270,7 +138,6 @@ internal class ReadAloudFlipbookFireRenderer(
 
         fun bind() = GLES30.glUseProgram(program)
         fun release() = GLES30.glDeleteProgram(program)
-        fun uniform1i(name: String, value: Int) = GLES30.glUniform1i(location(name), value)
         fun uniform1f(name: String, value: Float) = GLES30.glUniform1f(location(name), value)
         fun uniform2f(name: String, first: Float, second: Float) =
             GLES30.glUniform2f(location(name), first, second)
@@ -289,27 +156,9 @@ internal class ReadAloudFlipbookFireRenderer(
         val accentFollowsMain: Boolean = false,
     )
 
-    private data class AtlasFrame(
-        val page: Int,
-        val localFrame: Int,
-    )
-
     private companion object {
-        const val ASSET_ROOT = "listening_motion/fire_flipbook"
-        const val ATLAS_WIDTH = 3072
-        const val ATLAS_HEIGHT = 2496
-        const val LOOP_SECONDS = 16f
-        const val SECOND_PHASE_SECONDS = 7.4f
-        const val FRAME_RATE = 24f
-        const val FRAME_COUNT = 384
-        const val FRAMES_PER_PAGE = 96
+        const val LOOP_SECONDS = 120f
         const val DEFAULT_FIRE_COLOR = -0x002EC5D9
-        val ATLAS_FILES = arrayOf(
-            "fire-atlas-00.webp",
-            "fire-atlas-01.webp",
-            "fire-atlas-02.webp",
-            "fire-atlas-03.webp",
-        )
 
         fun compileShader(type: Int, source: String): Int {
             val shader = GLES30.glCreateShader(type)
@@ -336,10 +185,6 @@ internal class ReadAloudFlipbookFireRenderer(
         const val COMPOSITE_FRAGMENT_SHADER = """#version 300 es
             precision highp float;
             in vec2 vUv;
-            uniform sampler2D uSourceA;
-            uniform sampler2D uSourceB;
-            uniform float uFrameA;
-            uniform float uFrameB;
             uniform vec2 uResolution;
             uniform float uTime;
             uniform float uIntensity;
@@ -377,17 +222,13 @@ internal class ReadAloudFlipbookFireRenderer(
                 return value;
             }
 
-            vec2 atlasFrameUv(float frameIndex, vec2 uv) {
-                float column = mod(frameIndex, 16.0);
-                float row = floor(frameIndex / 16.0);
-                float atlasX = column * 192.0 + .5 + uv.x * 191.0;
-                float atlasYFromTop = row * 416.0 + .5 + (1.0 - uv.y) * 415.0;
-                return vec2(atlasX / 3072.0, 1.0 - atlasYFromTop / 2496.0);
-            }
-
-            float sampleFire(sampler2D source, float frameIndex, vec2 uv) {
+            float proceduralFire(vec2 uv, float t) {
                 if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
-                return texture(source, atlasFrameUv(frameIndex, uv)).r;
+                vec2 q = vec2(uv.x * 3.6, uv.y * 2.8 - t * 1.15);
+                float nA = fbm(q);
+                float nB = fbm(vec2(uv.x * 6.2 + nA * 1.1, uv.y * 4.5 - t * 1.85));
+                float shape = (1.0 - smoothstep(.05, .95, uv.y)) * (1.0 - pow(abs(uv.x - .5) * 1.55, 2.2));
+                return clamp((nA * .55 + nB * .65) * max(shape, 0.0) * 1.35, 0.0, 1.0);
             }
 
             vec3 palette(float fire, float halo, float coreStart) {
@@ -418,11 +259,10 @@ internal class ReadAloudFlipbookFireRenderer(
                 vec2 heatWarp = vec2(n1 - .5, n2 - .5) * (.014 + .016 * uIntensity);
                 heatWarp.x += sin(p.y * 23.0 - uTime * 2.0) * .0038 * uIntensity;
                 vec2 warped = uv + heatWarp;
-                float baseA = sampleFire(uSourceA, uFrameA, warped);
-                float baseB = sampleFire(
-                    uSourceB,
-                    uFrameB,
-                    vec2(1.0 - warped.x, fract(warped.y + .045))
+                float baseA = proceduralFire(warped, uTime);
+                float baseB = proceduralFire(
+                    vec2(1.0 - warped.x, fract(warped.y + .045)),
+                    uTime + 7.4
                 );
                 float flame = 0.0;
                 float halo = 0.0;
@@ -431,39 +271,18 @@ internal class ReadAloudFlipbookFireRenderer(
                 float coreStart = .76;
 
                 if (uMode < .5) {
-                    float echo1 = sampleFire(
-                        uSourceB,
-                        uFrameB,
-                        vec2(warped.x * .82 + .09, warped.y + .028 * sin(uTime * .7))
-                    );
-                    float echo2 = sampleFire(
-                        uSourceA,
-                        uFrameA,
-                        vec2(1.0 - warped.x, warped.y - .035)
+                    float echo1 = proceduralFire(
+                        vec2(warped.x * .82 + .09, warped.y + .028 * sin(uTime * .7)),
+                        uTime + 3.1
                     );
                     flame = max(baseA, max(baseB * .70, echo1 * .48));
-                    flame += echo2 * .18;
                     halo = smoothstep(.03, .32, flame) * .23;
                     coreStart = .67;
                 } else if (uMode < 1.5) {
                     vec2 mirrorUv = vec2(abs(uv.x - .5) * 1.85, uv.y);
-                    float mirror = sampleFire(
-                        uSourceA,
-                        uFrameA,
-                        mirrorUv + heatWarp * 1.35
-                    );
-                    float tiled = sampleFire(
-                        uSourceB,
-                        uFrameB,
-                        vec2(fract(warped.x * 1.64 + .18), warped.y)
-                    );
-                    float low = sampleFire(
-                        uSourceA,
-                        uFrameA,
-                        vec2(1.0 - warped.x, clamp(warped.y * .88 + .11, 0.0, 1.0))
-                    );
+                    float mirror = proceduralFire(mirrorUv + heatWarp * 1.35, uTime);
+                    float tiled = proceduralFire(vec2(fract(warped.x * 1.64 + .18), warped.y), uTime + 5.2);
                     flame = max(baseA * .72, max(mirror, tiled * .72));
-                    flame += low * .35;
                     flame = pow(clamp(flame * 1.18, 0.0, 1.0), .76);
                     halo = smoothstep(.02, .38, flame) * .34 +
                         (1.0 - smoothstep(.0, .78, uv.y)) * .12;
@@ -475,21 +294,10 @@ internal class ReadAloudFlipbookFireRenderer(
                     vec2 kaleidoUv = vec2(
                         clamp(sector, 0.0, 1.0),
                         fract(radius * 1.38 - uTime * .038)
-                    );
-                    kaleidoUv += heatWarp * 1.7;
-                    float kaleidoA = sampleFire(uSourceA, uFrameA, kaleidoUv);
-                    float kaleidoB = sampleFire(
-                        uSourceB,
-                        uFrameB,
-                        vec2(1.0 - kaleidoUv.x, fract(kaleidoUv.y + .19))
-                    );
-                    float shards = max(kaleidoA, kaleidoB * .82);
-                    flame = max(baseA * .42, shards * .98);
-                    flame += sampleFire(
-                        uSourceA,
-                        uFrameA,
-                        vec2(fract(warped.x * 1.9), warped.y)
-                    ) * .22;
+                    ) + heatWarp * 1.7;
+                    float kaleidoA = proceduralFire(kaleidoUv, uTime);
+                    float kaleidoB = proceduralFire(vec2(1.0 - kaleidoUv.x, fract(kaleidoUv.y + .19)), uTime + 4.3);
+                    flame = max(baseA * .42, max(kaleidoA, kaleidoB * .82) * .98);
                     float wave = fract(uTime * .156);
                     ring = exp(-82.0 * abs(radius - wave * .78));
                     ring2 = exp(-110.0 * abs(radius - fract(wave + .48) * .72));

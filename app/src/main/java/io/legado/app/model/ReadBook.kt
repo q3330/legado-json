@@ -1118,7 +1118,7 @@ object ReadBook : CoroutineScope by MainScope() {
             toTranslate.add(rawBookName)
         }
         val needChapterTitle = (offlineChapter?.translatedChapterTitle.isNullOrBlank() ||
-            offlineChapter?.translatedChapterTitle == displayTitle.trim()) &&
+            offlineChapter.translatedChapterTitle == displayTitle.trim()) &&
             io.legado.app.help.translate.BookTitleTranslator.needsTranslation(displayTitle)
         if (needChapterTitle) {
             toTranslate.add(displayTitle.trim())

@@ -152,7 +152,7 @@ class ContentProcessor private constructor(
                 var matcher = Pattern.compile("^(\\s|\\p{P}|${name})*${title}(\\s)*")
                     .matcher(mContent)
                 if (matcher.find()) {
-                    positions?.removedTitle = positions?.sourceRange(0, matcher.end())
+                    positions?.removedTitle = positions.sourceRange(0, matcher.end())
                     mContent = positions?.slice(mContent, matcher.end(), display = false) ?: mContent.substring(matcher.end())
                     sameTitleRemoved = true
                 } else if (useReplace && book.getUseReplaceRule()) {
@@ -166,7 +166,7 @@ class ContentProcessor private constructor(
                     matcher = Pattern.compile("^(\\s|\\p{P}|${name})*${title}(\\s)*")
                         .matcher(mContent)
                     if (matcher.find()) {
-                        positions?.removedTitle = positions?.sourceRange(0, matcher.end())
+                        positions?.removedTitle = positions.sourceRange(0, matcher.end())
                         mContent = positions?.slice(mContent, matcher.end(), display = false) ?: mContent.substring(matcher.end())
                         sameTitleRemoved = true
                     }

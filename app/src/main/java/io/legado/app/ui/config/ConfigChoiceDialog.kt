@@ -86,17 +86,19 @@ internal fun ConfigChoiceDialog(
                     items = options,
                     key = { _, option -> option.value },
                 ) { index, option ->
+                    val isSelected = option.value == selectedValue
                     NgDialogValueRow(
                         title = option.label,
                         value = "",
                         onClick = { onSelected(option.value) },
-                        trailingContent = if (option.value == selectedValue) {
+                        selected = isSelected,
+                        trailingContent = if (isSelected) {
                             {
                                 Icon(
                                     painter = painterResource(R.drawable.ng_ic_popup_selected),
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
-                                    tint = Color(NgTheme.colors.onSurface),
+                                    tint = Color(NgTheme.colors.primary),
                                 )
                             }
                         } else {

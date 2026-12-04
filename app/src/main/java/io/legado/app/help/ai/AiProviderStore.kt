@@ -13,44 +13,6 @@ import splitties.init.appCtx
 
 object AiProviderStore {
 
-    const val LOCAL_GGUF_PROVIDER_ID = "local_gguf"
-
-    fun localGgufProviderOrNull(): AiProviderSetting? {
-        val installed = io.legado.app.help.translate.LocalHyMtModelManager.installedModels()
-        if (installed.isEmpty()) return null
-        val models = installed.map { spec ->
-            val abilities = buildList {
-                if (spec.effectiveSupportsTools()) add(AiModelAbility.TOOL)
-                if (spec.effectiveSupportsReasoning()) add(AiModelAbility.REASONING)
-            }
-            AiModel(
-                id = spec.id,
-                name = spec.name,
-                type = AiModelType.CHAT,
-                inputModalities = listOf(AiModelModality.TEXT),
-                outputModalities = listOf(AiModelModality.TEXT),
-                abilities = abilities,
-            )
-        }
-        return AiProviderSetting(
-            id = LOCAL_GGUF_PROVIDER_ID,
-            type = AiProviderType.LOCAL_GGUF,
-            enabled = true,
-            builtIn = true,
-            name = "本地模型 (GGUF)",
-            apiKey = "local",
-            baseUrl = "local://gguf",
-            model = models.first().id,
-            models = models,
-            availableModelIds = models.map { it.id },
-            availableModelSelectionInitialized = true,
-        )
-    }
-
-    fun providersWithLocal(): List<AiProviderSetting> {
-        return listOfNotNull(localGgufProviderOrNull()) + providers()
-    }
-
     @Synchronized
     fun providers(): List<AiProviderSetting> {
         val rawJson = appCtx.getPrefString(PreferKey.aiProvidersJson).orEmpty()
@@ -75,9 +37,6 @@ object AiProviderStore {
     }
 
     fun provider(id: String): AiProviderSetting? {
-        if (id == LOCAL_GGUF_PROVIDER_ID) {
-            return localGgufProviderOrNull()
-        }
         return providers().firstOrNull { it.id == id }
     }
 
@@ -372,7 +331,6 @@ object AiProviderStore {
             AiProviderType.CLAUDE -> "https://api.anthropic.com/v1"
             AiProviderType.GOOGLE -> "https://generativelanguage.googleapis.com/v1beta"
             AiProviderType.OPENAI -> "https://api.openai.com/v1"
-            AiProviderType.LOCAL_GGUF -> "local://gguf"
         }
         return AiProviderSetting(
             id = "",
@@ -390,7 +348,6 @@ object AiProviderStore {
             AiProviderType.CLAUDE -> "custom_anthropic"
             AiProviderType.GOOGLE -> "custom_google"
             AiProviderType.OPENAI -> "custom_openai"
-            AiProviderType.LOCAL_GGUF -> LOCAL_GGUF_PROVIDER_ID
         }
         val ids = providers().map { it.id }.toSet()
         var index = 1

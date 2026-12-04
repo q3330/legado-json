@@ -1,56 +1,34 @@
 package io.legado.app.ui.book.source.manage
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.legado.app.R
 import io.legado.app.constant.BookSourceType
 import io.legado.app.model.CheckSource
-import io.legado.app.ui.design.components.NgButtonVariant
-import io.legado.app.ui.design.components.NgDialogVariant
-import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFileSelectionCheckboxVariant
-import io.legado.app.ui.design.components.compose.NgFormActionButton
-import io.legado.app.ui.design.components.compose.NgFormActionButtonAppearance
-import io.legado.app.ui.design.components.compose.NgFormField
-import io.legado.app.ui.design.components.compose.NgFormFieldVariant
 import io.legado.app.ui.design.components.compose.NgFormSwitchSettingRow
 import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.ui.source.manage.SourceCheckCollapsibleHeader
+import io.legado.app.ui.source.manage.SourceCheckConfigDialog
+import io.legado.app.ui.source.manage.SourceCheckOptionChip
+import io.legado.app.ui.source.manage.SourceCheckSectionTitle
+import io.legado.app.ui.source.manage.SourceCheckUnderlinedField
 
 internal data class BookSourceCheckDialogResult(
     val keyword: String,
@@ -185,354 +163,206 @@ internal fun BookSourceCheckDialog(
         )
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    SourceCheckConfigDialog(
+        title = stringResource(checkSourceActionLabelRes(targetType)),
+        onDismiss = onDismiss,
+        onConfirm = ::confirm,
     ) {
-        NgDialog(
-            title = stringResource(checkSourceActionLabelRes(targetType)),
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .widthIn(max = 520.dp),
-            variant = NgDialogVariant.STANDARD,
-            titleFontSize = 18.sp,
-            titleFontWeight = FontWeight.Medium,
-            actions = {
-                NgFormActionButton(
-                    text = stringResource(R.string.cancel),
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                    appearance = NgFormActionButtonAppearance.DIALOG,
+        SourceCheckUnderlinedField(
+            label = stringResource(R.string.search_book_key),
+            value = keyword,
+            onValueChange = { keyword = it },
+        )
+        Spacer(Modifier.height(10.dp))
+        when (targetType) {
+            null -> {
+                Text(
+                    text = stringResource(R.string.book_source_check_auto_type_hint),
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                    color = Color(NgTheme.colors.onSurfaceVariant),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
                 )
-                NgFormActionButton(
-                    text = stringResource(R.string.book_source_check_start),
-                    onClick = ::confirm,
-                    modifier = Modifier.weight(1f),
-                    variant = NgButtonVariant.PRIMARY,
-                    appearance = NgFormActionButtonAppearance.DIALOG,
+            }
+            BookSourceType.default -> {
+                SourceCheckUnderlinedField(
+                    label = stringResource(R.string.book_source_check_text_min_length),
+                    value = textMinLengthText,
+                    onValueChange = { value -> textMinLengthText = value.filter(Char::isDigit) },
+                    keyboardType = KeyboardType.Number,
+                    onDone = ::confirm,
                 )
-            },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                BookSourceCheckUnderlinedField(
-                    label = stringResource(R.string.search_book_key),
-                    value = keyword,
-                    onValueChange = { keyword = it },
+            }
+            BookSourceType.image -> {
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_image_reachable),
+                    summary = stringResource(
+                        R.string.book_source_check_image_reachable_summary,
+                        imageSampleCount,
+                    ),
+                    checked = checkImageReachable,
+                    onCheckedChange = { checkImageReachable = it },
                 )
-                Spacer(Modifier.height(10.dp))
-                when (targetType) {
-                    null -> {
-                        Text(
-                            text = stringResource(R.string.book_source_check_auto_type_hint),
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                            color = Color(NgTheme.colors.onSurfaceVariant),
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                        )
-                    }
-                    BookSourceType.default -> {
-                        BookSourceCheckUnderlinedField(
-                            label = stringResource(R.string.book_source_check_text_min_length),
-                            value = textMinLengthText,
-                            onValueChange = { value -> textMinLengthText = value.filter(Char::isDigit) },
-                            keyboardType = KeyboardType.Number,
-                            onDone = ::confirm,
-                        )
-                    }
-                    BookSourceType.image -> {
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_image_reachable),
-                            summary = stringResource(
-                                R.string.book_source_check_image_reachable_summary,
-                                imageSampleCount,
-                            ),
-                            checked = checkImageReachable,
-                            onCheckedChange = { checkImageReachable = it },
-                        )
-                    }
-                    BookSourceType.audio -> {
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_audio_reachable),
-                            summary = stringResource(R.string.book_source_check_audio_reachable_summary),
-                            checked = checkAudioReachable,
-                            onCheckedChange = { checkAudioReachable = it },
-                        )
-                    }
-                    BookSourceType.video -> {
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_video_reachable),
-                            summary = stringResource(R.string.book_source_check_video_reachable_summary),
-                            checked = checkVideoReachable,
-                            onCheckedChange = { checkVideoReachable = it },
-                        )
-                    }
-                    BookSourceType.file -> {
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_file_reachable),
-                            summary = stringResource(R.string.book_source_check_file_reachable_summary),
-                            checked = checkFileDownloadReachable,
-                            onCheckedChange = { checkFileDownloadReachable = it },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .clickable { advancedExpanded = !advancedExpanded }
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.book_source_check_advanced),
-                            color = Color(NgTheme.colors.onSurface),
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!advancedExpanded) {
-                            Text(
-                                text = stringResource(
-                                    R.string.book_source_check_advanced_summary,
-                                    timeoutText.toLongOrNull() ?: 0L,
-                                    selectedItemCount,
-                                ),
-                                modifier = Modifier.padding(top = 2.dp),
-                                color = Color(NgTheme.colors.primary),
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Icon(
-                        painter = painterResource(R.drawable.ic_chevron_right_20),
-                        contentDescription = null,
-                        tint = Color(NgTheme.colors.onSurfaceVariant),
-                        modifier = Modifier
-                            .size(20.dp)
-                            .rotate(if (advancedExpanded) 90f else 0f),
-                    )
-                }
-                if (advancedExpanded) {
-                    Spacer(Modifier.height(4.dp))
-                    BookSourceCheckUnderlinedField(
-                        label = stringResource(R.string.check_source_timeout),
-                        value = timeoutText,
-                        onValueChange = { value ->
-                            timeoutText = value.filter(Char::isDigit)
-                            timeoutError = false
-                        },
-                        isError = timeoutError,
-                        supportingText = if (timeoutError) {
-                            stringResource(R.string.book_source_check_timeout_error)
-                        } else {
-                            null
-                        },
-                        keyboardType = KeyboardType.Number,
-                        onDone = ::confirm,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    NgFormSwitchSettingRow(
-                        title = stringResource(R.string.write_source_comment),
-                        checked = writeSourceComment,
-                        onCheckedChange = { writeSourceComment = it },
-                    )
-                    NgFormSwitchSettingRow(
-                        title = stringResource(R.string.book_source_check_block_dialogs),
-                        summary = stringResource(R.string.book_source_check_block_dialogs_summary),
-                        checked = blockSourceDialogs,
-                        onCheckedChange = { blockSourceDialogs = it },
-                    )
-                    if (targetType == null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.book_source_check_type_section),
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                            color = Color(NgTheme.colors.primary),
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        BookSourceCheckUnderlinedField(
-                            label = stringResource(R.string.book_source_check_text_min_length),
-                            value = textMinLengthText,
-                            onValueChange = { value -> textMinLengthText = value.filter(Char::isDigit) },
-                            keyboardType = KeyboardType.Number,
-                            onDone = ::confirm,
-                        )
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_image_reachable),
-                            summary = stringResource(
-                                R.string.book_source_check_image_reachable_summary,
-                                imageSampleCount,
-                            ),
-                            checked = checkImageReachable,
-                            onCheckedChange = { checkImageReachable = it },
-                        )
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_audio_reachable),
-                            summary = stringResource(R.string.book_source_check_audio_reachable_summary),
-                            checked = checkAudioReachable,
-                            onCheckedChange = { checkAudioReachable = it },
-                        )
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_video_reachable),
-                            summary = stringResource(R.string.book_source_check_video_reachable_summary),
-                            checked = checkVideoReachable,
-                            onCheckedChange = { checkVideoReachable = it },
-                        )
-                        NgFormSwitchSettingRow(
-                            title = stringResource(R.string.book_source_check_file_reachable),
-                            summary = stringResource(R.string.book_source_check_file_reachable_summary),
-                            checked = checkFileDownloadReachable,
-                            onCheckedChange = { checkFileDownloadReachable = it },
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.check_source_item),
-                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                        color = Color(NgTheme.colors.primary),
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        BookSourceCheckOption(
-                            text = stringResource(R.string.domain),
-                            checked = checkDomain,
-                            onToggle = ::toggleDomain,
-                        )
-                        BookSourceCheckOption(
-                            text = stringResource(R.string.search),
-                            checked = checkSearch,
-                            onToggle = ::toggleSearch,
-                        )
-                        BookSourceCheckOption(
-                            text = stringResource(R.string.discovery),
-                            checked = checkDiscovery,
-                            onToggle = ::toggleDiscovery,
-                        )
-                        BookSourceCheckOption(
-                            text = stringResource(R.string.source_tab_info),
-                            checked = checkInfo,
-                            enabled = infoEnabled,
-                            onToggle = ::toggleInfo,
-                        )
-                        if (!isFileOnly) {
-                            BookSourceCheckOption(
-                                text = stringResource(R.string.chapter_list),
-                                checked = checkCategory,
-                                enabled = categoryEnabled,
-                                onToggle = ::toggleCategory,
-                            )
-                        }
-                        BookSourceCheckOption(
-                            text = stringResource(
-                                if (isFileOnly) R.string.book_source_check_file_download
-                                else R.string.main_body
-                            ),
-                            checked = checkContent,
-                            enabled = contentEnabled,
-                            onToggle = { checkContent = !checkContent },
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    val syncSiteNameEnabled = checkDomain || checkSearch || checkDiscovery
-                    NgFormSwitchSettingRow(
-                        title = stringResource(R.string.book_source_check_sync_site_name),
-                        summary = stringResource(R.string.book_source_check_sync_site_name_summary),
-                        checked = syncSiteNameEnabled && syncSiteName,
-                        enabled = syncSiteNameEnabled,
-                        onCheckedChange = { syncSiteName = it },
-                    )
-                }
+            }
+            BookSourceType.audio -> {
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_audio_reachable),
+                    summary = stringResource(R.string.book_source_check_audio_reachable_summary),
+                    checked = checkAudioReachable,
+                    onCheckedChange = { checkAudioReachable = it },
+                )
+            }
+            BookSourceType.video -> {
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_video_reachable),
+                    summary = stringResource(R.string.book_source_check_video_reachable_summary),
+                    checked = checkVideoReachable,
+                    onCheckedChange = { checkVideoReachable = it },
+                )
+            }
+            BookSourceType.file -> {
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_file_reachable),
+                    summary = stringResource(R.string.book_source_check_file_reachable_summary),
+                    checked = checkFileDownloadReachable,
+                    onCheckedChange = { checkFileDownloadReachable = it },
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun BookSourceCheckUnderlinedField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    isError: Boolean = false,
-    supportingText: String? = null,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    onDone: () -> Unit = {},
-) {
-    Text(
-        text = label,
-        modifier = Modifier.padding(horizontal = 2.dp),
-        color = Color(NgTheme.colors.primary),
-        fontSize = 13.sp,
-        lineHeight = 17.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-    Spacer(Modifier.height(2.dp))
-    NgFormField(
-        label = label,
-        value = value,
-        onValueChange = onValueChange,
-        isError = isError,
-        supportingText = supportingText,
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-            keyboardType = keyboardType,
-            imeAction = ImeAction.Done,
-        ),
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-            onDone = { onDone() },
-        ),
-        variant = NgFormFieldVariant.PLAIN_UNDERLINE,
-    )
-}
-
-@Composable
-private fun BookSourceCheckOption(
-    text: String,
-    checked: Boolean,
-    onToggle: () -> Unit,
-    enabled: Boolean = true,
-) {
-    Row(
-        modifier = Modifier
-            .height(40.dp)
-            .widthIn(min = 68.dp)
-            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onToggle)
-            .padding(end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        NgFileSelectionCheckbox(
-            checked = checked,
-            onCheckedChange = { onToggle() },
-            enabled = enabled,
-            variant = NgFileSelectionCheckboxVariant.COMPACT,
+        Spacer(Modifier.height(6.dp))
+        SourceCheckCollapsibleHeader(
+            title = stringResource(R.string.book_source_check_advanced),
+            expanded = advancedExpanded,
+            onToggle = { advancedExpanded = !advancedExpanded },
+            collapsedSummary = stringResource(
+                R.string.book_source_check_advanced_summary,
+                timeoutText.toLongOrNull() ?: 0L,
+                selectedItemCount,
+            ),
         )
-        Text(
-            text = text,
-            color = Color(NgTheme.colors.onSurface).copy(alpha = if (enabled) 1f else 0.45f),
-            fontSize = 14.sp,
-            lineHeight = 18.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (advancedExpanded) {
+            Spacer(Modifier.height(4.dp))
+            SourceCheckUnderlinedField(
+                label = stringResource(R.string.check_source_timeout),
+                value = timeoutText,
+                onValueChange = { value ->
+                    timeoutText = value.filter(Char::isDigit)
+                    timeoutError = false
+                },
+                isError = timeoutError,
+                supportingText = if (timeoutError) {
+                    stringResource(R.string.book_source_check_timeout_error)
+                } else {
+                    null
+                },
+                keyboardType = KeyboardType.Number,
+                onDone = ::confirm,
+            )
+            Spacer(Modifier.height(6.dp))
+            NgFormSwitchSettingRow(
+                title = stringResource(R.string.write_source_comment),
+                checked = writeSourceComment,
+                onCheckedChange = { writeSourceComment = it },
+            )
+            NgFormSwitchSettingRow(
+                title = stringResource(R.string.book_source_check_block_dialogs),
+                summary = stringResource(R.string.book_source_check_block_dialogs_summary),
+                checked = blockSourceDialogs,
+                onCheckedChange = { blockSourceDialogs = it },
+            )
+            if (targetType == null) {
+                Spacer(Modifier.height(6.dp))
+                SourceCheckSectionTitle(stringResource(R.string.book_source_check_type_section))
+                SourceCheckUnderlinedField(
+                    label = stringResource(R.string.book_source_check_text_min_length),
+                    value = textMinLengthText,
+                    onValueChange = { value -> textMinLengthText = value.filter(Char::isDigit) },
+                    keyboardType = KeyboardType.Number,
+                    onDone = ::confirm,
+                )
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_image_reachable),
+                    summary = stringResource(
+                        R.string.book_source_check_image_reachable_summary,
+                        imageSampleCount,
+                    ),
+                    checked = checkImageReachable,
+                    onCheckedChange = { checkImageReachable = it },
+                )
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_audio_reachable),
+                    summary = stringResource(R.string.book_source_check_audio_reachable_summary),
+                    checked = checkAudioReachable,
+                    onCheckedChange = { checkAudioReachable = it },
+                )
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_video_reachable),
+                    summary = stringResource(R.string.book_source_check_video_reachable_summary),
+                    checked = checkVideoReachable,
+                    onCheckedChange = { checkVideoReachable = it },
+                )
+                NgFormSwitchSettingRow(
+                    title = stringResource(R.string.book_source_check_file_reachable),
+                    summary = stringResource(R.string.book_source_check_file_reachable_summary),
+                    checked = checkFileDownloadReachable,
+                    onCheckedChange = { checkFileDownloadReachable = it },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            SourceCheckSectionTitle(stringResource(R.string.check_source_item))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                SourceCheckOptionChip(
+                    text = stringResource(R.string.domain),
+                    checked = checkDomain,
+                    onToggle = ::toggleDomain,
+                )
+                SourceCheckOptionChip(
+                    text = stringResource(R.string.search),
+                    checked = checkSearch,
+                    onToggle = ::toggleSearch,
+                )
+                SourceCheckOptionChip(
+                    text = stringResource(R.string.discovery),
+                    checked = checkDiscovery,
+                    onToggle = ::toggleDiscovery,
+                )
+                SourceCheckOptionChip(
+                    text = stringResource(R.string.source_tab_info),
+                    checked = checkInfo,
+                    enabled = infoEnabled,
+                    onToggle = ::toggleInfo,
+                )
+                if (!isFileOnly) {
+                    SourceCheckOptionChip(
+                        text = stringResource(R.string.chapter_list),
+                        checked = checkCategory,
+                        enabled = categoryEnabled,
+                        onToggle = ::toggleCategory,
+                    )
+                }
+                SourceCheckOptionChip(
+                    text = stringResource(
+                        if (isFileOnly) R.string.book_source_check_file_download
+                        else R.string.main_body
+                    ),
+                    checked = checkContent,
+                    enabled = contentEnabled,
+                    onToggle = { checkContent = !checkContent },
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            val syncSiteNameEnabled = checkDomain || checkSearch || checkDiscovery
+            NgFormSwitchSettingRow(
+                title = stringResource(R.string.book_source_check_sync_site_name),
+                summary = stringResource(R.string.book_source_check_sync_site_name_summary),
+                checked = syncSiteNameEnabled && syncSiteName,
+                enabled = syncSiteNameEnabled,
+                onCheckedChange = { syncSiteName = it },
+            )
+        }
     }
 }

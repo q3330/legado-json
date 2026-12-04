@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,12 +56,11 @@ import io.legado.app.ui.design.components.NgButtonVariant
 import io.legado.app.ui.design.components.NgDialogVariant
 import io.legado.app.ui.design.components.compose.NgButton
 import io.legado.app.ui.design.components.compose.NgDialog
-import io.legado.app.ui.design.components.compose.NgGlassDefaults
-import io.legado.app.ui.design.components.compose.NgGlassSurface
-import io.legado.app.ui.design.components.compose.NgMaterialRole
 import io.legado.app.ui.design.components.compose.ngSlideSelect
 import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
 import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.ui.source.manage.SourceManagePanelContainer
+import io.legado.app.ui.source.manage.sourceSelectionStateOf
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -116,10 +116,8 @@ internal fun BookshelfManageScreen(
         books.mapTo(hashSetOf()) { it.bookUrl }
     }
     val selectedCount = selectedBookUrls.count(visibleUrls::contains)
-    val selectAllState = when {
-        books.isEmpty() || selectedCount == 0 -> ToggleableState.Off
-        selectedCount >= books.size -> ToggleableState.On
-        else -> ToggleableState.Indeterminate
+    val selectAllState = remember(books, selectedBookUrls) {
+        sourceSelectionStateOf(books, selectedBookUrls, Book::bookUrl)
     }
     val eligibleCounts = remember(books, selectedBookUrls, clearableBookUrls) {
         val selected = books.filter { it.bookUrl in selectedBookUrls }
@@ -144,15 +142,12 @@ internal fun BookshelfManageScreen(
             }
         },
     )
-    val panelShape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp)
-    val panelStyle = NgGlassDefaults.bookDetailStyle(
-        containerColor = colorResource(R.color.ng_surface_card)
-    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .navigationBarsPadding()
+            .statusBarsPadding()
+            .navigationBarsPadding(),
     ) {
         BookshelfManageTopBar(
             query = query,
@@ -171,85 +166,68 @@ internal fun BookshelfManageScreen(
                 sortScope.launch { listState.scrollToItem(0) }
             },
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 8.dp)
-        ) {
-            NgGlassSurface(
-                modifier = Modifier.fillMaxSize(),
-                role = NgMaterialRole.CONTENT,
-                shape = panelShape,
-                style = panelStyle,
-                liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-            ) {
-                if (books.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.empty),
-                            color = Color(NgTheme.colors.onSurfaceVariant),
-                            fontSize = 14.sp,
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .ngSlideSelect(
-                                state = slideSelectState,
-                                enabled = books.isNotEmpty() && !isReordering,
-                            ),
-                        state = listState,
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                    ) {
-                        itemsIndexed(
-                            items = books,
-                            key = { _, book -> book.bookUrl },
-                        ) { index, book ->
-                            ReorderableItem(
-                                state = reorderState,
-                                key = book.bookUrl,
-                            ) { _ ->
-                                val selected = book.bookUrl in selectedBookUrls
-                                val bodyDragModifier = if (books.size > 1 && sortOrder.allowsDragging) {
-                                    Modifier.longPressDraggableHandle(
-                                        onDragStarted = {
-                                            isReordering = true
-                                            onReorderStarted()
-                                        },
-                                        onDragStopped = {
-                                            isReordering = false
-                                            onReorderFinished()
-                                        },
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                                BookshelfManageBookRow(
-                                    book = book,
-                                    selected = selected,
-                                    groupNames = bookGroupNames(groups, book.group),
-                                    cachedChapterCount = cachedChapterCounts[book.bookUrl],
-                                    cacheChapterTotal = cacheChapterTotals[book.bookUrl],
-                                    showDivider = index < books.lastIndex,
-                                    bodyDragModifier = bodyDragModifier,
-                                    onToggleSelected = {
-                                        onSelectionChange(book, !selected)
+        SourceManagePanelContainer(
+            isEmpty = books.isEmpty(),
+            isGroupView = false,
+            modifier = Modifier.weight(1f),
+            groupContent = {},
+            listContent = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .ngSlideSelect(
+                            state = slideSelectState,
+                            enabled = books.isNotEmpty() && !isReordering,
+                        ),
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    itemsIndexed(
+                        items = books,
+                        key = { _, book -> book.bookUrl },
+                    ) { index, book ->
+                        ReorderableItem(
+                            state = reorderState,
+                            key = book.bookUrl,
+                        ) { _ ->
+                            val selected = book.bookUrl in selectedBookUrls
+                            val bodyDragModifier = if (books.size > 1 && sortOrder.allowsDragging) {
+                                Modifier.longPressDraggableHandle(
+                                    onDragStarted = {
+                                        isReordering = true
+                                        onReorderStarted()
                                     },
-                                    onOpenDetails = { onOpenDetails(book) },
-                                    onSwipeDelete = { onSwipeDelete(book) },
-                                    onDownloadBook = { onDownloadBook(book) },
-                                    onExportBook = { onExportBook(book) },
-                                    onGroupBook = { onGroupBook(book) },
-                                    onFetchCover = { onFetchCover(book) },
+                                    onDragStopped = {
+                                        isReordering = false
+                                        onReorderFinished()
+                                    },
                                 )
+                            } else {
+                                Modifier
                             }
+                            BookshelfManageBookRow(
+                                book = book,
+                                selected = selected,
+                                groupNames = bookGroupNames(groups, book.group),
+                                cachedChapterCount = cachedChapterCounts[book.bookUrl],
+                                cacheChapterTotal = cacheChapterTotals[book.bookUrl],
+                                showDivider = index < books.lastIndex,
+                                bodyDragModifier = bodyDragModifier,
+                                onToggleSelected = {
+                                    onSelectionChange(book, !selected)
+                                },
+                                onOpenDetails = { onOpenDetails(book) },
+                                onSwipeDelete = { onSwipeDelete(book) },
+                                onDownloadBook = { onDownloadBook(book) },
+                                onExportBook = { onExportBook(book) },
+                                onGroupBook = { onGroupBook(book) },
+                                onFetchCover = { onFetchCover(book) },
+                            )
                         }
                     }
                 }
-            }
-        }
+            },
+        )
         BookshelfManageBottomDock(
             selectedCount = selectedCount,
             totalCount = books.size,

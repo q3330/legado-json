@@ -245,7 +245,7 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
                             drawTextHighlightSegment(
                                 canvas,
                                 line,
-                                segmentStart!!,
+                                segmentStart,
                                 segmentEnd,
                                 highlight,
                             )

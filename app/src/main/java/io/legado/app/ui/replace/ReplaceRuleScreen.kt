@@ -47,27 +47,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.legado.app.R
 import io.legado.app.data.entities.ReplaceRule
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenu
 import io.legado.app.ui.design.components.compose.NgExpandableActionMenuItem
-import io.legado.app.ui.design.components.compose.NgExpandableActionMenuVariant
 import io.legado.app.ui.design.components.compose.NgFileSelectionCheckbox
-import io.legado.app.ui.design.components.compose.NgFlatActionRail
-import io.legado.app.ui.design.components.compose.NgFlatActionRailItem
-import io.legado.app.ui.design.components.compose.NgFlatActionRailVariant
-import io.legado.app.ui.design.components.compose.NgFloatingToolbarBackButton
-import io.legado.app.ui.design.components.compose.NgGlassDefaults
-import io.legado.app.ui.design.components.compose.NgGlassSurface
-import io.legado.app.ui.design.components.compose.NgMaterialRole
-import io.legado.app.ui.design.components.compose.NgPopupToggleState
-import io.legado.app.ui.design.components.compose.NgSearchBar
-import io.legado.app.ui.design.components.compose.NgSearchBarVariant
 import io.legado.app.ui.design.components.compose.ngDraggedItem
 import io.legado.app.ui.design.components.compose.ngReorderAfterLongPress
 import io.legado.app.ui.design.components.compose.ngSlideSelect
-import io.legado.app.ui.design.components.compose.rememberNgExpandableActionMenuContentWidth
 import io.legado.app.ui.design.components.compose.rememberNgLazyReorderState
 import io.legado.app.ui.design.components.compose.rememberNgLazySlideSelectState
 import io.legado.app.ui.design.theme.NgTheme
+import io.legado.app.ui.source.manage.RuleManageBottomDock
+import io.legado.app.ui.source.manage.RuleManagePanelContainer
+import io.legado.app.ui.source.manage.RuleManageRowOverflowButton
+import io.legado.app.ui.source.manage.RuleManageTopBar
 import io.legado.app.utils.splitNotBlank
 
 private const val TOP_ACTION_ADD = 0x57500001
@@ -246,8 +237,6 @@ private fun ReplaceRuleTopBar(
     onImportOnline: () -> Unit,
     onImportQr: () -> Unit,
 ) {
-    val filterMenuState = remember { NgPopupToggleState() }
-    val mainMenuState = remember { NgPopupToggleState() }
     val filterItems = remember(groups, activeFilter) {
         buildList {
             add(
@@ -324,124 +313,35 @@ private fun ReplaceRuleTopBar(
             ),
         )
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 14.dp, top = 8.dp, end = 14.dp, bottom = 4.dp),
-    ) {
-        NgGlassSurface(
-            modifier = Modifier.fillMaxWidth(),
-            role = NgMaterialRole.CONTROL,
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_bookshelf_manage_header_surface),
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(end = 10.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NgFloatingToolbarBackButton(onClick = onBack)
-                NgSearchBar(
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    hint = stringResource(R.string.replace_purify_search),
-                    modifier = Modifier.weight(1f),
-                    variant = NgSearchBarVariant.TOOLBAR,
-                    containerColor = Color.Transparent,
-                    hideHintOnFocus = true,
-                )
-                Spacer(Modifier.width(4.dp))
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                mainMenuState.close()
-                                filterMenuState.onAnchorClick()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_screen),
-                            contentDescription = stringResource(R.string.screen),
-                            tint = Color(
-                                if (filterMenuState.expanded || activeFilter != ReplaceRuleFilter.All) {
-                                    NgTheme.colors.primary
-                                } else {
-                                    NgTheme.colors.onSurface
-                                }
-                            ),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                    NgExpandableActionMenu(
-                        expanded = filterMenuState.expanded,
-                        onDismissRequest = filterMenuState::onDismissRequest,
-                        items = filterItems,
-                        menuContainerColor = colorResource(R.color.ng_surface_card),
-                        properties = PopupProperties(focusable = true),
-                        onItemClick = { item ->
-                            filterMenuState.close()
-                            when (item.itemId) {
-                                FILTER_ACTION_ALL -> onFilterChange(ReplaceRuleFilter.All)
-                                FILTER_ACTION_ENABLED -> onFilterChange(ReplaceRuleFilter.Enabled)
-                                FILTER_ACTION_DISABLED -> onFilterChange(ReplaceRuleFilter.Disabled)
-                                FILTER_ACTION_NONE -> onFilterChange(ReplaceRuleFilter.NoGroup)
-                                else -> groups.getOrNull(
-                                    item.itemId - FILTER_ACTION_DYNAMIC_BASE
-                                )?.let { onFilterChange(ReplaceRuleFilter.Group(it)) }
-                            }
-                        },
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                filterMenuState.close()
-                                mainMenuState.onAnchorClick()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_grid_menu),
-                            contentDescription = stringResource(R.string.menu),
-                            tint = colorResource(R.color.ng_search_icon),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    NgExpandableActionMenu(
-                        expanded = mainMenuState.expanded,
-                        onDismissRequest = mainMenuState::onDismissRequest,
-                        items = mainItems,
-                        variant = NgExpandableActionMenuVariant.SIDE_SLIDE,
-                        sideSlideEndMargin = 14.dp,
-                        menuContainerColor = colorResource(R.color.ng_surface_card),
-                        properties = PopupProperties(focusable = true, clippingEnabled = false),
-                        onItemClick = { item ->
-                            mainMenuState.close()
-                            when (item.itemId) {
-                                TOP_ACTION_ADD -> onAdd()
-                                TOP_ACTION_MANAGE_GROUPS -> onManageGroups()
-                                TOP_ACTION_IMPORT_LOCAL -> onImportLocal()
-                                TOP_ACTION_IMPORT_ONLINE -> onImportOnline()
-                                TOP_ACTION_IMPORT_QR -> onImportQr()
-                            }
-                        },
-                    )
-                }
+    RuleManageTopBar(
+        query = query,
+        searchHint = stringResource(R.string.replace_purify_search),
+        onQueryChange = onQueryChange,
+        onBack = onBack,
+        mainMenuItems = mainItems,
+        onMainMenuItemClick = { item ->
+            when (item.itemId) {
+                TOP_ACTION_ADD -> onAdd()
+                TOP_ACTION_MANAGE_GROUPS -> onManageGroups()
+                TOP_ACTION_IMPORT_LOCAL -> onImportLocal()
+                TOP_ACTION_IMPORT_ONLINE -> onImportOnline()
+                TOP_ACTION_IMPORT_QR -> onImportQr()
             }
-        }
-    }
+        },
+        filterMenuItems = filterItems,
+        filterActive = activeFilter != ReplaceRuleFilter.All,
+        onFilterItemClick = { item ->
+            when (item.itemId) {
+                FILTER_ACTION_ALL -> onFilterChange(ReplaceRuleFilter.All)
+                FILTER_ACTION_ENABLED -> onFilterChange(ReplaceRuleFilter.Enabled)
+                FILTER_ACTION_DISABLED -> onFilterChange(ReplaceRuleFilter.Disabled)
+                FILTER_ACTION_NONE -> onFilterChange(ReplaceRuleFilter.NoGroup)
+                else -> groups.getOrNull(
+                    item.itemId - FILTER_ACTION_DYNAMIC_BASE
+                )?.let { onFilterChange(ReplaceRuleFilter.Group(it)) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -522,22 +422,8 @@ private fun ReplaceRulePanel(
         },
     )
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, top = 4.dp, end = 14.dp, bottom = 8.dp),
-    ) {
-        NgGlassSurface(
-            modifier = Modifier.fillMaxSize(),
-            role = NgMaterialRole.CONTENT,
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card),
-            ),
-            liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                ReplaceRuleTabs(
+    RuleManagePanelContainer(modifier = modifier) {
+        ReplaceRuleTabs(
                     selected = viewMode,
                     onSelected = onViewModeChange,
                 )
@@ -629,8 +515,6 @@ private fun ReplaceRulePanel(
                         }
                     }
                 }
-            }
-        }
     }
 }
 
@@ -790,7 +674,6 @@ private fun ReplaceRuleRow(
     modifier: Modifier = Modifier,
     bodyDragModifier: Modifier?,
 ) {
-    val menuState = remember(rule.id) { NgPopupToggleState() }
     val menuItems = remember(rule.id, rule.isEnabled) {
         buildList {
             if (rule.isEnabled) {
@@ -885,44 +768,21 @@ private fun ReplaceRuleRow(
                     ),
             )
             Spacer(Modifier.width(8.dp))
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { menuState.onAnchorClick() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_more_vert),
-                        contentDescription = stringResource(R.string.more_menu),
-                        tint = Color(
-                            if (menuState.expanded) {
-                                NgTheme.colors.primary
-                            } else {
-                                NgTheme.colors.onSurface
-                            }
-                        ),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                NgExpandableActionMenu(
-                    expanded = menuState.expanded,
-                    onDismissRequest = menuState::onDismissRequest,
-                    items = menuItems,
-                    onItemClick = { item ->
-                        menuState.close()
-                        when (item.itemId) {
-                            ROW_ACTION_ENABLE -> onToggleEnabled(true)
-                            ROW_ACTION_DISABLE -> onToggleEnabled(false)
-                            ROW_ACTION_EDIT -> onEdit()
-                            ROW_ACTION_TOP -> onMoveToTop()
-                            ROW_ACTION_BOTTOM -> onMoveToBottom()
-                            ROW_ACTION_DELETE -> onDelete()
-                        }
-                    },
-                )
-            }
+            RuleManageRowOverflowButton(
+                rowKey = rule.id,
+                items = menuItems,
+                contentDescriptionRes = R.string.more_menu,
+                onItemClick = { item ->
+                    when (item.itemId) {
+                        ROW_ACTION_ENABLE -> onToggleEnabled(true)
+                        ROW_ACTION_DISABLE -> onToggleEnabled(false)
+                        ROW_ACTION_EDIT -> onEdit()
+                        ROW_ACTION_TOP -> onMoveToTop()
+                        ROW_ACTION_BOTTOM -> onMoveToBottom()
+                        ROW_ACTION_DELETE -> onDelete()
+                    }
+                },
+            )
             Spacer(Modifier.width(4.dp))
         }
         if (showDivider) {
@@ -949,7 +809,6 @@ private fun ReplaceRuleBottomDock(
     onExportSelection: () -> Unit,
     onDeleteSelection: () -> Unit,
 ) {
-    val menuState = remember { NgPopupToggleState() }
     val menuItems = remember {
         listOf(
             NgExpandableActionMenuItem(
@@ -986,91 +845,25 @@ private fun ReplaceRuleBottomDock(
             ),
         )
     }
-    val menuWidth = rememberNgExpandableActionMenuContentWidth(menuItems)
-    val moreSegmentWidth = 220.dp / 3f
-    NgGlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        role = NgMaterialRole.CONTROL,
-        shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-        style = NgGlassDefaults.bookDetailStyle(
-            containerColor = colorResource(R.color.ng_bookshelf_manage_control_surface),
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.replace_rule_selected_count, selectedCount),
-                modifier = Modifier.weight(1f),
-                color = Color(NgTheme.colors.onSurface),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(modifier = Modifier.width(220.dp)) {
-                NgFlatActionRail(
-                    items = listOf(
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_select_all,
-                            label = stringResource(R.string.select_all),
-                            enabled = totalCount > 0,
-                        ),
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_refresh_black_24dp,
-                            label = stringResource(R.string.revert_selection),
-                            enabled = totalCount > 0,
-                        ),
-                        NgFlatActionRailItem(
-                            iconRes = R.drawable.ic_more_horiz,
-                            label = stringResource(R.string.more),
-                            enabled = selectedCount > 0,
-                            emphasized = menuState.expanded,
-                        ),
-                    ),
-                    onItemClick = { index ->
-                        when (index) {
-                            0 -> onSelectAll()
-                            1 -> onInvertSelection()
-                            else -> menuState.onAnchorClick()
-                        }
-                    },
-                    variant = NgFlatActionRailVariant.INLINE_DIVIDED,
-                    trailingOverlay = {
-                        NgExpandableActionMenu(
-                            expanded = menuState.expanded,
-                            onDismissRequest = menuState::onDismissRequest,
-                            items = menuItems,
-                            onItemClick = { item ->
-                                menuState.close()
-                                when (item.itemId) {
-                                    BATCH_ACTION_ENABLE -> onEnableSelection()
-                                    BATCH_ACTION_DISABLE -> onDisableSelection()
-                                    BATCH_ACTION_TOP -> onMoveSelectionToTop()
-                                    BATCH_ACTION_BOTTOM -> onMoveSelectionToBottom()
-                                    BATCH_ACTION_EXPORT -> onExportSelection()
-                                    BATCH_ACTION_DELETE -> onDeleteSelection()
-                                }
-                            },
-                            width = menuWidth,
-                            rowMinHeight = 36.dp,
-                            bottomPointerHeight = 8.dp,
-                            bottomPointerWidth = 18.dp,
-                            bottomPointerEndOffset = 12.dp + moreSegmentWidth / 2f,
-                            menuContainerColor = colorResource(R.color.ng_surface_card),
-                            offset = DpOffset(
-                                x = 12.dp + moreSegmentWidth - menuWidth,
-                                y = (-8).dp,
-                            ),
-                        )
-                    },
-                )
+    RuleManageBottomDock(
+        selectedCountText = stringResource(R.string.replace_rule_selected_count, selectedCount),
+        selectedCount = selectedCount,
+        totalCount = totalCount,
+        menuItems = menuItems,
+        onSelectAll = onSelectAll,
+        onInvertSelection = onInvertSelection,
+        onMenuItemClick = { item ->
+            when (item.itemId) {
+                BATCH_ACTION_ENABLE -> onEnableSelection()
+                BATCH_ACTION_DISABLE -> onDisableSelection()
+                BATCH_ACTION_TOP -> onMoveSelectionToTop()
+                BATCH_ACTION_BOTTOM -> onMoveSelectionToBottom()
+                BATCH_ACTION_EXPORT -> onExportSelection()
+                BATCH_ACTION_DELETE -> onDeleteSelection()
             }
-        }
-    }
+        },
+        modifier = modifier,
+    )
 }
 
 private fun groupSections(

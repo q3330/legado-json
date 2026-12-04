@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -107,6 +108,7 @@ data class NgExpandableActionMenuItem(
     val enabled: Boolean = true,
     val navigation: Boolean = false,
     val leadingIconSize: Dp = LeadingIconSlotSize,
+    val onLeadingIconClick: (() -> Unit)? = null,
 )
 
 enum class NgExpandableActionMenuVariant {
@@ -1126,27 +1128,55 @@ private fun NgExpandableActionMenuRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (reserveIconSpace) {
-            Box(
-                modifier = Modifier.size(LeadingIconSlotSize),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (themedIconKind != null) {
-                    NgThemedActionIcon(
-                        kind = themedIconKind,
-                        contentDescription = null,
-                        modifier = Modifier.size(item.leadingIconSize),
-                        tint = contentColor,
-                    )
-                } else if (item.iconRes != 0) {
-                    Icon(
-                        painter = painterResource(item.iconRes),
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(item.leadingIconSize),
-                    )
+            val leadingClick = item.onLeadingIconClick
+            if (leadingClick != null) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = item.enabled, onClick = leadingClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (themedIconKind != null) {
+                        NgThemedActionIcon(
+                            kind = themedIconKind,
+                            contentDescription = null,
+                            modifier = Modifier.size(item.leadingIconSize),
+                            tint = contentColor,
+                        )
+                    } else if (item.iconRes != 0) {
+                        Icon(
+                            painter = painterResource(item.iconRes),
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(item.leadingIconSize),
+                        )
+                    }
                 }
+                Spacer(Modifier.width(6.dp))
+            } else {
+                Box(
+                    modifier = Modifier.size(LeadingIconSlotSize),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (themedIconKind != null) {
+                        NgThemedActionIcon(
+                            kind = themedIconKind,
+                            contentDescription = null,
+                            modifier = Modifier.size(item.leadingIconSize),
+                            tint = contentColor,
+                        )
+                    } else if (item.iconRes != 0) {
+                        Icon(
+                            painter = painterResource(item.iconRes),
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(item.leadingIconSize),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
             }
-            Spacer(Modifier.width(10.dp))
         }
         Text(
             text = item.title ?: stringResource(item.titleRes),

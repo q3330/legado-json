@@ -31,8 +31,10 @@ import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.removeType
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.http.updateMangaHostConcurrency
 import io.legado.app.help.source.getSourceType
 import io.legado.app.help.storage.Backup
+import io.legado.app.help.storage.SmartCacheCleaner
 import io.legado.app.model.ReadManga
 import io.legado.app.receiver.NetworkChangedListener
 import io.legado.app.ui.book.changesource.ChangeBookSourceDialog
@@ -194,6 +196,7 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
             ui.reading = readMangaStyle(book?.readConfig?.mangaReadingStyle)
             ui.skipHead = (book?.readConfig?.mangaSkipHead ?: 0).coerceIn(0, 99)
             ui.skipTail = (book?.readConfig?.mangaSkipTail ?: 0).coerceIn(0, 99)
+            ui.imageRotation = normalizeMangaRotation(book?.readConfig?.mangaImageRotation ?: 0)
             if (ui.autoMode != MangaAutoMode.OFF) ui.autoMode = if (ui.paged) MangaAutoMode.PAGE else MangaAutoMode.SCROLL
             ui.autoScrollLevel = getPrefInt(PreferKey.mangaAutoScrollLevel, 4).coerceIn(mangaScrollIntervals.indices)
             ui.chapterCount = ReadManga.simulatedChapterSize
@@ -402,6 +405,27 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
             MangaSetting.SCALE -> { ui.scaleEnabled = enabled; AppConfig.disableMangaScale = !enabled }
             MangaSetting.CLICK -> { ui.clickTurn = enabled; AppConfig.disableClickScroll = !enabled }
             MangaSetting.PRELOAD -> { ui.preload = value; AppConfig.mangaPreDownloadNum = value }
+            MangaSetting.PRELOAD_IMMEDIATE_FORWARD -> {
+                val clamped = value.coerceIn(0, 20)
+                ui.preloadImmediateForward = clamped
+                AppConfig.mangaPreloadImmediateForward = clamped
+            }
+            MangaSetting.PRELOAD_BACKWARD -> {
+                val clamped = value.coerceIn(0, 30)
+                ui.preloadBackward = clamped
+                AppConfig.mangaPreloadBackward = clamped
+            }
+            MangaSetting.PRELOAD_CONCURRENCY -> {
+                val clamped = value.coerceIn(1, 8)
+                ui.preloadConcurrency = clamped
+                AppConfig.mangaPreloadConcurrency = clamped
+            }
+            MangaSetting.HOST_MAX_CONCURRENCY -> {
+                val clamped = value.coerceIn(2, 16)
+                ui.hostMaxConcurrency = clamped
+                AppConfig.mangaHostMaxConcurrency = clamped
+                updateMangaHostConcurrency(clamped)
+            }
             MangaSetting.CATALOG_STYLE -> {
                 ui.catalogStyle = ReadCatalogStyle.entries[value]
                 putPrefString(PreferKey.readCatalogStyle, ui.catalogStyle.value)
@@ -438,6 +462,14 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
             MangaSetting.GREEN -> ui.filter = ui.filter.copy(g = value)
             MangaSetting.BLUE -> ui.filter = ui.filter.copy(b = value)
             MangaSetting.ALPHA -> ui.filter = ui.filter.copy(a = value)
+            MangaSetting.IMAGE_ROTATION -> {
+                if (ReadManga.book?.bookUrl != ui.bookUrl) return
+                val normalized = normalizeMangaRotation(value)
+                if (ui.imageRotation != normalized) {
+                    ui.imageRotation = normalized
+                    saveBookMangaRotation(normalized)
+                }
+            }
             MangaSetting.FOOTER -> ui.footer = ui.footer.copy(hideFooter = !enabled)
             MangaSetting.FOOTER_LEFT -> ui.footer = ui.footer.withContent(0, value)
             MangaSetting.FOOTER_MIDDLE -> ui.footer = ui.footer.withContent(1, value)
@@ -505,6 +537,18 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
                 val config = appDb.bookDao.getBook(book.bookUrl)?.config ?: Book.ReadConfig()
                 config.mangaSkipHead = book.config.mangaSkipHead
                 config.mangaSkipTail = book.config.mangaSkipTail
+                appDb.bookDao.updateReadStyleConfig(book.bookUrl, config)
+            }
+        } }
+    }
+    private fun saveBookMangaRotation(rotation: Int) {
+        val book = ReadManga.book ?: return
+        book.config.mangaImageRotation = rotation
+        lifecycleScope.launch(IO) { readingStyleMutex.withLock {
+            // Merge only this field; concurrent book edits own the rest of ReadConfig.
+            appDb.runInTransaction {
+                val config = appDb.bookDao.getBook(book.bookUrl)?.config ?: Book.ReadConfig()
+                config.mangaImageRotation = book.config.mangaImageRotation
                 appDb.bookDao.updateReadStyleConfig(book.bookUrl, config)
             }
         } }
@@ -579,6 +623,9 @@ class ReadMangaActivity : VMBaseActivity<ComposeActivityBinding, ReadMangaViewMo
         confirmation?.dismiss()
         supportFragmentManager.unregisterFragmentLifecycleCallbacks(dialogCallbacks)
         ReadManga.unregister(this)
+        if (!isChangingConfigurations) {
+            SmartCacheCleaner.scheduleTrimInBackground(applicationContext)
+        }
         super.onDestroy()
     }
     override fun onLowMemory() { super.onLowMemory(); Glide.get(this).clearMemory() }

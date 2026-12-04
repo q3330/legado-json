@@ -34,8 +34,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.data.entities.Book
-import io.legado.app.help.config.BookshelfFloatingDockSearchPosition
-import io.legado.app.help.config.BookshelfTopBarStyle
 import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.help.translate.TranslateHistoryStore
@@ -63,11 +61,7 @@ internal fun BookshelfScreen(
     dockGroups: List<BookshelfDockGroup>,
     selectedGroupIndex: Int,
     groupGridMode: Boolean,
-    configuredTopBarStyle: BookshelfTopBarStyle,
-    dockTopDistancePx: Int,
     dockContentTopInsetPx: Int,
-    dockTransparency: Int,
-    dockSearchPosition: BookshelfFloatingDockSearchPosition,
     onHistoryClick: () -> Unit = {},
     onSearchClick: () -> Unit,
     onGroupClick: (Int) -> Unit,
@@ -177,14 +171,6 @@ private fun BookshelfModernTopBar(
                 hint = searchHint,
                 enabled = false,
                 variant = NgSearchBarVariant.TOOLBAR,
-            )
-        }
-        if (!groupGridMode && groups.isNotEmpty()) {
-            Spacer(Modifier.width(spacerWidth))
-            BookshelfGroupMenuButton(
-                groups = groups,
-                selectedGroupIndex = selectedGroupIndex,
-                onGroupClick = onGroupClick,
             )
         }
         Spacer(Modifier.width(spacerWidth))

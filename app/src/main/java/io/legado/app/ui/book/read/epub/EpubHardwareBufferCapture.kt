@@ -125,7 +125,7 @@ internal object EpubHardwareBufferCapture {
             timing.mark("buffer-recorded")
             target.obtainRenderRequest().setColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
                 .setBufferTransform(SurfaceControl.BUFFER_TRANSFORM_IDENTITY).draw(EpubRenderCallbacks.executor) { result ->
-                    if (!rendered.complete(result)) result.fence?.close()
+                    if (!rendered.complete(result)) result.fence.close()
                 }
             timing.mark("buffer-submitted")
         }

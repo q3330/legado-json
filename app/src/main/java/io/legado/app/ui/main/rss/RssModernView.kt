@@ -1,15 +1,29 @@
 package io.legado.app.ui.main.rss
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.SystemClock
 import android.view.ViewGroup
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
+import com.script.rhino.runScriptWithContext
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +60,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -53,11 +69,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.legado.app.R
+import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.RssArticle
 import io.legado.app.data.entities.RssSource
+import io.legado.app.help.config.AppConfig
+import io.legado.app.help.http.CookieManager
 import io.legado.app.help.source.RssSourceReachability
 import io.legado.app.help.source.RssSourceReachabilityStore
+import io.legado.app.ui.association.OnLineImportActivity
 import io.legado.app.ui.book.explore.ExploreCategoryGlyph
+import io.legado.app.ui.book.explore.ExploreLayoutModePopupButton
+import io.legado.app.ui.book.explore.ExploreShowLayoutMode
+import io.legado.app.ui.book.explore.NgSourcePickerDialog
 import io.legado.app.ui.design.components.compose.NgGlassDefaults
 import io.legado.app.ui.design.components.compose.NgGlassSurface
 import io.legado.app.ui.design.components.compose.NgMaterialRole
@@ -69,7 +92,12 @@ import io.legado.app.ui.main.explore.sourceTileColor
 import io.legado.app.ui.main.explore.sourceTileContentColor
 import io.legado.app.ui.rss.RssEmptyState
 import io.legado.app.ui.rss.article.RssShowContentCard
+import io.legado.app.ui.rss.read.RssJsExtensions
 import io.legado.app.utils.firstDisplayGrapheme
+import io.legado.app.utils.isTrue
+import io.legado.app.utils.longSnackbar
+import io.legado.app.utils.openUrl
+import io.legado.app.utils.startActivity
 
 internal data class RssModernUiState(
     val selectedSourceUrl: String? = null,
@@ -115,6 +143,17 @@ internal fun RssModernView(
     val selectedSource = remember(sources, state.selectedSourceUrl) {
         sources.firstOrNull { it.sourceUrl == state.selectedSourceUrl } ?: sources.firstOrNull()
     }
+    var inlineWebView by remember(selectedSource?.sourceUrl, state.isWebMode) {
+        mutableStateOf<WebView?>(null)
+    }
+    var webCanGoBack by remember(selectedSource?.sourceUrl, state.isWebMode) {
+        mutableStateOf(false)
+    }
+    BackHandler(enabled = state.isWebMode && webCanGoBack) {
+        inlineWebView?.let { wv ->
+            if (wv.canGoBack()) wv.goBack()
+        }
+    }
 
     if (sources.isEmpty()) {
         RssEmptyState(
@@ -148,6 +187,16 @@ internal fun RssModernView(
             categoryAnchorX = categoryAnchorX,
             onSortSelected = onSelectSort,
             onRefresh = onRefresh,
+            canNavigateBack = state.isWebMode && webCanGoBack,
+            onNavigateBack = if (state.isWebMode && selectedSource != null) {
+                {
+                    inlineWebView?.let { wv ->
+                        if (wv.canGoBack()) wv.goBack()
+                    }
+                }
+            } else {
+                null
+            },
             onLoadMore = onLoadMore,
             onJumpToPage = onJumpToPage,
             onRetry = onRefresh,
@@ -165,6 +214,8 @@ internal fun RssModernView(
                         webUrl = state.webUrl,
                         webHtml = state.webHtml,
                         reloadToken = state.webReloadToken,
+                        onWebViewReady = { inlineWebView = it },
+                        onCanGoBackChange = { webCanGoBack = it },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -193,7 +244,6 @@ internal fun RssModernView(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RssSourcePickerDialog(
     sources: List<RssSource>,
@@ -202,204 +252,45 @@ internal fun RssSourcePickerDialog(
     onSelectSource: (RssSource) -> Unit,
     onSourceAction: (RssSource, Int) -> Unit,
 ) {
-    var filterQuery by remember { mutableStateOf("") }
+    var layoutMode by remember {
+        mutableStateOf(ExploreShowLayoutMode.from(AppConfig.rssSourcePickerLayoutMode))
+    }
     val reachabilityMap by RssSourceReachabilityStore.statusFlow.collectAsState()
-    val filteredSources = remember(sources, filterQuery) {
-        val q = filterQuery.trim()
-        if (q.isEmpty()) {
-            sources
-        } else {
-            sources.filter {
-                it.sourceName.contains(q, ignoreCase = true) ||
-                    it.sourceGroup?.contains(q, ignoreCase = true) == true
+    NgSourcePickerDialog(
+        titlePrefix = "切换订阅源",
+        searchHint = stringResource(R.string.search_rss_source),
+        fallbackGlyph = "订",
+        items = sources,
+        selectedKey = selectedSourceUrl,
+        layoutMode = layoutMode,
+        onLayoutModeChange = { next ->
+            layoutMode = next
+            AppConfig.rssSourcePickerLayoutMode = next.value
+        },
+        keyOf = { it.sourceUrl },
+        nameOf = { it.sourceName },
+        groupOf = { it.sourceGroup },
+        reachabilityOf = { source ->
+            when (RssSourceReachabilityStore.resolve(source, reachabilityMap)) {
+                RssSourceReachability.REACHABLE -> true
+                RssSourceReachability.UNREACHABLE -> false
+                RssSourceReachability.UNKNOWN -> null
             }
-        }
-    }
-    val listState = rememberLazyListState()
-    LaunchedEffect(selectedSourceUrl, filteredSources.size) {
-        val idx = filteredSources.indexOfFirst { it.sourceUrl == selectedSourceUrl }
-        if (idx >= 0) {
-            runCatching { listState.scrollToItem((idx - 2).coerceAtLeast(0)) }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        NgGlassSurface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.76f),
-            role = NgMaterialRole.CONTENT,
-            liquidCornerRadius = NgTheme.shapes.mediumDp.dp,
-            shape = RoundedCornerShape(NgTheme.shapes.mediumDp.dp),
-            style = NgGlassDefaults.bookDetailStyle(
-                containerColor = colorResource(R.color.ng_surface_card)
-            ),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "切换订阅源 (${filteredSources.size})",
-                        modifier = Modifier.weight(1f),
-                        color = colorResource(R.color.primaryText),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_baseline_close),
-                            contentDescription = stringResource(R.string.close),
-                            modifier = Modifier.size(18.dp),
-                            tint = colorResource(R.color.secondaryText),
-                        )
-                    }
-                }
-                NgSearchBar(
-                    query = filterQuery,
-                    onQueryChange = { filterQuery = it },
-                    hint = stringResource(R.string.search_rss_source),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    variant = NgSearchBarVariant.TOOLBAR,
-                    hideHintOnFocus = true,
-                )
-                Spacer(Modifier.height(4.dp))
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    thickness = 0.5.dp,
-                    color = colorResource(R.color.secondaryText).copy(alpha = 0.12f),
-                )
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 6.dp),
-                ) {
-                    items(filteredSources, key = { it.sourceUrl }) { source ->
-                        val selected = source.sourceUrl == selectedSourceUrl
-                        val reachability = RssSourceReachabilityStore.resolve(source, reachabilityMap)
-                        val tileColorInt = remember(source.sourceUrl) {
-                            sourceTileColor(source.sourceUrl)
-                        }
-                        val tileContentColor = remember(tileColorInt) {
-                            sourceTileContentColor(tileColorInt)
-                        }
-                        val glyphLabel = remember(source.sourceName) {
-                            source.sourceName.trim().firstDisplayGrapheme().uppercase().ifEmpty { "订" }
-                        }
-                        var menuExpanded by remember(source.sourceUrl) { mutableStateOf(false) }
-
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = { onSelectSource(source) },
-                                        onLongClick = { menuExpanded = true },
-                                    )
-                                    .background(
-                                        if (selected) {
-                                            Color(NgTheme.colors.primary).copy(alpha = 0.10f)
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                ExploreCategoryGlyph(
-                                    label = glyphLabel,
-                                    background = Color(tileColorInt),
-                                    foreground = tileContentColor,
-                                    size = 34.dp,
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = source.sourceName,
-                                        color = if (selected) {
-                                            Color(NgTheme.colors.primary)
-                                        } else {
-                                            colorResource(R.color.primaryText)
-                                        },
-                                        fontSize = 14.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val group = source.sourceGroup?.takeIf(String::isNotBlank)
-                                    if (group != null) {
-                                        Text(
-                                            text = group,
-                                            color = colorResource(R.color.secondaryText),
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                if (reachability != RssSourceReachability.UNKNOWN) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (reachability == RssSourceReachability.REACHABLE) {
-                                                    Color(0xFF22C55E)
-                                                } else {
-                                                    Color(0xFFEF4444)
-                                                }
-                                            )
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                }
-                                Box {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { menuExpanded = true },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_more),
-                                            contentDescription = stringResource(R.string.more),
-                                            modifier = Modifier.size(16.dp),
-                                            tint = colorResource(R.color.secondaryText),
-                                        )
-                                    }
-                                    RssSourceMenu(
-                                        source = source,
-                                        expanded = menuExpanded,
-                                        onDismiss = { menuExpanded = false },
-                                        onAction = { actionId ->
-                                            menuExpanded = false
-                                            onSourceAction(source, actionId)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        },
+        onDismiss = onDismiss,
+        onSelect = onSelectSource,
+        itemMenu = { source, expanded, onMenuDismiss ->
+            RssSourceMenu(
+                source = source,
+                expanded = expanded,
+                onDismiss = onMenuDismiss,
+                onAction = { actionId ->
+                    onMenuDismiss()
+                    onSourceAction(source, actionId)
+                },
+            )
+        },
+    )
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -409,13 +300,17 @@ private fun RssInlineWebView(
     webUrl: String?,
     webHtml: String?,
     reloadToken: Long,
+    onWebViewReady: ((WebView?) -> Unit)? = null,
+    onCanGoBackChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val currentSource by rememberUpdatedState(source)
     val loadKey = "${source.sourceUrl}|${webUrl.orEmpty()}|${webHtml?.hashCode() ?: 0}|$reloadToken"
     Box(modifier = modifier) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
+                val activity = context.findAppCompatActivity()
                 WebView(context).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -423,33 +318,136 @@ private fun RssInlineWebView(
                     )
                     settings.javaScriptEnabled = source.enableJs
                     settings.domStorageEnabled = true
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    settings.cacheMode = if (source.cacheFirst) {
+                        WebSettings.LOAD_CACHE_ELSE_NETWORK
+                    } else {
+                        WebSettings.LOAD_DEFAULT
+                    }
                     settings.loadsImagesAutomatically = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): Boolean {
+                            return handleInlineWebUrlLoading(view, request.url, currentSource, activity)
+                        }
+
+                        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION", "KotlinRedundantDiagnosticSuppress")
+                        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                            return handleInlineWebUrlLoading(view, url.toUri(), currentSource, activity)
+                        }
+
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            onCanGoBackChange?.invoke(view?.canGoBack() == true)
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            onCanGoBackChange?.invoke(view?.canGoBack() == true)
+                            currentSource.injectJs?.takeIf(String::isNotBlank)?.let { js ->
+                                view?.evaluateJavascript(js, null)
+                            }
+                        }
+
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            onCanGoBackChange?.invoke(view?.canGoBack() == true)
+                        }
+
+                        @SuppressLint("WebViewClientOnReceivedSslError")
+                        override fun onReceivedSslError(
+                            view: WebView?,
+                            handler: SslErrorHandler?,
+                            error: SslError?,
+                        ) {
+                            handler?.proceed()
+                        }
+                    }
                     webChromeClient = WebChromeClient()
+                    onWebViewReady?.invoke(this)
                 }
             },
             update = { webView ->
+                onWebViewReady?.invoke(webView)
                 webView.settings.javaScriptEnabled = source.enableJs
+                webView.settings.cacheMode = if (source.cacheFirst) {
+                    WebSettings.LOAD_CACHE_ELSE_NETWORK
+                } else {
+                    WebSettings.LOAD_DEFAULT
+                }
                 if (webView.tag != loadKey) {
                     webView.tag = loadKey
                     webView.stopLoading()
+                    onCanGoBackChange?.invoke(false)
                     if (!webHtml.isNullOrBlank()) {
+                        val baseUrl = if (source.loadWithBaseUrl) source.sourceUrl else null
                         webView.loadDataWithBaseURL(
-                            source.sourceUrl,
+                            baseUrl,
                             webHtml,
                             "text/html",
                             "utf-8",
                             source.sourceUrl,
                         )
                     } else if (!webUrl.isNullOrBlank()) {
+                        CookieManager.applyToWebView(webUrl)
                         webView.loadUrl(webUrl)
                     }
+                } else {
+                    onCanGoBackChange?.invoke(webView.canGoBack())
                 }
             },
         )
     }
+}
+
+private fun handleInlineWebUrlLoading(
+    view: WebView,
+    url: Uri,
+    source: RssSource,
+    activity: AppCompatActivity?,
+): Boolean {
+    source.shouldOverrideUrlLoading?.takeUnless(String::isNullOrBlank)?.let { js ->
+        if (activity != null) {
+            val startTime = SystemClock.uptimeMillis()
+            val result = runCatching {
+                runScriptWithContext(activity.lifecycleScope.coroutineContext) {
+                    source.evalJS(js) {
+                        put("java", RssJsExtensions(activity, source))
+                        put("url", url.toString())
+                    }.toString()
+                }
+            }.onFailure {
+                AppLog.put("${source.getTag()}: url跳转拦截js出错", it)
+            }.getOrNull()
+            if (SystemClock.uptimeMillis() - startTime > 99) {
+                AppLog.put("${source.getTag()}: url跳转拦截js执行耗时过长")
+            }
+            if (result.isTrue()) return true
+        }
+    }
+    OnLineImportActivity.resolveImportUri(url)?.let { importUri ->
+        view.context.startActivity<OnLineImportActivity> {
+            data = importUri
+        }
+        return true
+    }
+    return when (url.scheme?.lowercase()) {
+        "http", "https", "about", "data", "blob" -> false
+        else -> {
+            view.longSnackbar(R.string.jump_to_another_app, R.string.confirm) {
+                view.context.openUrl(url)
+            }
+            true
+        }
+    }
+}
+
+private tailrec fun Context.findAppCompatActivity(): AppCompatActivity? = when (this) {
+    is AppCompatActivity -> this
+    is ContextWrapper -> baseContext.findAppCompatActivity()
+    else -> null
 }

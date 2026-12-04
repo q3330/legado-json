@@ -63,9 +63,9 @@ internal fun BgmListeningDock(
     val canSeek = matchingProgress && progress.canSeek && duration > 0
     val canToggle = track != null && settings.enabled && (!matchingProgress || progress.canTogglePause)
     val playing = matchingProgress && !progress.pausedByUser &&
-        playback.trackKey == track?.key && playback.status == BgmPlaybackStatus.PLAYING
+        playback.trackKey == track.key && playback.status == BgmPlaybackStatus.PLAYING
     val showPause = matchingProgress && canToggle && !progress.pausedByUser &&
-        playback.trackKey == track?.key &&
+        playback.trackKey == track.key &&
         playback.status in listOf(BgmPlaybackStatus.PLAYING, BgmPlaybackStatus.LOADING)
     var seekPosition by remember(track?.key, revision) { mutableStateOf<Long?>(null) }
     val position = (seekPosition ?: if (matchingProgress) progress.positionMs else 0)
@@ -85,7 +85,7 @@ internal fun BgmListeningDock(
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(listOfNotNull(track?.platform?.bgmTitle(),
-                        if (playing) track?.artist?.takeIf { it.isNotBlank() }
+                        if (playing) track.artist.takeIf { it.isNotBlank() }
                         else playbackLabel(settings, playback)).joinToString(" · "),
                         modifier = Modifier.weight(1f, fill = false), color = secondary,
                         fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

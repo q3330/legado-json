@@ -27,6 +27,7 @@ import io.legado.app.help.IntentData
 import io.legado.app.lib.theme.accentColor
 import io.legado.app.ui.code.CodeEditActivity
 import io.legado.app.ui.design.theme.NgAppTheme
+import io.legado.app.ui.design.theme.NgTheme
 import io.legado.app.ui.widget.dialog.applyNgDialogWindow
 import io.legado.app.ui.widget.dialog.ngDialogMaxHeight
 import io.legado.app.utils.startActivity
@@ -55,8 +56,7 @@ class AppLogThrowableDialog() : BaseComposeDialogFragment() {
                 width = ViewGroup.LayoutParams.MATCH_PARENT
                 height = ViewGroup.LayoutParams.MATCH_PARENT
             }
-            setBackgroundResource(R.drawable.ng_bg_dialog)
-            clipToOutline = true
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 NgAppTheme(updateSystemBars = false) {
@@ -104,12 +104,12 @@ private fun AppLogThrowableContent(
             LegacyLogToolbarIconAction(
                 iconRes = R.drawable.ic_code,
                 contentDescription = stringResource(R.string.edit_content),
-                color = colorResource(R.color.ng_on_surface),
+                color = Color(NgTheme.colors.onSurface),
                 onClick = onFullscreen,
             )
             LegacyLogToolbarAction(
                 text = stringResource(R.string.close),
-                color = Color(context.accentColor),
+                color = Color(NgTheme.colors.primary),
                 onClick = onClose,
             )
         },
@@ -127,7 +127,7 @@ private fun AppLogThrowableContent(
                         .verticalScroll(rememberScrollState())
                         .padding(8.dp),
                     style = legacyLogTextStyle(
-                        color = colorResource(R.color.ng_on_surface),
+                        color = Color(NgTheme.colors.onSurface),
                         fontSize = 14.sp,
                     ),
                 )

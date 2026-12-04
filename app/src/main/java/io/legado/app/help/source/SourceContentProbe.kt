@@ -160,9 +160,9 @@ internal object SourceContentProbe {
             probeClient.newCall(buildRequest(useHead = false)).execute().use { resp ->
                 val ct = resp.header("Content-Type")
                 val cl = resp.header("Content-Length")?.toLongOrNull()
-                val hasBytes = resp.body?.byteStream()?.use { stream ->
+                val hasBytes = resp.body.byteStream().use { stream ->
                     stream.read() != -1
-                } ?: false
+                }
                 evaluate(resp.code, ct, cl, hasBytes)
             }
         }.getOrElse { e ->
@@ -199,8 +199,8 @@ internal object SourceContentProbe {
 
     private fun extractTitleFromResponse(resp: Response): String? {
         if (resp.code !in 200..299) return null
-        val headerCharset = resp.body?.contentType()?.charset()
-        val rawBytes = resp.body?.byteStream()?.use { input ->
+        val headerCharset = resp.body.contentType()?.charset()
+        val rawBytes = resp.body.byteStream().use { input ->
             val out = ByteArrayOutputStream(4096)
             val buf = ByteArray(2048)
             var total = 0
@@ -217,7 +217,7 @@ internal object SourceContentProbe {
                 }
             }
             out.toByteArray()
-        } ?: return null
+        }
         if (rawBytes.isEmpty()) return null
         val asciiProbe = String(rawBytes, Charsets.ISO_8859_1)
         val charset = headerCharset ?: META_CHARSET_REGEX.find(asciiProbe)

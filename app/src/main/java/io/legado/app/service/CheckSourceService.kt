@@ -645,7 +645,11 @@ class CheckSourceService : BaseService() {
             .setCustomContentView(views)
             .setCustomBigContentView(views)
         postEvent(EventBus.CHECK_SOURCE, notificationMsg)
-        startForeground(NotificationId.CheckSourceService, notificationBuilder.build())
+        startForeground(
+            NotificationId.CheckSourceService,
+            notificationBuilder.build(),
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
     }
 
 }

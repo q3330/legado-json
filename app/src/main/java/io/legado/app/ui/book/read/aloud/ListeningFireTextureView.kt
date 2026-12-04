@@ -110,13 +110,8 @@ internal class ListeningFireTextureView(context: Context) :
                 initialConfig.accentFollowsMain,
             )
         }
-        private val thread = HandlerThread("ListeningFireGL", Process.THREAD_PRIORITY_BACKGROUND)
-        private val decoderThread = HandlerThread(
-            "ListeningFireDecode",
-            Process.THREAD_PRIORITY_BACKGROUND,
-        )
+        private val thread = HandlerThread("ListeningFireGL", Process.THREAD_PRIORITY_DISPLAY)
         private lateinit var handler: Handler
-        private lateinit var decoderHandler: Handler
 
         @Volatile
         private var active = true
@@ -162,7 +157,10 @@ internal class ListeningFireTextureView(context: Context) :
                     check(egl.swapBuffers()) { "Unable to swap initial transparent fire buffer" }
                     motionRenderer.onSurfaceCreated()
                     motionRenderer.onSurfaceChanged(latestWidth, latestHeight)
-                    startAtlasDecode()
+                    if (active && !framesStarted) {
+                        framesStarted = true
+                        choreographer?.postFrameCallback(frameCallback)
+                    }
                 }.onFailure { error ->
                     active = false
                     Log.e(TAG, "Unable to start fire TextureView", error)
@@ -188,7 +186,6 @@ internal class ListeningFireTextureView(context: Context) :
                 releaseCompleted.countDown()
                 return
             }
-            if (decoderThread.isAlive) decoderThread.quitSafely()
             if (!handler.post(::finishSession)) finishSessionWithoutGl()
         }
 
@@ -225,60 +222,6 @@ internal class ListeningFireTextureView(context: Context) :
             if (active) choreographer?.postFrameCallback(frameCallback)
         }
 
-        private fun startAtlasDecode() {
-            if (!active) return
-            decoderThread.start()
-            decoderHandler = Handler(decoderThread.looper)
-            decoderHandler.post { decodeAtlasPage(0) }
-        }
-
-        private fun decodeAtlasPage(index: Int) {
-            if (!active || index !in 0 until FIRE_ATLAS_PAGE_COUNT) return
-            val pixels = runCatching { motionRenderer.decodeAtlasPage(index) }
-                .getOrElse { error ->
-                    handler.post {
-                        if (index <= 1 && active) {
-                            active = false
-                            Log.e(TAG, "Unable to decode initial fire atlas $index", error)
-                            finishSession()
-                        } else {
-                            Log.w(TAG, "Unable to decode fire atlas $index", error)
-                        }
-                    }
-                    if (index > 1) scheduleNextAtlasDecode(index)
-                    return
-                }
-            if (!active) return
-            handler.post {
-                if (!active) return@post
-                runCatching { motionRenderer.uploadAtlasPage(index, pixels) }
-                    .onFailure { error ->
-                        if (index <= 1) {
-                            active = false
-                            Log.e(TAG, "Unable to upload initial fire atlas $index", error)
-                            finishSession()
-                        } else {
-                            Log.w(TAG, "Unable to upload fire atlas $index", error)
-                        }
-                    }
-                if (index == 1 && active && !framesStarted) {
-                    framesStarted = true
-                    Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
-                    choreographer?.postFrameCallback(frameCallback)
-                }
-            }
-            scheduleNextAtlasDecode(index)
-        }
-
-        private fun scheduleNextAtlasDecode(index: Int) {
-            val nextIndex = index + 1
-            if (!active || nextIndex >= FIRE_ATLAS_PAGE_COUNT || !::decoderHandler.isInitialized) {
-                return
-            }
-            val delay = if (nextIndex == 3) FIRE_LAST_ATLAS_DELAY_MILLIS else 0L
-            decoderHandler.postDelayed({ decodeAtlasPage(nextIndex) }, delay)
-        }
-
         private fun releaseOnRenderThread() {
             choreographer?.removeFrameCallback(frameCallback)
             choreographer = null
@@ -296,7 +239,6 @@ internal class ListeningFireTextureView(context: Context) :
             } finally {
                 if (releaseSurfaceWhenFinished) releaseOwnedSurfaceTexture()
                 releaseCompleted.countDown()
-                if (decoderThread.isAlive) decoderThread.quitSafely()
                 thread.quitSafely()
             }
         }
@@ -305,7 +247,6 @@ internal class ListeningFireTextureView(context: Context) :
             if (!finished.compareAndSet(false, true)) return
             if (releaseSurfaceWhenFinished) releaseOwnedSurfaceTexture()
             releaseCompleted.countDown()
-            if (decoderThread.isAlive) decoderThread.quitSafely()
             if (thread.isAlive) thread.quitSafely()
         }
 
@@ -403,8 +344,6 @@ internal class ListeningFireTextureView(context: Context) :
         const val EGL_OPENGL_ES3_BIT_KHR = 0x00000040
         const val FRAME_PERIOD_NANOS = 1_000_000_000L / 60L
         const val FRAME_TOLERANCE_NANOS = 1_000_000L
-        const val FIRE_ATLAS_PAGE_COUNT = 4
-        const val FIRE_LAST_ATLAS_DELAY_MILLIS = 1_500L
         const val RELEASE_TIMEOUT_MILLIS = 250L
         const val DEFAULT_FIRE_COLOR = -0x002EC5D9
     }

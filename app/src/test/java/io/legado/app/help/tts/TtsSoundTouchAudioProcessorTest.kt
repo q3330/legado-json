@@ -11,21 +11,19 @@ class TtsSoundTouchAudioProcessorTest {
 
     @Test
     fun `chain applies tempo without changing pitch`() {
-        val chain = TtsSoundTouchAudioProcessorChain()
+        val chain = TtsMedia3AudioProcessorChain()
         val parameters = PlaybackParameters(1.5f, 1f)
 
         assertEquals(parameters, chain.applyPlaybackParameters(parameters))
-        assertTrue(chain.audioProcessors.single().isActive)
         assertEquals(1_500_000L, chain.getMediaDuration(1_000_000L))
     }
 
     @Test
-    fun `processor stays inactive at normal speed`() {
-        val chain = TtsSoundTouchAudioProcessorChain()
+    fun `processor preserves duration at normal speed`() {
+        val chain = TtsMedia3AudioProcessorChain()
 
         chain.applyPlaybackParameters(PlaybackParameters.DEFAULT)
 
-        assertFalse(chain.audioProcessors.single().isActive)
         assertEquals(1_000_000L, chain.getMediaDuration(1_000_000L))
     }
 

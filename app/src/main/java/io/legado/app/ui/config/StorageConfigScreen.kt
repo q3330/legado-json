@@ -23,6 +23,9 @@ internal data class StorageConfigScreenState(
     val defaultBookTreeUri: String? = null,
     val defaultFilePicker: String = "system",
     val bitmapCacheSize: Int = 50,
+    val autoCacheQuotaMb: Int = 2048,
+    val browsingCacheSummary: String = "统计中…",
+    val browsingCacheDetail: String = "统计中…",
     val imageRetainNum: Int = 0,
     val preDownloadNum: Int = 10,
     val autoClearExpired: Boolean = true,
@@ -34,9 +37,11 @@ internal fun StorageConfigScreen(
     onDefaultBookTreeClick: () -> Unit,
     onDefaultFilePickerClick: () -> Unit,
     onBitmapCacheSizeClick: () -> Unit,
+    onAutoCacheQuotaClick: () -> Unit,
     onImageRetainNumClick: () -> Unit,
     onPreDownloadNumClick: () -> Unit,
     onAutoClearExpiredChanged: (Boolean) -> Unit,
+    onClearBrowsingCacheClick: () -> Unit,
     onClearCacheClick: () -> Unit,
     onClearWebViewDataClick: () -> Unit,
     onShrinkDatabaseClick: () -> Unit,
@@ -100,6 +105,26 @@ internal fun StorageConfigScreen(
                 onCheckedChange = onAutoClearExpiredChanged,
                 onClick = { onAutoClearExpiredChanged(!state.autoClearExpired) },
                 summaryMaxLines = 2,
+            )
+            val quotaChip = if (state.autoCacheQuotaMb <= 0) "不限制" else "${state.autoCacheQuotaMb} MB"
+            val quotaSummary = if (state.autoCacheQuotaMb > 0) {
+                "当前临时缓存 ${state.browsingCacheSummary}；超额后按时间清理最旧非书架/网页缓存至 80%"
+            } else {
+                "当前临时缓存 ${state.browsingCacheSummary}；设为 0 表示不限制（默认 2048 MB）"
+            }
+            NgSettingsItem(
+                title = "自动缓存额度",
+                summary = quotaSummary,
+                trailing = NgSettingsTrailing.CUSTOM,
+                customTrailing = { NgSettingsValueChip(quotaChip) },
+                onClick = onAutoCacheQuotaClick,
+                summaryMaxLines = 3,
+            )
+            StorageActionSettingItem(
+                title = "清理临时浏览缓存",
+                summary = "${state.browsingCacheDetail}；保留书架离线内容与网页登录态",
+                onClick = onClearBrowsingCacheClick,
+                summaryMaxLines = 3,
             )
             StorageActionSettingItem(
                 title = stringResource(R.string.clear_cache),

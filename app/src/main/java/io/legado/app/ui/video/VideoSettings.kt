@@ -109,7 +109,7 @@ internal fun VideoSettings(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun VideoHoldSpeedPicker(speed: Int, onCancel: () -> Unit, onConfirm: (Int) -> Unit) {
+internal fun VideoHoldSpeedPicker(speed: Int, onCancel: () -> Unit, onConfirm: (Int) -> Unit) {
     val list = rememberLazyListState((speed - 5).coerceIn(0, 55))
     val selected by remember { derivedStateOf { (list.firstVisibleItemIndex + 5).coerceIn(5, 60) } }
     var input by rememberSaveable { mutableStateOf("${speed / 10f}") }

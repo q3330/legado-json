@@ -9,10 +9,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import io.legado.app.ui.design.components.NgDialogVariant
+import io.legado.app.ui.design.components.compose.NgDialog
+import io.legado.app.ui.design.components.compose.NgDialogTextActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -200,12 +204,34 @@ internal fun RuleSubEditorDialog(
     var silentUpdate by remember(initial.id) { mutableStateOf(initial.silentUpdate) }
     var interval by remember(initial.id) { mutableStateOf(initial.updateInterval.toString()) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.rule_subscription)) },
-        text = {
+    Dialog(onDismissRequest = onDismiss) {
+        NgDialog(
+            title = stringResource(R.string.rule_subscription),
+            variant = NgDialogVariant.FORM_EDITOR,
+            actions = {
+                NgDialogTextActionButton(stringResource(R.string.cancel), onDismiss, secondary = true)
+                NgDialogTextActionButton(
+                    text = stringResource(R.string.ok),
+                    onClick = {
+                        onConfirm(
+                            initial.copy(
+                                type = type,
+                                name = name,
+                                url = url,
+                                autoUpdate = autoUpdate,
+                                silentUpdate = silentUpdate,
+                                updateInterval = interval.toIntOrNull() ?: 0
+                            )
+                        )
+                    },
+                )
+            },
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 NgFormSelectField(
@@ -259,25 +285,6 @@ internal fun RuleSubEditorDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(
-                        initial.copy(
-                            type = type,
-                            name = name,
-                            url = url,
-                            autoUpdate = autoUpdate,
-                            silentUpdate = silentUpdate,
-                            updateInterval = interval.toIntOrNull() ?: 0
-                        )
-                    )
-                }
-            ) { Text(stringResource(R.string.ok)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
-    )
+    }
 }
