@@ -47,6 +47,7 @@ import io.legado.app.help.config.BookshelfSwipeMode
 import io.legado.app.help.config.resolveBookshelfSwipe
 import io.legado.app.help.config.FloatingBottomBarConfig
 import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.config.MainBottomBarStyle
 import io.legado.app.help.config.NgThemeNavigationIcons
 import io.legado.app.help.config.NgThemeRuntimeAssets
 import io.legado.app.help.coroutine.Coroutine
@@ -255,6 +256,9 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
 
     override fun onPause() {
         cancelAutoHideBottomBar()
+        if (AppConfig.autoHideMainBottomBar) {
+            binding.liquidDropletIndicator.hideImmediatelyWithoutAnimation()
+        }
         shelfSwipeAction = 0
         shelfSwipeEligible = false
         shelfSwipeCancelled = true
@@ -283,6 +287,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
                     shelf?.isTouchInContentPanel(event.rawX, event.rawY) == true &&
                     !isTouchInsideBookshelfFloatingDock(event, shelf) &&
                     !isTouchInsideView(event, binding.floatingBottomNavigation) &&
+                    !binding.liquidDropletIndicator.isPointInInteractiveArea(event.rawX, event.rawY) &&
                     !isTouchInsideChatEntry(event)
                 val isGroupGesture = shelfSwipeEligible && shelfSwipeMode == BookshelfSwipeMode.GROUPS_FIRST
                 shelfSwipeAction = 0
@@ -483,6 +488,17 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
         bottomNavigationView.setOnNavigationItemSelectedListener(this@MainActivity)
         bottomNavigationView.setOnNavigationItemReselectedListener(this@MainActivity)
         floatingBottomNavigation.setVariant(NgFloatingTabBarVariant.CONTENT_OVERLAY)
+        liquidDropletIndicator.setBackdropSource(viewPagerMain)
+        liquidDropletIndicator.onTabClicked = { position ->
+            if (AppConfig.autoHideMainBottomBar) {
+                revealActiveBottomBarTemporarily(scheduleHide = true)
+            }
+            if (position == pagePosition) {
+                handleNavigationReselected(realPositions[position])
+            } else {
+                viewPagerMain.setCurrentItem(position, false)
+            }
+        }
         bindFloatingBottomBackdropToCurrentPage()
         if (AppConfig.isEInkMode) {
             bottomNavigationView.setBackgroundResource(R.drawable.bg_eink_border_top)
@@ -491,6 +507,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             val height = windowInsets.navigationBarHeight
             bottomNavigationView.bottomPadding = height
             floatingBottomNavigationContainer.bottomPadding = height
+            liquidDropletIndicator.setNavBarBottomInsetPx(height)
             syncTraditionalBottomBarContentMargin()
             notifyBottomContentInsetChanged()
             windowInsets
@@ -784,7 +801,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             items = items,
             selectedIndex = pagePosition.coerceIn(items.indices)
         ) { position ->
-            if (AppConfig.autoHideMainBottomBar) {
+            if (AppConfig.autoHideMainBottomBar && !isLiquidDropletMode) {
                 revealActiveBottomBarTemporarily(scheduleHide = true)
             }
             if (position == pagePosition) {
@@ -793,6 +810,20 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
                 viewPagerMain.setCurrentItem(position, false)
             }
         }
+        val dropletItems = items.map { item ->
+            val drawable = item.iconDrawable
+                ?: item.selectedIconRes?.let { getDrawable(it) }
+                ?: item.iconRes?.let { getDrawable(it) }
+            LiquidDropletSwipeIndicatorView.DropletIconItem(
+                iconDrawable = drawable,
+                tintIcon = item.tintIcon,
+                iconSizeDp = if (item.iconDrawable != null) 34 else 26,
+            )
+        }
+        liquidDropletIndicator.setItems(
+            newItems = dropletItems,
+            selectedPage = pagePosition.coerceIn(dropletItems.indices),
+        )
     }
 
     private fun updateStandardBottomNavigationIcons(themedIcons: NgThemeNavigationIcons?) =
@@ -813,12 +844,18 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
                 ?: getDrawable(R.drawable.ic_bottom_person)
         }
 
+    private val isLiquidDropletMode: Boolean
+        get() = AppConfig.mainBottomBarStyle.isLiquidDroplet
+
+    private val isFloatingBottomBarMode: Boolean
+        get() = AppConfig.mainBottomBarStyle == MainBottomBarStyle.FLOATING
+
     private fun activeBottomBarView(): View = binding.run {
-        if (AppConfig.useFloatingBottomBar) floatingBottomNavigationContainer else bottomNavigationView
+        if (isFloatingBottomBarMode) floatingBottomNavigationContainer else bottomNavigationView
     }
 
     private fun inactiveBottomBarView(): View = binding.run {
-        if (AppConfig.useFloatingBottomBar) bottomNavigationView else floatingBottomNavigationContainer
+        if (isFloatingBottomBarMode) bottomNavigationView else floatingBottomNavigationContainer
     }
 
     private fun cancelAutoHideBottomBar() {
@@ -829,12 +866,27 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
         cancelAutoHideBottomBar()
         if (!AppConfig.autoHideMainBottomBar) return
         val delayMs = AppConfig.autoHideMainBottomBarDelaySeconds * 1000L
-        binding.root.postDelayed(autoHideBottomBarRunnable, delayMs)
+        if (delayMs <= 0L) {
+            hideActiveBottomBar(animate = true)
+        } else {
+            binding.root.postDelayed(autoHideBottomBarRunnable, delayMs)
+        }
     }
 
     private fun revealActiveBottomBarTemporarily(scheduleHide: Boolean) {
         if (!AppConfig.autoHideMainBottomBar) return
         cancelAutoHideBottomBar()
+        if (isLiquidDropletMode) {
+            if (bottomBarAutoHidden || binding.liquidDropletIndicator.visibility != View.VISIBLE) {
+                bottomBarAutoHidden = false
+                notifyBottomContentInsetChanged()
+            }
+            binding.liquidDropletIndicator.revealTemporarily()
+            if (scheduleHide) {
+                scheduleAutoHideBottomBar()
+            }
+            return
+        }
         val bar = activeBottomBarView()
         bar.animate().cancel()
         if (bottomBarAutoHidden || bar.visibility != View.VISIBLE || bar.alpha < 1f || bar.translationY != 0f) {
@@ -859,10 +911,18 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
 
     private fun hideActiveBottomBar(animate: Boolean) {
         cancelAutoHideBottomBar()
-        val bar = activeBottomBarView()
-        bar.animate().cancel()
         bottomBarAutoHidden = true
         notifyBottomContentInsetChanged()
+        if (isLiquidDropletMode) {
+            if (animate) {
+                binding.liquidDropletIndicator.hideWithAnimation()
+            } else {
+                binding.liquidDropletIndicator.hideImmediatelyWithoutAnimation()
+            }
+            return
+        }
+        val bar = activeBottomBarView()
+        bar.animate().cancel()
         if (!animate) {
             bar.alpha = 0f
             bar.translationY = bar.height.takeIf { it > 0 }?.toFloat() ?: 72.dpToPx().toFloat()
@@ -882,8 +942,16 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             .start()
     }
 
+    private fun currentBottomDistancePx(): Int {
+        return FloatingBottomBarConfig.resolveBottomDistancePx(
+            storedDistancePx = AppConfig.floatingBottomBarBottomDistancePx,
+            density = resources.displayMetrics.density,
+        )
+    }
+
     private fun syncTraditionalBottomBarContentMargin() = binding.run {
-        val reserveSpace = !AppConfig.useFloatingBottomBar && !AppConfig.autoHideMainBottomBar
+        val reserveSpace = AppConfig.mainBottomBarStyle == MainBottomBarStyle.TRADITIONAL &&
+            !AppConfig.autoHideMainBottomBar
         val applyMargin: (Int) -> Unit = { marginBottom ->
             (viewPagerMain.layoutParams as? ViewGroup.MarginLayoutParams)?.let { params ->
                 if (params.bottomMargin != marginBottom) {
@@ -896,21 +964,63 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             applyMargin(0)
             return@run
         }
+        val extraBottomMargin = currentBottomDistancePx()
         if (bottomNavigationView.height == 0 || bottomNavigationView.isLayoutRequested) {
             bottomNavigationView.doOnNextLayout {
-                if (!AppConfig.useFloatingBottomBar && !AppConfig.autoHideMainBottomBar) {
-                    applyMargin(bottomNavigationView.height)
+                if (AppConfig.mainBottomBarStyle == MainBottomBarStyle.TRADITIONAL &&
+                    !AppConfig.autoHideMainBottomBar
+                ) {
+                    applyMargin(bottomNavigationView.height + currentBottomDistancePx())
                 }
             }
         } else {
-            applyMargin(bottomNavigationView.height)
+            applyMargin(bottomNavigationView.height + extraBottomMargin)
         }
     }
 
     private fun updateBottomNavigationStyle() = binding.run {
-        val useFloating = AppConfig.useFloatingBottomBar
+        val style = AppConfig.mainBottomBarStyle
+        val useFloating = style == MainBottomBarStyle.FLOATING
+        val useDroplet = style.isLiquidDroplet
         val autoHide = AppConfig.autoHideMainBottomBar
         cancelAutoHideBottomBar()
+
+        val bottomDistancePx = currentBottomDistancePx()
+        val surfaceAlpha = FloatingBottomBarConfig.surfaceAlpha(
+            AppConfig.floatingBottomBarTransparency
+        )
+        if (useDroplet) {
+            liquidDropletIndicator.setDropletStyle(style)
+        }
+        liquidDropletIndicator.setBottomDistancePx(bottomDistancePx)
+        liquidDropletIndicator.setSurfaceAlpha(surfaceAlpha)
+        liquidDropletIndicator.refreshThemeColors()
+
+        if (useDroplet) {
+            listOf(bottomNavigationView, floatingBottomNavigationContainer).forEach { bar ->
+                bar.animate().cancel()
+                bar.alpha = 1f
+                bar.translationY = 0f
+                bar.visibility = View.GONE
+            }
+            if (autoHide) {
+                if (mainPagerScrollState == ViewPager.SCROLL_STATE_IDLE) {
+                    bottomBarAutoHidden = true
+                    liquidDropletIndicator.hideImmediatelyWithoutAnimation()
+                } else {
+                    bottomBarAutoHidden = false
+                    liquidDropletIndicator.revealTemporarily()
+                }
+            } else {
+                bottomBarAutoHidden = false
+                liquidDropletIndicator.showPersistent(animate = false)
+            }
+            syncTraditionalBottomBarContentMargin()
+            notifyBottomContentInsetChanged()
+            return@run
+        }
+
+        liquidDropletIndicator.hideImmediatelyWithoutAnimation()
         inactiveBottomBarView().apply {
             animate().cancel()
             alpha = 1f
@@ -918,10 +1028,6 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             visibility = View.GONE
         }
         if (useFloating) {
-            val bottomDistancePx = FloatingBottomBarConfig.resolveBottomDistancePx(
-                storedDistancePx = AppConfig.floatingBottomBarBottomDistancePx,
-                density = resources.displayMetrics.density
-            )
             (floatingBottomNavigation.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
                 layoutParams ->
                 if (layoutParams.bottomMargin != bottomDistancePx) {
@@ -929,12 +1035,18 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
                     floatingBottomNavigation.layoutParams = layoutParams
                 }
             }
-            floatingBottomNavigation.setSurfaceAlpha(
-                FloatingBottomBarConfig.surfaceAlpha(
-                    AppConfig.floatingBottomBarTransparency
-                )
-            )
+            floatingBottomNavigation.setSurfaceAlpha(surfaceAlpha)
             floatingBottomNavigation.select(pagePosition, notify = false)
+        } else {
+            (bottomNavigationView.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+                layoutParams ->
+                if (layoutParams.bottomMargin != bottomDistancePx) {
+                    layoutParams.bottomMargin = bottomDistancePx
+                    bottomNavigationView.layoutParams = layoutParams
+                }
+            }
+            bottomNavigationView.background?.mutate()?.alpha =
+                (surfaceAlpha * 255f).toInt().coerceIn(0, 255)
         }
         if (autoHide) {
             hideActiveBottomBar(animate = false)
@@ -954,19 +1066,23 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     private fun computeBottomContentInsetPx(): Int = binding.run {
         when {
             AppConfig.autoHideMainBottomBar && bottomBarAutoHidden ->
-                floatingBottomNavigationContainer.paddingBottom
-            AppConfig.useFloatingBottomBar ->
+                floatingBottomNavigationContainer.paddingBottom +
+                    AppConfig.hiddenBottomBarContentInsetPx
+            isLiquidDropletMode ->
+                liquidDropletIndicator.estimatedOccupiedHeightPx()
+            isFloatingBottomBarMode ->
                 floatingBottomNavigationContainer.height
             AppConfig.autoHideMainBottomBar ->
-                bottomNavigationView.height
+                bottomNavigationView.height + currentBottomDistancePx()
             else -> 0
         }
     }
 
     private fun notifyBottomContentInsetChanged() = binding.run {
         val activeBar = activeBottomBarView()
-        val needsBarHeight = !(AppConfig.autoHideMainBottomBar && bottomBarAutoHidden) &&
-            (AppConfig.useFloatingBottomBar || AppConfig.autoHideMainBottomBar)
+        val needsBarHeight = !isLiquidDropletMode &&
+            !(AppConfig.autoHideMainBottomBar && bottomBarAutoHidden) &&
+            (isFloatingBottomBarMode || AppConfig.autoHideMainBottomBar)
         if (needsBarHeight && (activeBar.height == 0 || activeBar.isLayoutRequested)) {
             activeBar.doOnNextLayout {
                 _bottomContentInsetPx.value = computeBottomContentInsetPx()
@@ -983,8 +1099,9 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             onResolved(inset)
         }
         val activeBar = activeBottomBarView()
-        val needsBarHeight = !(AppConfig.autoHideMainBottomBar && bottomBarAutoHidden) &&
-            (AppConfig.useFloatingBottomBar || AppConfig.autoHideMainBottomBar)
+        val needsBarHeight = !isLiquidDropletMode &&
+            !(AppConfig.autoHideMainBottomBar && bottomBarAutoHidden) &&
+            (isFloatingBottomBarMode || AppConfig.autoHideMainBottomBar)
         if (needsBarHeight && (activeBar.height == 0 || activeBar.isLayoutRequested)) {
             activeBar.doOnNextLayout { resolve() }
         } else {
@@ -1015,6 +1132,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
         refreshHomeListeningCapsule()
         binding.bottomNavigationView.menu.findItem(getMenuItemId(realPositions[position])).isChecked = true
         binding.floatingBottomNavigation.select(position, notify = false)
+        binding.liquidDropletIndicator.syncSelectedPage(position)
         if (mainPagerScrollState == ViewPager.SCROLL_STATE_IDLE) {
             bindFloatingBottomBackdropToCurrentPage()
         }
@@ -1037,18 +1155,38 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
 
     private inner class PageChangeCallback : ViewPager.SimpleOnPageChangeListener() {
 
+        override fun onPageScrolled(
+            position: Int,
+            positionOffset: Float,
+            positionOffsetPixels: Int,
+        ) {
+            if (isLiquidDropletMode) {
+                binding.liquidDropletIndicator.onPageScrolled(position, positionOffset)
+            }
+        }
+
         override fun onPageScrollStateChanged(state: Int) {
             mainPagerScrollState = state
+            if (isLiquidDropletMode) {
+                binding.liquidDropletIndicator.onPageScrollStateChanged(
+                    state = state,
+                    currentItem = binding.viewPagerMain.currentItem,
+                )
+            }
             if (state == ViewPager.SCROLL_STATE_IDLE) {
-                bindFloatingBottomBackdropToCurrentPage()
+                if (!isLiquidDropletMode) {
+                    bindFloatingBottomBackdropToCurrentPage()
+                }
                 if (AppConfig.autoHideMainBottomBar && !bottomBarAutoHidden) {
                     scheduleAutoHideBottomBar()
                 }
             } else {
-                // Sample both pages as they move across the viewport.
-                binding.floatingBottomNavigation.setLiquidBackdropSource(
-                    binding.viewPagerMain.parent as View,
-                )
+                if (!isLiquidDropletMode) {
+                    // Sample both pages as they move across the viewport.
+                    binding.floatingBottomNavigation.setLiquidBackdropSource(
+                        binding.viewPagerMain.parent as View,
+                    )
+                }
                 if (AppConfig.autoHideMainBottomBar) {
                     revealActiveBottomBarTemporarily(scheduleHide = false)
                 }

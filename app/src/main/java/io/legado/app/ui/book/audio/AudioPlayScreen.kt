@@ -107,6 +107,7 @@ internal data class AudioPlayerUiState(
     val playMode: AudioPlay.PlayMode = AudioPlay.PlayMode.LIST_END_STOP,
     val canPrevious: Boolean = false,
     val canNext: Boolean = false,
+    val globalFloatingCapsuleEnabled: Boolean = true,
     val motionSettings: ListeningMotionSettings = ListeningMotionSettings(),
     val displaySettings: ReadAloudPlayerDisplaySettings = ReadAloudPlayerDisplaySettings(),
 )
@@ -118,6 +119,7 @@ internal sealed interface AudioPlayerAction {
     data object Timer : AudioPlayerAction
     data object Speed : AudioPlayerAction
     data object SkipCredits : AudioPlayerAction
+    data object ToggleFloatingCapsule : AudioPlayerAction
     data object ChangeSource : AudioPlayerAction
     data object More : AudioPlayerAction
     data object ChangePlayMode : AudioPlayerAction
@@ -483,6 +485,8 @@ private data class AudioQuickAction(
     @param:DrawableRes val iconRes: Int,
     val label: String,
     val action: AudioPlayerAction,
+    val highlighted: Boolean = false,
+    val dimmed: Boolean = false,
 )
 
 @Composable
@@ -508,6 +512,13 @@ private fun AudioQuickActions(
             AudioPlayerAction.SkipCredits,
         ),
         AudioQuickAction(
+            R.drawable.ic_float_window,
+            stringResource(R.string.audio_player_floating_capsule),
+            AudioPlayerAction.ToggleFloatingCapsule,
+            highlighted = state.globalFloatingCapsuleEnabled,
+            dimmed = !state.globalFloatingCapsuleEnabled,
+        ),
+        AudioQuickAction(
             R.drawable.ic_more_horiz,
             stringResource(R.string.more),
             AudioPlayerAction.More,
@@ -521,6 +532,16 @@ private fun AudioQuickActions(
     ) {
         actions.forEach { item ->
             val interactionSource = remember(item.action) { MutableInteractionSource() }
+            val iconTint = when {
+                item.highlighted -> Color(NgTheme.colors.primary)
+                item.dimmed -> Color(NgTheme.colors.onSurface).copy(alpha = 0.38f)
+                else -> Color(NgTheme.colors.onSurface).copy(alpha = 0.78f)
+            }
+            val labelColor = when {
+                item.highlighted -> Color(NgTheme.colors.primary)
+                item.dimmed -> Color(NgTheme.colors.onSurface).copy(alpha = 0.42f)
+                else -> Color(NgTheme.colors.onSurface).copy(alpha = 0.74f)
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -535,7 +556,7 @@ private fun AudioQuickActions(
                 PlayerTranslucentSurface(
                     modifier = Modifier.size(34.dp),
                     shape = CircleShape,
-                    containerAlpha = 0.42f,
+                    containerAlpha = if (item.highlighted) 0.54f else 0.42f,
                     elevation = 2.dp,
                 ) {
                     Box(
@@ -545,7 +566,7 @@ private fun AudioQuickActions(
                         Icon(
                             painter = painterResource(item.iconRes),
                             contentDescription = item.label,
-                            tint = Color(NgTheme.colors.onSurface).copy(alpha = 0.78f),
+                            tint = iconTint,
                             modifier = Modifier.size(21.dp),
                         )
                     }
@@ -553,7 +574,7 @@ private fun AudioQuickActions(
                 Text(
                     text = item.label,
                     modifier = Modifier.padding(top = 5.dp),
-                    color = Color(NgTheme.colors.onSurface).copy(alpha = 0.74f),
+                    color = labelColor,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -43,6 +43,12 @@
 
     </FrameLayout>
 
+    <io.legado.app.ui.main.LiquidDropletSwipeIndicatorView
+        android:id="@+id/liquid_droplet_indicator"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <io.legado.app.ui.main.AiChatButtonView
         android:id="@+id/fab_ai_chat"
         android:layout_width="72dp"

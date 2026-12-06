@@ -40,6 +40,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -88,8 +90,12 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.ui.login.BookWebPageDialog
+import io.legado.app.ui.video.VideoEpisodeGroup
+import io.legado.app.ui.video.VideoEpisodeItem
 import io.legado.app.ui.video.videoEpisodeGroups
+import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isEpub
+import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.menuCapabilities
 import io.legado.app.ui.book.search.SearchResultCard
@@ -162,10 +168,15 @@ internal data class BookInfoUiState(
     val fileDialog: BookInfoFileDialogState? = null,
     val inlineCatalogVisible: Boolean = false,
     val inlineCatalogIsVideo: Boolean = false,
+    val inlineCatalogListStyle: Boolean = false,
     val inlineCatalogLoading: Boolean = false,
     val inlineCatalogError: Boolean = false,
     val inlineChapters: List<BookChapter> = emptyList(),
     val inlineChapterDisplayTitles: Map<String, String> = emptyMap(),
+    val inlineChapterMeta: Map<String, String> = emptyMap(),
+    val inlineCachedUrls: Set<String> = emptySet(),
+    val inlineQueuedUrls: Set<String> = emptySet(),
+    val inlineDownloadingUrls: Set<String> = emptySet(),
     val webBrowserDialogUrl: String? = null,
     val webBrowserDialogSource: BookSource? = null,
 ) {
@@ -270,12 +281,16 @@ internal sealed interface BookInfoUiEvent {
     data object ChangeGroup : BookInfoUiEvent
     data object OpenToc : BookInfoUiEvent
     data object RefreshToc : BookInfoUiEvent
+    data object ToggleInlineCatalogStyle : BookInfoUiEvent
     data class OpenChapter(
         val chapter: BookChapter,
         val volumeIndex: Int,
         val episodeIndex: Int,
     ) : BookInfoUiEvent
     data object CacheBook : BookInfoUiEvent
+    data class EnqueueSelectedChapters(val chapters: List<BookChapter>) : BookInfoUiEvent
+    data object StopCacheDownload : BookInfoUiEvent
+    data class RequestProbeChapters(val chapters: List<BookChapter>) : BookInfoUiEvent
     data object CharacterAi : BookInfoUiEvent
     data object OpenCharacters : BookInfoUiEvent
     data object RefreshOtherWorks : BookInfoUiEvent
@@ -1132,7 +1147,64 @@ internal fun BookInfoIntro(
 }
 
 private const val INLINE_CATALOG_COLLAPSED_LIMIT = 24
+private const val INLINE_CATALOG_LIST_COLLAPSED_LIMIT = 12
 private const val INLINE_CATALOG_SCROLL_THRESHOLD = 120
+private const val INLINE_CATALOG_LIST_SCROLL_THRESHOLD = 40
+
+private fun inlineCatalogGroups(
+    chapters: List<BookChapter>,
+    isVideo: Boolean,
+): List<VideoEpisodeGroup<BookChapter>> {
+    if (isVideo) {
+        return videoEpisodeGroups(
+            chapters = chapters,
+            isVolume = { it.isVolume },
+            isPlayableVolume = { it.url.isNotBlank() && !it.url.startsWith(it.title) },
+        )
+    }
+    val starts = chapters.indices.filter { chapters[it].isVolume }
+    if (starts.isEmpty() || starts.first() == 0) {
+        return videoEpisodeGroups(
+            chapters = chapters,
+            isVolume = { it.isVolume },
+            isPlayableVolume = { it.url.isNotBlank() && !it.url.startsWith(it.title) },
+        )
+    }
+    val result = ArrayList<VideoEpisodeGroup<BookChapter>>(starts.size + 1)
+    result.add(
+        VideoEpisodeGroup(
+            volume = null,
+            items = (0 until starts.first()).mapIndexed { epIdx, chapterIdx ->
+                VideoEpisodeItem(chapters[chapterIdx], 0, epIdx)
+            },
+        )
+    )
+    starts.forEachIndexed { idx, start ->
+        val volumeIndex = idx + 1
+        val volume = chapters[start]
+        val end = starts.getOrNull(idx + 1) ?: chapters.size
+        val items = if (end > start + 1) {
+            (start + 1 until end).map { index ->
+                VideoEpisodeItem(chapters[index], volumeIndex, index - start - 1)
+            }
+        } else if (volume.url.isNotBlank() && !volume.url.startsWith(volume.title)) {
+            listOf(VideoEpisodeItem(volume, volumeIndex, 0))
+        } else {
+            emptyList()
+        }
+        result.add(VideoEpisodeGroup(volume, items))
+    }
+    return result
+}
+
+private enum class InlineChapterCacheState {
+    NONE,
+    CACHED,
+    QUEUED,
+    DOWNLOADING,
+}
+
+private val InlineCachedGreen = Color(0xFF16A34A)
 
 @Composable
 private fun BookInfoInlineCatalogCard(
@@ -1141,26 +1213,55 @@ private fun BookInfoInlineCatalogCard(
     onEvent: (BookInfoUiEvent) -> Unit,
 ) {
     val isVideo = state.inlineCatalogIsVideo
+    val isListStyle = state.inlineCatalogListStyle
     val sectionTitle = if (isVideo) "剧集" else "目录"
-    val unitLabel = if (isVideo) "集" else "话"
-    val groups = remember(state.inlineChapters) {
-        videoEpisodeGroups(
+    val unitLabel = when {
+        isVideo || book.isAudio -> "集"
+        book.isImage -> "话"
+        else -> "章"
+    }
+    val groups = remember(state.inlineChapters, isVideo) {
+        inlineCatalogGroups(
             chapters = state.inlineChapters,
-            isVolume = { it.isVolume },
-            isPlayableVolume = { it.url.isNotBlank() && !it.url.startsWith(it.title) },
+            isVideo = isVideo,
         )
     }
     val hasVolumes = groups.size > 1 || groups.firstOrNull()?.volume != null
-    var selectedVolumeIndex by rememberSaveable(book.bookUrl, groups.size) {
-        mutableIntStateOf(book.durVolumeIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0)))
+    val resolvedVolumeIndex = remember(book.bookUrl, book.durVolumeIndex, book.durChapterIndex, groups, isVideo) {
+        if (groups.isEmpty()) {
+            0
+        } else if (isVideo) {
+            book.durVolumeIndex.coerceIn(0, groups.lastIndex)
+        } else {
+            groups.indexOfFirst { group ->
+                group.items.any { it.chapter.index == book.durChapterIndex }
+            }.takeIf { it >= 0 } ?: book.durVolumeIndex.coerceIn(0, groups.lastIndex)
+        }
     }
-    LaunchedEffect(book.bookUrl, book.durVolumeIndex, groups.size) {
+    var selectedVolumeIndex by rememberSaveable(book.bookUrl, groups.size) {
+        mutableIntStateOf(resolvedVolumeIndex)
+    }
+    LaunchedEffect(book.bookUrl, resolvedVolumeIndex, groups.size) {
         if (groups.isNotEmpty()) {
-            selectedVolumeIndex = book.durVolumeIndex.coerceIn(0, groups.lastIndex)
+            selectedVolumeIndex = resolvedVolumeIndex.coerceIn(0, groups.lastIndex)
         }
     }
     var reversed by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
     var expanded by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
+    var cacheSelectMode by rememberSaveable(book.bookUrl) { mutableStateOf(false) }
+    var selectedUrls by rememberSaveable(book.bookUrl) { mutableStateOf(emptyList<String>()) }
+    var lastTappedIndex by remember(book.bookUrl, selectedVolumeIndex, reversed) {
+        mutableIntStateOf(-1)
+    }
+    val selectedSet = remember(selectedUrls) { selectedUrls.toSet() }
+
+    val canSelectCache = state.showCache && (state.cache.enabled || state.cache.running)
+    LaunchedEffect(canSelectCache) {
+        if (!canSelectCache && cacheSelectMode) {
+            cacheSelectMode = false
+            selectedUrls = emptyList()
+        }
+    }
 
     val activeGroup = groups.getOrNull(selectedVolumeIndex) ?: groups.firstOrNull()
     val rawItems = activeGroup?.items.orEmpty()
@@ -1177,11 +1278,69 @@ private fun BookInfoInlineCatalogCard(
             else -> 2
         }
     }
+    val collapsedLimit = if (isListStyle) {
+        INLINE_CATALOG_LIST_COLLAPSED_LIMIT
+    } else {
+        INLINE_CATALOG_COLLAPSED_LIMIT
+    }
+    val visibleItems = remember(displayItems, expanded, collapsedLimit) {
+        if (expanded || displayItems.size <= collapsedLimit) {
+            displayItems
+        } else {
+            displayItems.take(collapsedLimit)
+        }
+    }
+
+    val unprobedVisible = remember(visibleItems, state.inlineChapterMeta, state.inlineCatalogLoading) {
+        if (state.inlineCatalogLoading) {
+            emptyList()
+        } else {
+            visibleItems.map { it.chapter }
+                .filter { it.url.isNotBlank() && it.url !in state.inlineChapterMeta }
+                .take(16)
+        }
+    }
+    LaunchedEffect(book.bookUrl, unprobedVisible.map { it.url }) {
+        if (unprobedVisible.isNotEmpty()) {
+            onEvent(BookInfoUiEvent.RequestProbeChapters(unprobedVisible))
+        }
+    }
+
     val primary = Color(NgTheme.colors.primary)
     val primaryText = colorResource(R.color.primaryText)
     val summaryText = colorResource(R.color.tv_text_summary)
     val cellBg = colorResource(R.color.ng_surface_card)
     val cellBorder = colorResource(R.color.ng_settings_item_stroke)
+
+    fun toggleSelectItem(chapterUrl: String, displayIdx: Int) {
+        val next = LinkedHashSet(selectedUrls)
+        if (!next.add(chapterUrl)) {
+            next.remove(chapterUrl)
+        } else {
+            lastTappedIndex = displayIdx
+        }
+        selectedUrls = next.toList()
+    }
+
+    fun rangeSelectTo(displayIdx: Int) {
+        if (displayIdx !in displayItems.indices) return
+        val anchor = lastTappedIndex.takeIf { it in displayItems.indices } ?: displayIdx
+        val start = minOf(anchor, displayIdx)
+        val end = maxOf(anchor, displayIdx)
+        val next = LinkedHashSet(selectedUrls)
+        for (i in start..end) {
+            next.add(displayItems[i].chapter.url)
+        }
+        lastTappedIndex = displayIdx
+        selectedUrls = next.toList()
+    }
+
+    fun resolveCacheState(chapterUrl: String): InlineChapterCacheState = when {
+        chapterUrl in state.inlineDownloadingUrls -> InlineChapterCacheState.DOWNLOADING
+        chapterUrl in state.inlineQueuedUrls -> InlineChapterCacheState.QUEUED
+        !book.isLocal && chapterUrl in state.inlineCachedUrls -> InlineChapterCacheState.CACHED
+        else -> InlineChapterCacheState.NONE
+    }
 
     BookInfoCard(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -1219,11 +1378,20 @@ private fun BookInfoInlineCatalogCard(
             if (state.showCache) {
                 BookInfoInlineCacheChip(
                     cache = state.cache,
+                    selectMode = cacheSelectMode,
+                    enabled = canSelectCache || cacheSelectMode,
                     primary = primary,
                     summaryText = summaryText,
                     cellBg = cellBg,
                     cellBorder = cellBorder,
-                    onClick = { onEvent(BookInfoUiEvent.CacheBook) },
+                    onClick = {
+                        val nextMode = !cacheSelectMode
+                        cacheSelectMode = nextMode
+                        if (!nextMode) {
+                            selectedUrls = emptyList()
+                            lastTappedIndex = -1
+                        }
+                    },
                 )
             }
             if (totalCount > 1) {
@@ -1237,13 +1405,24 @@ private fun BookInfoInlineCatalogCard(
                     fontSize = 13.sp,
                 )
             }
-            if (state.showToc) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onEvent(BookInfoUiEvent.ToggleInlineCatalogStyle) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (isListStyle) R.drawable.ic_chapter_list else R.drawable.ic_grid_menu
+                    ),
+                    contentDescription = if (isListStyle) "列表样式" else "默认样式",
+                    tint = primary,
+                    modifier = Modifier.size(14.dp),
+                )
                 Text(
-                    text = "全部",
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onEvent(BookInfoUiEvent.OpenToc) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    text = if (isListStyle) "列表" else "默认",
                     color = primary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
@@ -1253,17 +1432,87 @@ private fun BookInfoInlineCatalogCard(
 
         if (state.showCache && !state.cache.customLabel.isNullOrBlank()) {
             Spacer(Modifier.height(8.dp))
-            BookInfoCacheProgress(
-                cache = state.cache,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (state.cache.enabled) {
-                            Modifier.clickable { onEvent(BookInfoUiEvent.CacheBook) }
-                        } else {
-                            Modifier
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BookInfoCacheProgress(
+                    cache = state.cache,
+                    modifier = Modifier.weight(1f),
+                )
+                if (state.cache.running) {
+                    Text(
+                        text = "停止",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onEvent(BookInfoUiEvent.StopCacheDownload) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = Color(0xFFDC2626),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        if (cacheSelectMode && displayItems.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            BookInfoInlineCacheSelectionBar(
+                selectedCount = selectedSet.size,
+                unitLabel = unitLabel,
+                allSelected = displayItems.all { it.chapter.url in selectedSet },
+                running = state.cache.running,
+                primary = primary,
+                summaryText = summaryText,
+                cellBg = cellBg,
+                cellBorder = cellBorder,
+                onSelectUncached = {
+                    val uncachedUrls = displayItems
+                        .map { it.chapter.url }
+                        .filter { url ->
+                            url !in state.inlineCachedUrls &&
+                                url !in state.inlineQueuedUrls &&
+                                url !in state.inlineDownloadingUrls
                         }
-                    ),
+                    selectedUrls = if (uncachedUrls.isNotEmpty() && uncachedUrls.all { it in selectedSet }) {
+                        emptyList()
+                    } else {
+                        uncachedUrls
+                    }
+                },
+                onSelectFromCurrent = {
+                    val fromCurrent = rawItems
+                        .filter { it.chapter.index >= book.durChapterIndex }
+                        .map { it.chapter.url }
+                        .filter { url ->
+                            url !in state.inlineCachedUrls &&
+                                url !in state.inlineQueuedUrls &&
+                                url !in state.inlineDownloadingUrls
+                        }
+                        .ifEmpty {
+                            rawItems.filter { it.chapter.index >= book.durChapterIndex }.map { it.chapter.url }
+                        }
+                    selectedUrls = fromCurrent
+                },
+                onToggleAll = {
+                    val allUrls = displayItems.map { it.chapter.url }
+                    selectedUrls = if (allUrls.all { it in selectedSet }) emptyList() else allUrls
+                },
+                onStopDownload = { onEvent(BookInfoUiEvent.StopCacheDownload) },
+                onEnqueue = {
+                    val orderedChapters = state.inlineChapters
+                        .filter { !it.isVolume && it.url in selectedSet }
+                        .ifEmpty {
+                            rawItems.map { it.chapter }.filter { it.url in selectedSet }
+                        }
+                    if (orderedChapters.isNotEmpty()) {
+                        onEvent(BookInfoUiEvent.EnqueueSelectedChapters(orderedChapters))
+                        selectedUrls = emptyList()
+                        lastTappedIndex = -1
+                        cacheSelectMode = false
+                    }
+                },
             )
         }
 
@@ -1276,7 +1525,11 @@ private fun BookInfoInlineCatalogCard(
                 itemsIndexed(groups, key = { idx, g -> "${idx}_${g.volume?.url.orEmpty()}" }) { idx, group ->
                     val volTitle = group.volume?.let { vol ->
                         state.inlineChapterDisplayTitles[vol.title] ?: vol.title
-                    }?.takeIf { it.isNotBlank() } ?: "线路 ${idx + 1}"
+                    }?.takeIf { it.isNotBlank() } ?: when {
+                        isVideo -> "线路 ${idx + 1}"
+                        group.volume == null -> "序章"
+                        else -> "分卷 ${idx + 1}"
+                    }
                     val selected = idx == selectedVolumeIndex
                     Box(
                         modifier = Modifier
@@ -1351,11 +1604,6 @@ private fun BookInfoInlineCatalogCard(
             }
 
             else -> {
-                val visibleItems = if (expanded || displayItems.size <= INLINE_CATALOG_COLLAPSED_LIMIT) {
-                    displayItems
-                } else {
-                    displayItems.take(INLINE_CATALOG_COLLAPSED_LIMIT)
-                }
                 val isItemActive: (BookChapter, Int, Int) -> Boolean = { chapter, volIdx, epIdx ->
                     if (isVideo && hasVolumes) {
                         volIdx == book.durVolumeIndex && epIdx == book.chapterInVolumeIndex
@@ -1364,7 +1612,94 @@ private fun BookInfoInlineCatalogCard(
                     }
                 }
 
-                if (expanded && visibleItems.size > INLINE_CATALOG_SCROLL_THRESHOLD) {
+                if (isListStyle) {
+                    if (expanded && visibleItems.size > INLINE_CATALOG_LIST_SCROLL_THRESHOLD) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            itemsIndexed(
+                                items = visibleItems,
+                                key = { _, it -> "${it.volumeIndex}_${it.episodeIndex}_${it.chapter.index}_${it.chapter.url}" },
+                            ) { visIdx, item ->
+                                val title = state.inlineChapterDisplayTitles[item.chapter.title] ?: item.chapter.title
+                                BookInfoInlineCatalogListItem(
+                                    title = title,
+                                    metaText = state.inlineChapterMeta[item.chapter.url],
+                                    cacheState = resolveCacheState(item.chapter.url),
+                                    selectMode = cacheSelectMode,
+                                    selected = item.chapter.url in selectedSet,
+                                    active = isItemActive(item.chapter, item.volumeIndex, item.episodeIndex),
+                                    primary = primary,
+                                    primaryText = primaryText,
+                                    summaryText = summaryText,
+                                    cellBg = cellBg,
+                                    cellBorder = cellBorder,
+                                    onClick = {
+                                        if (cacheSelectMode) {
+                                            toggleSelectItem(item.chapter.url, visIdx)
+                                        } else {
+                                            onEvent(
+                                                BookInfoUiEvent.OpenChapter(
+                                                    chapter = item.chapter,
+                                                    volumeIndex = item.volumeIndex,
+                                                    episodeIndex = item.episodeIndex,
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onLongClick = if (cacheSelectMode) {
+                                        { rangeSelectTo(visIdx) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            visibleItems.forEachIndexed { visIdx, item ->
+                                val title = state.inlineChapterDisplayTitles[item.chapter.title] ?: item.chapter.title
+                                BookInfoInlineCatalogListItem(
+                                    title = title,
+                                    metaText = state.inlineChapterMeta[item.chapter.url],
+                                    cacheState = resolveCacheState(item.chapter.url),
+                                    selectMode = cacheSelectMode,
+                                    selected = item.chapter.url in selectedSet,
+                                    active = isItemActive(item.chapter, item.volumeIndex, item.episodeIndex),
+                                    primary = primary,
+                                    primaryText = primaryText,
+                                    summaryText = summaryText,
+                                    cellBg = cellBg,
+                                    cellBorder = cellBorder,
+                                    onClick = {
+                                        if (cacheSelectMode) {
+                                            toggleSelectItem(item.chapter.url, visIdx)
+                                        } else {
+                                            onEvent(
+                                                BookInfoUiEvent.OpenChapter(
+                                                    chapter = item.chapter,
+                                                    volumeIndex = item.volumeIndex,
+                                                    episodeIndex = item.episodeIndex,
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onLongClick = if (cacheSelectMode) {
+                                        { rangeSelectTo(visIdx) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else if (expanded && visibleItems.size > INLINE_CATALOG_SCROLL_THRESHOLD) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         modifier = Modifier
@@ -1373,32 +1708,48 @@ private fun BookInfoInlineCatalogCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        gridItems(
+                        gridItemsIndexed(
                             items = visibleItems,
-                            key = { "${it.volumeIndex}_${it.episodeIndex}_${it.chapter.index}_${it.chapter.url}" },
-                        ) { item ->
+                            key = { _, it -> "${it.volumeIndex}_${it.episodeIndex}_${it.chapter.index}_${it.chapter.url}" },
+                        ) { visIdx, item ->
                             val title = state.inlineChapterDisplayTitles[item.chapter.title] ?: item.chapter.title
                             BookInfoInlineCatalogChip(
                                 title = title,
+                                metaText = state.inlineChapterMeta[item.chapter.url],
+                                cacheState = resolveCacheState(item.chapter.url),
+                                selectMode = cacheSelectMode,
+                                selected = item.chapter.url in selectedSet,
                                 active = isItemActive(item.chapter, item.volumeIndex, item.episodeIndex),
                                 primary = primary,
                                 primaryText = primaryText,
+                                summaryText = summaryText,
                                 cellBg = cellBg,
                                 cellBorder = cellBorder,
                                 onClick = {
-                                    onEvent(
-                                        BookInfoUiEvent.OpenChapter(
-                                            chapter = item.chapter,
-                                            volumeIndex = item.volumeIndex,
-                                            episodeIndex = item.episodeIndex,
+                                    if (cacheSelectMode) {
+                                        toggleSelectItem(item.chapter.url, visIdx)
+                                    } else {
+                                        onEvent(
+                                            BookInfoUiEvent.OpenChapter(
+                                                chapter = item.chapter,
+                                                volumeIndex = item.volumeIndex,
+                                                episodeIndex = item.episodeIndex,
+                                            )
                                         )
-                                    )
+                                    }
+                                },
+                                onLongClick = if (cacheSelectMode) {
+                                    { rangeSelectTo(visIdx) }
+                                } else {
+                                    null
                                 },
                             )
                         }
                     }
                 } else {
-                    val rows = remember(visibleItems, columns) { visibleItems.chunked(columns) }
+                    val rows = remember(visibleItems, columns) {
+                        visibleItems.mapIndexed { idx, it -> idx to it }.chunked(columns)
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1408,24 +1759,38 @@ private fun BookInfoInlineCatalogCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                rowItems.forEach { item ->
+                                rowItems.forEach { (visIdx, item) ->
                                     val title = state.inlineChapterDisplayTitles[item.chapter.title] ?: item.chapter.title
                                     BookInfoInlineCatalogChip(
                                         title = title,
+                                        metaText = state.inlineChapterMeta[item.chapter.url],
+                                        cacheState = resolveCacheState(item.chapter.url),
+                                        selectMode = cacheSelectMode,
+                                        selected = item.chapter.url in selectedSet,
                                         active = isItemActive(item.chapter, item.volumeIndex, item.episodeIndex),
                                         primary = primary,
                                         primaryText = primaryText,
+                                        summaryText = summaryText,
                                         cellBg = cellBg,
                                         cellBorder = cellBorder,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
-                                            onEvent(
-                                                BookInfoUiEvent.OpenChapter(
-                                                    chapter = item.chapter,
-                                                    volumeIndex = item.volumeIndex,
-                                                    episodeIndex = item.episodeIndex,
+                                            if (cacheSelectMode) {
+                                                toggleSelectItem(item.chapter.url, visIdx)
+                                            } else {
+                                                onEvent(
+                                                    BookInfoUiEvent.OpenChapter(
+                                                        chapter = item.chapter,
+                                                        volumeIndex = item.volumeIndex,
+                                                        episodeIndex = item.episodeIndex,
+                                                    )
                                                 )
-                                            )
+                                            }
+                                        },
+                                        onLongClick = if (cacheSelectMode) {
+                                            { rangeSelectTo(visIdx) }
+                                        } else {
+                                            null
                                         },
                                     )
                                 }
@@ -1437,7 +1802,7 @@ private fun BookInfoInlineCatalogCard(
                     }
                 }
 
-                if (displayItems.size > INLINE_CATALOG_COLLAPSED_LIMIT) {
+                if (displayItems.size > collapsedLimit) {
                     Spacer(Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
@@ -1463,8 +1828,134 @@ private fun BookInfoInlineCatalogCard(
 }
 
 @Composable
+private fun BookInfoInlineCacheSelectionBar(
+    selectedCount: Int,
+    unitLabel: String,
+    allSelected: Boolean,
+    running: Boolean,
+    primary: Color,
+    summaryText: Color,
+    cellBg: Color,
+    cellBorder: Color,
+    onSelectUncached: () -> Unit,
+    onSelectFromCurrent: () -> Unit,
+    onToggleAll: () -> Unit,
+    onStopDownload: () -> Unit,
+    onEnqueue: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(cellBg)
+            .border(0.8.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (selectedCount == 1) {
+                    "已选 1 $unitLabel · 长按另一项可连选区间"
+                } else {
+                    "点选要缓存的${unitLabel}（已选 $selectedCount $unitLabel）"
+                },
+                modifier = Modifier.weight(1f),
+                color = summaryText,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (running) {
+                Text(
+                    text = "停止下载",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onStopDownload)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = Color(0xFFDC2626),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            BookInfoMiniActionPill(
+                text = "未缓存",
+                color = summaryText,
+                borderColor = cellBorder,
+                onClick = onSelectUncached,
+            )
+            BookInfoMiniActionPill(
+                text = "从当前起",
+                color = summaryText,
+                borderColor = cellBorder,
+                onClick = onSelectFromCurrent,
+            )
+            BookInfoMiniActionPill(
+                text = if (allSelected) "取消全选" else "全选",
+                color = summaryText,
+                borderColor = cellBorder,
+                onClick = onToggleAll,
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selectedCount > 0) primary else primary.copy(alpha = 0.35f))
+                    .clickable(enabled = selectedCount > 0, onClick = onEnqueue)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (selectedCount > 0) "加入下载 ($selectedCount)" else "加入下载",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookInfoMiniActionPill(
+    text: String,
+    color: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .border(0.8.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 11.5.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun BookInfoInlineCacheChip(
     cache: BookInfoCacheUiState,
+    selectMode: Boolean,
+    enabled: Boolean,
     primary: Color,
     summaryText: Color,
     cellBg: Color,
@@ -1476,16 +1967,23 @@ private fun BookInfoInlineCacheChip(
     } else {
         0f
     }
-    val label = if (cache.total > 0) "${cache.cached}/${cache.total}" else "缓存"
-    val stateAlpha = if (cache.enabled) 1f else 0.45f
-    val contentTint = if (cache.running) primary else summaryText.copy(alpha = summaryText.alpha * stateAlpha)
+    val label = when {
+        selectMode -> "缓存 · 开"
+        cache.total > 0 -> "缓存 ${cache.cached}/${cache.total}"
+        else -> "缓存"
+    }
+    val stateAlpha = if (enabled) 1f else 0.45f
+    val contentTint = when {
+        selectMode || cache.running -> primary
+        else -> summaryText.copy(alpha = summaryText.alpha * stateAlpha)
+    }
     Box(
         modifier = Modifier
             .height(26.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(cellBg)
+            .background(if (selectMode) primary.copy(alpha = 0.16f) else cellBg)
             .drawBehind {
-                if (progress > 0f) {
+                if (!selectMode && progress > 0f) {
                     drawRect(
                         color = primary.copy(alpha = 0.22f),
                         size = Size(size.width * progress, size.height),
@@ -1493,11 +1991,11 @@ private fun BookInfoInlineCacheChip(
                 }
             }
             .border(
-                width = 0.8.dp,
-                color = if (cache.running) primary else cellBorder,
+                width = if (selectMode || cache.running) 1.dp else 0.8.dp,
+                color = if (selectMode || cache.running) primary else cellBorder,
                 shape = RoundedCornerShape(999.dp),
             )
-            .clickable(enabled = cache.enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -1507,9 +2005,7 @@ private fun BookInfoInlineCacheChip(
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Icon(
-                painter = painterResource(
-                    if (cache.running) R.drawable.ic_baseline_close else R.drawable.ic_download_line
-                ),
+                painter = painterResource(R.drawable.ic_download_line),
                 contentDescription = stringResource(R.string.book_cache),
                 tint = contentTint,
                 modifier = Modifier.size(14.dp),
@@ -1518,7 +2014,7 @@ private fun BookInfoInlineCacheChip(
                 text = label,
                 color = contentTint,
                 fontSize = 11.5.sp,
-                fontWeight = if (cache.running) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (selectMode || cache.running) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
             )
         }
@@ -1528,38 +2024,224 @@ private fun BookInfoInlineCacheChip(
 @Composable
 private fun BookInfoInlineCatalogChip(
     title: String,
+    metaText: String?,
+    cacheState: InlineChapterCacheState,
+    selectMode: Boolean,
+    selected: Boolean,
     active: Boolean,
     primary: Color,
     primaryText: Color,
+    summaryText: Color,
     cellBg: Color,
     cellBorder: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val stateLabel = when (cacheState) {
+        InlineChapterCacheState.DOWNLOADING -> "下载中"
+        InlineChapterCacheState.QUEUED -> "队列中"
+        InlineChapterCacheState.CACHED -> "已缓存"
+        InlineChapterCacheState.NONE -> null
+    }
+    val subLine = remember(metaText, stateLabel) {
+        listOfNotNull(metaText?.takeIf { it.isNotBlank() }, stateLabel)
+            .joinToString(" · ")
+            .takeIf { it.isNotBlank() }
+    }
+    val subColor = when (cacheState) {
+        InlineChapterCacheState.DOWNLOADING,
+        InlineChapterCacheState.QUEUED -> primary
+        InlineChapterCacheState.CACHED -> InlineCachedGreen
+        InlineChapterCacheState.NONE -> summaryText
+    }
+    val bgColor = when {
+        selectMode && selected -> primary.copy(alpha = 0.18f)
+        active -> primary.copy(alpha = 0.14f)
+        else -> cellBg
+    }
+    val strokeColor = when {
+        selectMode && selected -> primary
+        active -> primary
+        cacheState == InlineChapterCacheState.DOWNLOADING -> primary.copy(alpha = 0.7f)
+        cacheState == InlineChapterCacheState.CACHED -> InlineCachedGreen.copy(alpha = 0.45f)
+        else -> cellBorder
+    }
+
     Box(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = if (subLine != null) 46.dp else 38.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) primary.copy(alpha = 0.14f) else cellBg)
+            .background(bgColor)
             .border(
-                width = if (active) 1.dp else 0.8.dp,
-                color = if (active) primary else cellBorder,
+                width = if ((selectMode && selected) || active) 1.1.dp else 0.8.dp,
+                color = strokeColor,
                 shape = RoundedCornerShape(8.dp),
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = if ((selectMode && selected) || active) primary else primaryText,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = if ((selectMode && selected) || active) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            if (subLine != null) {
+                Text(
+                    text = subLine,
+                    color = subColor,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        if (selectMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) primary else Color.Transparent)
+                    .border(1.dp, if (selected) primary else summaryText.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookInfoInlineCatalogListItem(
+    title: String,
+    metaText: String?,
+    cacheState: InlineChapterCacheState,
+    selectMode: Boolean,
+    selected: Boolean,
+    active: Boolean,
+    primary: Color,
+    primaryText: Color,
+    summaryText: Color,
+    cellBg: Color,
+    cellBorder: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val bgColor = when {
+        selectMode && selected -> primary.copy(alpha = 0.18f)
+        active -> primary.copy(alpha = 0.14f)
+        else -> cellBg
+    }
+    val strokeColor = when {
+        selectMode && selected -> primary
+        active -> primary
+        cacheState == InlineChapterCacheState.DOWNLOADING -> primary.copy(alpha = 0.7f)
+        cacheState == InlineChapterCacheState.CACHED -> InlineCachedGreen.copy(alpha = 0.45f)
+        else -> cellBorder
+    }
+    val stateLabel = when (cacheState) {
+        InlineChapterCacheState.DOWNLOADING -> "下载中"
+        InlineChapterCacheState.QUEUED -> "队列中"
+        InlineChapterCacheState.CACHED -> "已缓存"
+        InlineChapterCacheState.NONE -> null
+    }
+    val stateColor = when (cacheState) {
+        InlineChapterCacheState.DOWNLOADING,
+        InlineChapterCacheState.QUEUED -> primary
+        InlineChapterCacheState.CACHED -> InlineCachedGreen
+        InlineChapterCacheState.NONE -> summaryText
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .border(
+                width = if ((selectMode && selected) || active) 1.1.dp else 0.8.dp,
+                color = strokeColor,
+                shape = RoundedCornerShape(8.dp),
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (selectMode) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) primary else Color.Transparent)
+                    .border(1.2.dp, if (selected) primary else summaryText.copy(alpha = 0.5f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+        }
         Text(
             text = title,
-            color = if (active) primary else primaryText,
-            fontSize = 12.5.sp,
-            lineHeight = 16.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+            color = if ((selectMode && selected) || active) primary else primaryText,
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = if ((selectMode && selected) || active) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+            textAlign = TextAlign.Start,
         )
+        if (!metaText.isNullOrBlank()) {
+            Text(
+                text = metaText,
+                color = if (active) primary else summaryText,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+            )
+        }
+        if (stateLabel != null) {
+            Text(
+                text = stateLabel,
+                color = stateColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 

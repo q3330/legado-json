@@ -2477,6 +2477,17 @@ class ReadBookActivity : BaseReadBookActivity(),
         if (startReadAloud) {
             intent.removeExtra("readAloud")
             ReadBook.readAloud()
+        } else if (BaseReadAloudService.isPlay() && !pageChanged &&
+            BaseReadAloudService.activeBookUrl == ReadBook.book?.bookUrl
+        ) {
+            ReadBook.curTextChapter?.let { textChapter ->
+                val chapterStart = ReadBook.durChapterPos
+                val pageIndex = ReadBook.durPageIndex
+                val aloudSpanStart = chapterStart - textChapter.getReadLength(pageIndex)
+                textChapter.getPage(pageIndex)?.upPageAloudSpan(aloudSpanStart)
+                binding.readView.followReadAloud(chapterStart)
+                upContent()
+            }
         }
         loadStates = true
         resourceFontReady = true

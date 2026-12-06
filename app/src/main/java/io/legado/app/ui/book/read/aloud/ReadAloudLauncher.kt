@@ -62,8 +62,10 @@ object ReadAloudLauncher {
 
     private suspend fun initReadLayout(context: Context, book: Book) = withContext(Main) {
         ReadBook.upReadBookConfig(book)
-        val metrics = context.resources.displayMetrics
-        ChapterProvider.upViewSize(metrics.widthPixels, metrics.heightPixels)
+        if (!ChapterProvider.hasValidViewSize()) {
+            val metrics = context.resources.displayMetrics
+            ChapterProvider.upViewSize(metrics.widthPixels, metrics.heightPixels)
+        }
         ChapterProvider.upStyle()
     }
 

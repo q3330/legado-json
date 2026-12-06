@@ -8,7 +8,6 @@ import android.app.Activity
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.Animatable
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -64,6 +63,7 @@ object ReadAloudMiniPlayer {
         var expandedX: Float? = null,
         var y: Float? = null,
         var collapsed: Boolean = false,
+        var compact: Boolean = false,
     )
 
     private const val TAG_ID = R.id.read_aloud_mini_player
@@ -74,10 +74,16 @@ object ReadAloudMiniPlayer {
     private const val COVER_REVEAL_DURATION = 200L
     private const val DOCK_ANIMATION_DURATION = 720L
     private const val EXPAND_ANIMATION_DURATION = 220L
-    private const val AUTO_DOCK_DELAY = 420L
+    private const val COMPACT_ANIMATION_DURATION = 240L
+    private const val AUTO_COMPACT_INITIAL_DELAY = 1800L
+    private const val AUTO_COMPACT_INTERACTION_DELAY = 3500L
     private const val DOCK_TRIGGER_DISTANCE_DP = 12
     private const val EXPANDED_EDGE_INSET_DP = 20
     private const val DOCK_OVERSHOOT_DP = 4
+    private const val CAPSULE_EXPANDED_PADDING_START_DP = 5
+    private const val CAPSULE_EXPANDED_PADDING_VERTICAL_DP = 5
+    private const val CAPSULE_EXPANDED_PADDING_END_DP = 9
+    private const val CAPSULE_COMPACT_PADDING_DP = 4
     private const val EDGE_TOUCH_WIDTH_DP = 40
     private const val EDGE_HANDLE_HEIGHT_DP = 52
     private const val EDGE_BUTTON_WIDTH_DP = 20
@@ -85,6 +91,7 @@ object ReadAloudMiniPlayer {
     private const val EDGE_BUTTON_HIDDEN_DP = 8
     private const val EDGE_HANDLE_TAG = "read_aloud_mini_edge_handle"
     private const val EDGE_BUTTON_TAG = "read_aloud_mini_edge_button"
+    private const val CONTROLS_CONTAINER_TAG = "read_aloud_mini_controls"
     private val coverAnimators = WeakHashMap<ImageView, ObjectAnimator>()
     private val coverRevealAnimators = WeakHashMap<ImageView, ValueAnimator>()
     private val preparationAnimators = WeakHashMap<View, ValueAnimator>()
@@ -96,17 +103,16 @@ object ReadAloudMiniPlayer {
     private val coverLoadKeys = WeakHashMap<ImageView, String>()
     private val preloadedCoverKeys = WeakHashMap<Activity, String>()
     private val collapsedStates = WeakHashMap<View, Boolean>()
-    private val autoDockRunnables = WeakHashMap<View, Runnable>()
+    private val compactStates = WeakHashMap<View, Boolean>()
+    private val compactAnimators = WeakHashMap<View, ValueAnimator>()
+    private val autoCompactRunnables = WeakHashMap<View, Runnable>()
     private val preparationInterpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
     private val coverRevealInterpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
     private val edgeSnapInterpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
     private val dockInterpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
-    private var savedX: Float? = null
-    private var savedY: Float? = null
     private val readerDockState = DockState()
-    private val bookshelfDockState = DockState(collapsed = true)
-    private var readerAutoDockPending = false
-    private var bookshelfAutoDockPending = false
+    private val globalDockState = DockState()
+    private var readerStartPending = false
     private var preferredMainPlayback: ListeningPlayback? = null
     private val mainPlaybackChanges = MutableStateFlow(0L)
     internal val mainPlaybackUpdates = mainPlaybackChanges.asStateFlow()
@@ -117,9 +123,6 @@ object ReadAloudMiniPlayer {
             return
         }
         val view = getOrCreateView(activity) ?: return
-        if (activity is MainActivity) {
-            prepareBookshelfAutoDock(view)
-        }
         refresh(activity)
         restorePosition(activity, view)
         view.bringToFront()
@@ -129,13 +132,17 @@ object ReadAloudMiniPlayer {
     fun showStarting(activity: Activity) {
         if (!shouldShowOn(activity)) return
         val view = getOrCreateView(activity) ?: return
+        val state = dockState(activity)
+        cancelAutoCompact(view)
+        compactAnimators.remove(view)?.cancel()
+        state.collapsed = false
+        state.compact = false
         if (activity is ReadBookActivity) {
-            cancelAutoDock(view)
-            readerDockState.collapsed = false
-            readerAutoDockPending = true
-            collapsedStates[view] = false
-            updateCollapsedContent(view, collapsed = false)
+            readerStartPending = true
         }
+        collapsedStates[view] = false
+        updateCollapsedContent(view, collapsed = false)
+        applyCompactImmediate(view, compact = false)
         launchPendingStates[view] = true
         view.isVisible = true
         render(
@@ -192,13 +199,12 @@ object ReadAloudMiniPlayer {
         val play = view.findViewById<ImageButton>(R.id.btn_read_aloud_mini_play)
         val status = view.findViewById<TextView>(R.id.tv_read_aloud_mini_status)
         if (!view.isVisible) {
-            cancelAutoDock(view)
+            cancelAutoCompact(view)
+            compactAnimators.remove(view)?.cancel()
             if (playback == null) {
-                readerAutoDockPending = false
-                if (activity is MainActivity && !bookshelfAutoDockPending) {
-                    prepareBookshelfAutoDock(view)
-                    restorePosition(activity, view)
-                }
+                readerStartPending = false
+                readerDockState.compact = false
+                globalDockState.compact = false
             }
             resetPreparationState(view, status)
             stopCoverRotation(cover)
@@ -207,13 +213,23 @@ object ReadAloudMiniPlayer {
             return
         }
         val waitingForFirstPlayback = activity is ReadBookActivity &&
-                readerAutoDockPending &&
+                readerStartPending &&
                 !BaseReadAloudService.isActualPlaybackConfirmed()
+        if (activity is ReadBookActivity && BaseReadAloudService.isActualPlaybackConfirmed()) {
+            readerStartPending = false
+        }
         val renderedPlayback = playback ?: ListeningPlayback.READ_ALOUD
         val preparing = renderedPlayback == ListeningPlayback.READ_ALOUD &&
             (launchPending || BaseReadAloudService.isPreparing() || waitingForFirstPlayback)
+        if (preparing && compactStates[view] == true && collapsedStates[view] != true) {
+            expandFromCompact(activity, view, scheduleAutoCompact = false)
+        }
         render(activity, view, renderedPlayback, preparing = preparing)
-        scheduleAutoDockIfNeeded(activity, view)
+        if (preparing) {
+            cancelAutoCompact(view)
+        } else {
+            scheduleAutoCompactIfNeeded(activity, view, AUTO_COMPACT_INITIAL_DELAY)
+        }
     }
 
     private fun render(
@@ -243,6 +259,8 @@ object ReadAloudMiniPlayer {
             host = capsuleHost(activity),
             showOnMain = AppConfig.showListeningCapsuleOnMain,
             suppressOnMain = false,
+            showGlobalCapsule = AppConfig.showGlobalListeningCapsule,
+            readAloudRunning = BaseReadAloudService.isRun,
             audioRunning = AudioPlayService.isRun,
         )
     }
@@ -273,7 +291,12 @@ object ReadAloudMiniPlayer {
                 active = true,
             )
         }
-        refresh(activity)
+        val content = activity.findViewById<FrameLayout>(android.R.id.content)
+        if (shouldShowOn(activity) && content?.findViewById<View>(TAG_ID) == null) {
+            attach(activity)
+        } else {
+            refresh(activity)
+        }
     }
 
     fun onAudioStateChanged(activity: Activity, state: Int) {
@@ -303,6 +326,7 @@ object ReadAloudMiniPlayer {
     private fun capsuleHost(activity: Activity): ListeningCapsuleHost {
         return when (activity) {
             is AudioPlayActivity -> ListeningCapsuleHost.AUDIO_PLAYER
+            is ReadAloudPlayerActivity -> ListeningCapsuleHost.READ_ALOUD_PLAYER
             is ReadBookActivity -> ListeningCapsuleHost.READER
             is MainActivity -> ListeningCapsuleHost.MAIN
             else -> ListeningCapsuleHost.OTHER
@@ -321,18 +345,20 @@ object ReadAloudMiniPlayer {
             audioRunning = AudioPlayService.isRun,
             audioPlaying = AudioPlay.status == Status.PLAY,
             preferred = preferredMainPlayback,
+            showOnMain = AppConfig.showListeningCapsuleOnMain,
+            suppressOnMain = false,
+            showGlobalCapsule = AppConfig.showGlobalListeningCapsule,
         )
     }
 
-    private fun dockState(activity: Activity): DockState? {
+    private fun dockState(activity: Activity): DockState {
         return when (activity) {
             is ReadBookActivity -> readerDockState
-            is MainActivity -> bookshelfDockState
-            else -> null
+            else -> globalDockState
         }
     }
 
-    private fun supportsEdgeDock(activity: Activity): Boolean = dockState(activity) != null
+    private fun supportsEdgeDock(@Suppress("UNUSED_PARAMETER") activity: Activity): Boolean = true
 
     fun detach(activity: Activity) {
         val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
@@ -343,7 +369,9 @@ object ReadAloudMiniPlayer {
             preparationVisualStates.remove(it)
             preparationStates.remove(it)
             launchPendingStates.remove(it)
-            cancelAutoDock(it)
+            cancelAutoCompact(it)
+            compactAnimators.remove(it)?.cancel()
+            compactStates.remove(it)
             it.findViewById<ImageView>(R.id.iv_read_aloud_mini_cover)?.let { cover ->
                 coverLoadKeys.remove(cover)
                 coverRevealAnimators.remove(cover)?.cancel()
@@ -395,12 +423,21 @@ object ReadAloudMiniPlayer {
                 capsuleBackground(activity.accentColor)
             }
             elevation = 2.dpToPx().toFloat()
-            setPadding(5.dpToPx(), 5.dpToPx(), 9.dpToPx(), 5.dpToPx())
+            setPadding(
+                CAPSULE_EXPANDED_PADDING_START_DP.dpToPx(),
+                CAPSULE_EXPANDED_PADDING_VERTICAL_DP.dpToPx(),
+                CAPSULE_EXPANDED_PADDING_END_DP.dpToPx(),
+                CAPSULE_EXPANDED_PADDING_VERTICAL_DP.dpToPx(),
+            )
             isClickable = true
             isFocusable = true
         }
         installDragTouch(activity, capsule, capsule) {
-            openActivePlayer(activity)
+            if (compactStates[capsule] == true) {
+                expandFromCompact(activity, capsule)
+            } else {
+                openActivePlayer(activity)
+            }
         }
         val cover = ImageView(activity).apply {
             id = R.id.iv_read_aloud_mini_cover
@@ -418,9 +455,19 @@ object ReadAloudMiniPlayer {
             }
         }
         installDragTouch(activity, capsule, cover) {
-            openActivePlayer(activity)
+            if (compactStates[capsule] == true) {
+                expandFromCompact(activity, capsule)
+            } else {
+                openActivePlayer(activity)
+            }
         }
         capsule.addView(cover, LinearLayout.LayoutParams(42.dpToPx(), 42.dpToPx()))
+        val controls = LinearLayout(activity).apply {
+            tag = CONTROLS_CONTAINER_TAG
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = true
+        }
         val play = ImageButton(activity).apply {
             id = R.id.btn_read_aloud_mini_play
             background = if (activity is ReadBookActivity) {
@@ -433,8 +480,9 @@ object ReadAloudMiniPlayer {
         }
         installDragTouch(activity, capsule, play) {
             toggleActivePlayback(activity)
+            scheduleAutoCompactIfNeeded(activity, capsule, AUTO_COMPACT_INTERACTION_DELAY, restart = true)
         }
-        capsule.addView(
+        controls.addView(
             play,
             LinearLayout.LayoutParams(42.dpToPx(), 42.dpToPx()).apply {
                 marginStart = 7.dpToPx()
@@ -453,7 +501,7 @@ object ReadAloudMiniPlayer {
             setPadding(9.dpToPx(), 0, 1.dpToPx(), 0)
             visibility = View.GONE
         }
-        capsule.addView(
+        controls.addView(
             status,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
@@ -468,11 +516,18 @@ object ReadAloudMiniPlayer {
         installDragTouch(activity, capsule, close) {
             stopActivePlayback(activity)
         }
-        capsule.addView(
+        controls.addView(
             close,
             LinearLayout.LayoutParams(30.dpToPx(), 30.dpToPx()).apply {
                 marginStart = 8.dpToPx()
             }
+        )
+        capsule.addView(
+            controls,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         )
         capsule.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -488,7 +543,7 @@ object ReadAloudMiniPlayer {
                     right - left != oldRight - oldLeft
                 ) {
                     val parentView = view.parent as? View ?: return@addOnLayoutChangeListener
-                    val state = dockState(activity) ?: return@addOnLayoutChangeListener
+                    val state = dockState(activity)
                     view.x = collapsedX(view, parentView, state.onLeft)
                     syncEdgeHandle(activity, view)
                 }
@@ -558,12 +613,13 @@ object ReadAloudMiniPlayer {
         cover.imageAlpha = 0
         cover.scaleX = 0.96f
         cover.scaleY = 0.96f
+        val defaultCover = BookCover.getDefaultDrawable(seed = book?.bookUrl ?: path)
         BookCover.load(
             context = activity,
             path = path,
             sourceOrigin = sourceOrigin
-        ).placeholder(ColorDrawable(Color.TRANSPARENT))
-            .error(ColorDrawable(Color.TRANSPARENT))
+        ).placeholder(defaultCover)
+            .error(defaultCover)
             .addListener(object : RequestListener<Drawable> {
                 override fun onLoadFailed(
                     e: GlideException?,
@@ -574,7 +630,7 @@ object ReadAloudMiniPlayer {
                     cover.post {
                         if (coverLoadKeys[cover] == loadKey) {
                             coverRevealAnimators.remove(cover)?.cancel()
-                            cover.imageAlpha = 0
+                            cover.imageAlpha = 255
                             cover.scaleX = 1f
                             cover.scaleY = 1f
                         }
@@ -652,6 +708,7 @@ object ReadAloudMiniPlayer {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     capsule.animate().cancel()
+                    cancelAutoCompact(capsule)
                     downRawX = event.rawX
                     downRawY = event.rawY
                     startX = capsule.x
@@ -681,13 +738,7 @@ object ReadAloudMiniPlayer {
                 MotionEvent.ACTION_CANCEL -> {
                     parentView.parent?.requestDisallowInterceptTouchEvent(false)
                     if (dragging) {
-                        val state = dockState(activity)
-                        if (state != null) {
-                            finishDockDrag(activity, capsule, parentView, state)
-                        } else {
-                            savedX = capsule.x
-                            savedY = capsule.y
-                        }
+                        finishDockDrag(activity, capsule, parentView, dockState(activity))
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         clickAction()
                     }
@@ -701,42 +752,34 @@ object ReadAloudMiniPlayer {
     }
 
     private fun restorePosition(activity: Activity, view: View) {
+        val state = dockState(activity)
+        val shouldBeCompact = state.compact && !state.collapsed
+        applyCompactImmediate(view, compact = shouldBeCompact)
         view.doOnLayout {
             val parentView = view.parent as? View ?: return@doOnLayout
+            val (measuredW, measuredH) = measureCapsuleSize(view)
+            val capsuleWidth = if (measuredW > 0) measuredW else view.width
+            val capsuleHeight = if (measuredH > 0) measuredH else view.height
             val margin = 8.dpToPx().toFloat()
-            val maxX = (parentView.width - view.width - margin).coerceAtLeast(margin)
-            val maxY = (parentView.height - view.height - margin).coerceAtLeast(margin)
-            val state = dockState(activity)
-            if (state != null) {
-                view.animate().cancel()
-                val defaultY = bottomDockY(view, parentView)
-                view.y = if (activity is MainActivity) {
-                    defaultY
-                } else {
-                    state.y?.coerceIn(margin, maxY) ?: defaultY
-                }
-                collapsedStates[view] = state.collapsed
-                updateCollapsedContent(view, state.collapsed)
-                view.x = if (state.collapsed) {
-                    collapsedX(view, parentView, state.onLeft)
-                } else {
-                    state.expandedX?.coerceIn(margin, maxX)
-                        ?: if (activity is MainActivity) {
-                            val inset = EXPANDED_EDGE_INSET_DP.dpToPx().toFloat()
-                            if (state.onLeft) inset else {
-                                (parentView.width - view.width - inset).coerceAtLeast(inset)
-                            }
-                        } else {
-                            view.x.coerceIn(margin, maxX)
-                        }
-                }
-                syncEdgeHandle(activity, view)
+            val maxX = (parentView.width - capsuleWidth - margin).coerceAtLeast(margin)
+            val maxY = (parentView.height - capsuleHeight - margin).coerceAtLeast(margin)
+            view.animate().cancel()
+            val defaultY = bottomDockY(capsuleHeight, view, parentView)
+            view.y = state.y?.coerceIn(margin, maxY) ?: defaultY
+            collapsedStates[view] = state.collapsed
+            updateCollapsedContent(view, state.collapsed)
+            view.x = if (state.collapsed) {
+                collapsedX(capsuleWidth, parentView, state.onLeft)
             } else {
-                val x = savedX ?: return@doOnLayout
-                val y = savedY ?: return@doOnLayout
-                view.x = x.coerceIn(margin, maxX)
-                view.y = y.coerceIn(margin, maxY)
+                state.expandedX?.coerceIn(margin, maxX)
+                    ?: run {
+                        val inset = EXPANDED_EDGE_INSET_DP.dpToPx().toFloat()
+                        if (state.onLeft) inset else {
+                            (parentView.width - capsuleWidth - inset).coerceAtLeast(margin)
+                        }
+                    }
             }
+            syncEdgeHandle(activity, view)
         }
     }
 
@@ -752,92 +795,254 @@ object ReadAloudMiniPlayer {
         when {
             capsule.x <= triggerDistance -> {
                 state.onLeft = true
-                clearAutoDockPending(activity)
                 collapseDockedCapsule(activity, capsule, parentView, state)
             }
 
             rightDistance <= triggerDistance -> {
                 state.onLeft = false
-                clearAutoDockPending(activity)
                 collapseDockedCapsule(activity, capsule, parentView, state)
             }
 
             else -> {
+                state.onLeft = (capsule.x + capsule.width / 2f) < parentView.width / 2f
                 state.expandedX = capsule.x
                 state.collapsed = false
                 collapsedStates[capsule] = false
                 updateCollapsedContent(capsule, collapsed = false)
                 syncEdgeHandle(activity, capsule)
+                if (!state.compact) {
+                    scheduleAutoCompactIfNeeded(
+                        activity,
+                        capsule,
+                        AUTO_COMPACT_INTERACTION_DELAY,
+                        restart = true,
+                    )
+                }
             }
         }
     }
 
-    private fun scheduleAutoDockIfNeeded(activity: Activity, capsule: View) {
-        val state = dockState(activity) ?: return
-        if (!isAutoDockReady(activity) ||
+    private fun scheduleAutoCompactIfNeeded(
+        activity: Activity,
+        capsule: View,
+        delayMs: Long,
+        restart: Boolean = false,
+    ) {
+        val state = dockState(activity)
+        if (state.collapsed ||
             collapsedStates[capsule] == true ||
-            autoDockRunnables[capsule] != null
+            state.compact ||
+            compactStates[capsule] == true ||
+            isPreparingCapsule(activity, capsule)
         ) {
             return
         }
+        if (restart) {
+            cancelAutoCompact(capsule)
+        } else if (autoCompactRunnables[capsule] != null) {
+            return
+        }
         val runnable = Runnable {
-            autoDockRunnables.remove(capsule)
-            val parentView = capsule.parent as? View ?: return@Runnable
-            if (!capsule.isVisible || !isAutoDockReady(activity)) {
+            autoCompactRunnables.remove(capsule)
+            if (!capsule.isVisible ||
+                collapsedStates[capsule] == true ||
+                state.collapsed ||
+                state.compact ||
+                isPreparingCapsule(activity, capsule)
+            ) {
                 return@Runnable
             }
-            clearAutoDockPending(activity)
-            if (activity is ReadBookActivity) state.onLeft = true
-            if (activity is MainActivity) {
-                capsule.y = bottomDockY(capsule, parentView)
+            animateCompactState(activity, capsule, compact = true)
+        }
+        autoCompactRunnables[capsule] = runnable
+        capsule.postDelayed(runnable, delayMs)
+    }
+
+    private fun isPreparingCapsule(activity: Activity, capsule: View): Boolean {
+        val waitingForFirstPlayback = activity is ReadBookActivity &&
+                readerStartPending &&
+                !BaseReadAloudService.isActualPlaybackConfirmed()
+        return launchPendingStates[capsule] == true ||
+                preparationStates[capsule] == true ||
+                (activePlayback(activity) == ListeningPlayback.READ_ALOUD &&
+                        (BaseReadAloudService.isPreparing() || waitingForFirstPlayback))
+    }
+
+    private fun cancelAutoCompact(capsule: View) {
+        autoCompactRunnables.remove(capsule)?.let(capsule::removeCallbacks)
+    }
+
+    private fun expandFromCompact(
+        activity: Activity,
+        capsule: View,
+        scheduleAutoCompact: Boolean = true,
+    ) {
+        cancelAutoCompact(capsule)
+        animateCompactState(activity, capsule, compact = false)
+        if (scheduleAutoCompact) {
+            scheduleAutoCompactIfNeeded(
+                activity,
+                capsule,
+                AUTO_COMPACT_INTERACTION_DELAY,
+                restart = true,
+            )
+        }
+    }
+
+    private fun applyCompactImmediate(capsule: View, compact: Boolean) {
+        compactAnimators.remove(capsule)?.cancel()
+        compactStates[capsule] = compact
+        val controls = capsule.findViewWithTag<View>(CONTROLS_CONTAINER_TAG)
+        if (compact) {
+            val pad = CAPSULE_COMPACT_PADDING_DP.dpToPx()
+            capsule.setPadding(pad, pad, pad, pad)
+            controls?.apply {
+                visibility = View.GONE
+                alpha = 0f
+                layoutParams = layoutParams.apply { width = 0 }
             }
-            state.y = capsule.y
-            collapseDockedCapsule(activity, capsule, parentView, state)
-        }
-        autoDockRunnables[capsule] = runnable
-        capsule.postDelayed(runnable, AUTO_DOCK_DELAY)
-    }
-
-    private fun isAutoDockReady(activity: Activity): Boolean {
-        return when (activity) {
-            is ReadBookActivity -> readerAutoDockPending &&
-                    BaseReadAloudService.isActualPlaybackConfirmed()
-            is MainActivity -> bookshelfAutoDockPending &&
-                    activePlayback(activity) == ListeningPlayback.READ_ALOUD
-            else -> false
-        }
-    }
-
-    private fun clearAutoDockPending(activity: Activity) {
-        when (activity) {
-            is ReadBookActivity -> readerAutoDockPending = false
-            is MainActivity -> bookshelfAutoDockPending = false
+        } else {
+            capsule.setPadding(
+                CAPSULE_EXPANDED_PADDING_START_DP.dpToPx(),
+                CAPSULE_EXPANDED_PADDING_VERTICAL_DP.dpToPx(),
+                CAPSULE_EXPANDED_PADDING_END_DP.dpToPx(),
+                CAPSULE_EXPANDED_PADDING_VERTICAL_DP.dpToPx(),
+            )
+            controls?.apply {
+                visibility = View.VISIBLE
+                alpha = 1f
+                layoutParams = layoutParams.apply {
+                    width = LinearLayout.LayoutParams.WRAP_CONTENT
+                }
+            }
         }
     }
 
-    private fun prepareBookshelfAutoDock(capsule: View) {
-        cancelAutoDock(capsule)
-        capsule.animate().cancel()
-        bookshelfDockState.collapsed = false
-        bookshelfDockState.expandedX = null
-        bookshelfDockState.y = null
-        bookshelfAutoDockPending = true
-        collapsedStates[capsule] = false
-        updateCollapsedContent(capsule, collapsed = false)
-        syncEdgeHandle(capsule.context as? Activity ?: return, capsule)
-    }
+    private fun animateCompactState(
+        activity: Activity,
+        capsule: View,
+        compact: Boolean,
+    ) {
+        val state = dockState(activity)
+        val controls = capsule.findViewWithTag<View>(CONTROLS_CONTAINER_TAG)
+        if (controls == null) {
+            state.compact = compact
+            compactStates[capsule] = compact
+            return
+        }
+        if (compactStates[capsule] == compact && compactAnimators[capsule] == null) {
+            state.compact = compact
+            return
+        }
+        compactAnimators.remove(capsule)?.cancel()
+        state.compact = compact
+        compactStates[capsule] = compact
 
-    private fun cancelAutoDock(capsule: View) {
-        autoDockRunnables.remove(capsule)?.let(capsule::removeCallbacks)
-    }
-
-    private fun bottomDockY(capsule: View, parentView: View): Float {
+        val parentView = capsule.parent as? View
         val margin = 8.dpToPx().toFloat()
-        val maxY = (parentView.height - capsule.height - margin).coerceAtLeast(margin)
+        val prevVisibility = controls.visibility
+        val prevWidthParam = controls.layoutParams.width
+        controls.visibility = View.VISIBLE
+        controls.layoutParams = controls.layoutParams.apply {
+            width = LinearLayout.LayoutParams.WRAP_CONTENT
+        }
+        controls.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val expandedControlsWidth = controls.measuredWidth.coerceAtLeast(1)
+        controls.visibility = prevVisibility
+        controls.layoutParams = controls.layoutParams.apply { width = prevWidthParam }
+
+        val startFraction = if (compact) 1f else 0f
+        val endFraction = if (compact) 0f else 1f
+        val compactPad = CAPSULE_COMPACT_PADDING_DP.dpToPx().toFloat()
+        val expandedPadStart = CAPSULE_EXPANDED_PADDING_START_DP.dpToPx().toFloat()
+        val expandedPadVert = CAPSULE_EXPANDED_PADDING_VERTICAL_DP.dpToPx().toFloat()
+        val expandedPadEnd = CAPSULE_EXPANDED_PADDING_END_DP.dpToPx().toFloat()
+        val coverWidth = 42.dpToPx()
+        val compactCapsuleWidth = coverWidth + (compactPad * 2f).toInt()
+        val expandedCapsuleWidth =
+            coverWidth + expandedControlsWidth + (expandedPadStart + expandedPadEnd).toInt()
+
+        val startX = capsule.x
+        val anchorRight = if (parentView != null && parentView.width > 0) {
+            (startX + capsule.width / 2f) >= parentView.width / 2f
+        } else {
+            !state.onLeft
+        }
+        val targetX = if (parentView != null && parentView.width > 0) {
+            val targetWidth = if (compact) compactCapsuleWidth else expandedCapsuleWidth
+            val maxX = (parentView.width - targetWidth - margin).coerceAtLeast(margin)
+            val rawX = if (anchorRight) {
+                startX + (capsule.width - targetWidth)
+            } else {
+                startX
+            }
+            rawX.coerceIn(margin, maxX)
+        } else {
+            startX
+        }
+
+        controls.visibility = View.VISIBLE
+        ValueAnimator.ofFloat(startFraction, endFraction).apply {
+            duration = COMPACT_ANIMATION_DURATION
+            interpolator = if (compact) dockInterpolator else edgeSnapInterpolator
+            addUpdateListener { animator ->
+                val f = animator.animatedValue as Float
+                val progress = if (compact) 1f - f else f
+                controls.layoutParams = controls.layoutParams.apply {
+                    width = (expandedControlsWidth * f).toInt()
+                }
+                controls.alpha = f
+                capsule.setPadding(
+                    (compactPad + (expandedPadStart - compactPad) * f).toInt(),
+                    (compactPad + (expandedPadVert - compactPad) * f).toInt(),
+                    (compactPad + (expandedPadEnd - compactPad) * f).toInt(),
+                    (compactPad + (expandedPadVert - compactPad) * f).toInt(),
+                )
+                capsule.x = startX + (targetX - startX) * progress
+                capsule.requestLayout()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    compactAnimators.remove(capsule)
+                    if (cancelled) return
+                    applyCompactImmediate(capsule, compact)
+                    capsule.x = targetX
+                    state.expandedX = targetX
+                    if (parentView != null && parentView.width > 0) {
+                        val finalWidth = if (compact) compactCapsuleWidth else expandedCapsuleWidth
+                        state.onLeft = (targetX + finalWidth / 2f) < parentView.width / 2f
+                    }
+                }
+            })
+            compactAnimators[capsule] = this
+            start()
+        }
+    }
+
+    private fun measureCapsuleSize(capsule: View): Pair<Int, Int> {
+        capsule.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        return capsule.measuredWidth to capsule.measuredHeight
+    }
+
+    private fun bottomDockY(capsuleHeight: Int, capsule: View, parentView: View): Float {
+        val margin = 8.dpToPx().toFloat()
+        val maxY = (parentView.height - capsuleHeight - margin).coerceAtLeast(margin)
         val bottomMargin = (capsule.layoutParams as? FrameLayout.LayoutParams)
             ?.bottomMargin
             ?: 0
-        return (parentView.height - capsule.height - bottomMargin)
+        return (parentView.height - capsuleHeight - bottomMargin)
             .toFloat()
             .coerceIn(margin, maxY)
     }
@@ -850,7 +1055,8 @@ object ReadAloudMiniPlayer {
         duration: Long = DOCK_ANIMATION_DURATION,
     ) {
         if (capsule.parent !== parentView || !capsule.isVisible) return
-        cancelAutoDock(capsule)
+        cancelAutoCompact(capsule)
+        compactAnimators.remove(capsule)?.cancel()
         state.collapsed = true
         state.expandedX = null
         collapsedStates[capsule] = false
@@ -877,12 +1083,18 @@ object ReadAloudMiniPlayer {
         state: DockState,
     ) {
         if (collapsedStates[capsule] != true) return
+        cancelAutoCompact(capsule)
         state.collapsed = false
+        state.compact = false
         collapsedStates[capsule] = false
         updateCollapsedContent(capsule, collapsed = false)
+        applyCompactImmediate(capsule, compact = false)
         syncEdgeHandle(activity, capsule)
+        val (expandedWidth, _) = measureCapsuleSize(capsule)
+        val effectiveWidth = if (expandedWidth > 0) expandedWidth else capsule.width
+        capsule.x = collapsedX(effectiveWidth, parentView, state.onLeft)
         val inset = EXPANDED_EDGE_INSET_DP.dpToPx().toFloat()
-        val maxX = (parentView.width - capsule.width - inset).coerceAtLeast(inset)
+        val maxX = (parentView.width - effectiveWidth - inset).coerceAtLeast(inset)
         val targetX = if (state.onLeft) inset else maxX
         state.expandedX = targetX
         capsule.bringToFront()
@@ -891,13 +1103,26 @@ object ReadAloudMiniPlayer {
             .x(targetX)
             .setDuration(EXPAND_ANIMATION_DURATION)
             .setInterpolator(edgeSnapInterpolator)
+            .withEndAction {
+                if (capsule.parent !== parentView || !capsule.isVisible) return@withEndAction
+                scheduleAutoCompactIfNeeded(
+                    activity,
+                    capsule,
+                    AUTO_COMPACT_INTERACTION_DELAY,
+                    restart = true,
+                )
+            }
             .start()
     }
 
     private fun collapsedX(capsule: View, parentView: View, onLeft: Boolean): Float {
+        return collapsedX(capsule.width, parentView, onLeft)
+    }
+
+    private fun collapsedX(capsuleWidth: Int, parentView: View, onLeft: Boolean): Float {
         val overshoot = DOCK_OVERSHOOT_DP.dpToPx().toFloat()
         return if (onLeft) {
-            -capsule.width.toFloat() - overshoot
+            -capsuleWidth.toFloat() - overshoot
         } else {
             parentView.width.toFloat() + overshoot
         }
@@ -948,14 +1173,13 @@ object ReadAloudMiniPlayer {
             content.addView(handle)
             handle.setOnClickListener {
                 val parentView = capsule.parent as? View ?: return@setOnClickListener
-                val state = dockState(activity) ?: return@setOnClickListener
-                expandDockedCapsule(activity, capsule, parentView, state)
+                expandDockedCapsule(activity, capsule, parentView, dockState(activity))
             }
         }
     }
 
     private fun syncEdgeHandle(activity: Activity, capsule: View) {
-        val state = dockState(activity) ?: return
+        val state = dockState(activity)
         val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
         val handle = ensureEdgeHandle(activity, content, capsule)
         handle.contentDescription = activity.getString(

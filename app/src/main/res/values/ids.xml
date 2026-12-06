@@ -98,4 +98,32 @@
 
     <item name="menu_bookshelf_settings" type="id" />
     <item name="menu_bookshelf_manage" type="id" />
+
+    <!-- Stable shared action/view IDs formerly declared by removed legacy menu/layout XMLs. -->
+    <item name="menu_del_selection" type="id" />
+    <item name="menu_sort" type="id" />
+    <item name="menu_sort_name" type="id" />
+    <item name="menu_sort_size" type="id" />
+    <item name="menu_sort_time" type="id" />
+    <item name="menu_change_source" type="id" />
+    <item name="menu_book_change_source" type="id" />
+    <item name="menu_chapter_change_source" type="id" />
+    <item name="menu_update_enable" type="id" />
+    <item name="menu_update_disable" type="id" />
+    <item name="menu_remove_to_group" type="id" />
+    <item name="menu_clear_cache" type="id" />
+    <item name="menu_chapter_pay" type="id" />
+    <item name="menu_refresh_dur" type="id" />
+    <item name="menu_refresh_after" type="id" />
+    <item name="menu_refresh_all" type="id" />
+    <item name="menu_fullscreen_edit" type="id" />
+    <item name="menu_copy_source" type="id" />
+    <item name="menu_paste_source" type="id" />
+    <item name="menu_show_login_header" type="id" />
+    <item name="menu_del_login_header" type="id" />
+    <item name="menu_close" type="id" />
+    <item name="menu_catalog" type="id" />
+    <item name="menu_manga_color_filter" type="id" />
+    <item name="search_view" type="id" />
+    <item name="tab_layout" type="id" />
 </resources>

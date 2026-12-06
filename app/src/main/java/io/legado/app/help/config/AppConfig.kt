@@ -287,6 +287,52 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
     val useFloatingBottomBar: Boolean
         get() = appCtx.getPrefBoolean(PreferKey.useFloatingBottomBar, true)
 
+    var mainBottomBarStyle: MainBottomBarStyle
+        get() {
+            val stored = appCtx.getPrefInt(PreferKey.mainBottomBarStyle, -1)
+            if (stored >= 0) {
+                // One-time migration from legacy two-level droplet preference.
+                if (stored == MainBottomBarStyle.DUAL_METABALL.value) {
+                    val legacyDroplet = appCtx.getPrefInt(PreferKey.liquidDropletStyle, -1)
+                    if (legacyDroplet == 1) {
+                        appCtx.putPrefInt(PreferKey.mainBottomBarStyle, MainBottomBarStyle.BOTTOM_CONNECTED.value)
+                        appCtx.putPrefInt(PreferKey.liquidDropletStyle, -1)
+                        return MainBottomBarStyle.BOTTOM_CONNECTED
+                    }
+                }
+                return MainBottomBarStyle.fromValue(stored)
+            }
+            return if (useFloatingBottomBar) {
+                MainBottomBarStyle.FLOATING
+            } else {
+                MainBottomBarStyle.TRADITIONAL
+            }
+        }
+        set(value) {
+            appCtx.putPrefInt(PreferKey.mainBottomBarStyle, value.value)
+            appCtx.putPrefInt(PreferKey.liquidDropletStyle, -1)
+            if (value == MainBottomBarStyle.TRADITIONAL || value == MainBottomBarStyle.FLOATING) {
+                appCtx.putPrefBoolean(
+                    PreferKey.useFloatingBottomBar,
+                    value == MainBottomBarStyle.FLOATING,
+                )
+            }
+        }
+
+    var hiddenBottomBarContentInsetPx: Int
+        get() = FloatingBottomBarConfig.normalizeHiddenContentInsetPx(
+            appCtx.getPrefInt(
+                PreferKey.hiddenBottomBarContentInsetPx,
+                FloatingBottomBarConfig.DEFAULT_HIDDEN_CONTENT_INSET_PX,
+            )
+        )
+        set(value) {
+            appCtx.putPrefInt(
+                PreferKey.hiddenBottomBarContentInsetPx,
+                FloatingBottomBarConfig.normalizeHiddenContentInsetPx(value),
+            )
+        }
+
     var floatingBottomBarBottomDistancePx: Int
         get() = appCtx.getPrefInt(
             PreferKey.floatingBottomBarBottomDistancePx,
@@ -612,6 +658,12 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
             appCtx.putPrefBoolean("bookInfoLargeCoverLayout", value)
         }
 
+    var bookInfoInlineCatalogListStyle: Boolean
+        get() = appCtx.getPrefBoolean("bookInfoInlineCatalogListStyle", false)
+        set(value) {
+            appCtx.putPrefBoolean("bookInfoInlineCatalogListStyle", value)
+        }
+
     var bookSourceDedupeMode: Int
         get() = appCtx.getPrefInt(PreferKey.bookSourceDedupeMode, 0).coerceIn(0, 2)
         set(value) {
@@ -691,6 +743,12 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     val showListeningCapsuleOnMain: Boolean
         get() = appCtx.getPrefBoolean(PreferKey.showListeningCapsuleOnMain, false)
+
+    var showGlobalListeningCapsule: Boolean
+        get() = appCtx.getPrefBoolean(PreferKey.showGlobalListeningCapsule, true)
+        set(value) {
+            appCtx.putPrefBoolean(PreferKey.showGlobalListeningCapsule, value)
+        }
 
     var chineseConverterType: Int
         get() = appCtx.getPrefInt(PreferKey.chineseConverterType)

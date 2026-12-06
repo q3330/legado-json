@@ -947,6 +947,11 @@
     <string name="floating_bottom_bar_summary">主界面使用悬浮 Dock</string>
     <string name="main_bottom_bar_style">主界面底栏样式</string>
     <string name="traditional_bottom_bar">传统底栏</string>
+    <string name="liquid_droplet_style_metaball">双滴融球</string>
+    <string name="liquid_droplet_style_bottom">底边水滴</string>
+    <string name="main_bottom_bar_transparency">底栏透明度</string>
+    <string name="hidden_bottom_bar_content_inset">隐藏后内容距底</string>
+    <string name="liquid_droplet_swipe_hint">当前书架左右滑动未设为「滑动切换主界面」，自动隐藏或双滴融球模式下在书架页可能无法滑出其他页面</string>
     <string name="floating_bottom_bar_bottom_distance">距屏幕底部</string>
     <string name="floating_bottom_bar_transparency">Dock 透明度</string>
     <string name="auto_hide_main_bottom_bar">自动隐藏主界面底栏</string>
@@ -1902,6 +1907,9 @@
     <string name="audio_player_source_context">有声书播放</string>
     <string name="audio_player_more_settings">播放设置</string>
     <string name="audio_player_skip_opening">跳过片头</string>
+    <string name="audio_player_floating_capsule">悬浮窗</string>
+    <string name="audio_player_floating_capsule_on">已开启全局悬浮显示</string>
+    <string name="audio_player_floating_capsule_off">已关闭全局悬浮显示</string>
     <string name="audio_player_source_actions">书源操作</string>
     <string name="audio_player_playback_actions">播放设置</string>
     <string name="audio_player_diagnostic_actions">日志与诊断</string>

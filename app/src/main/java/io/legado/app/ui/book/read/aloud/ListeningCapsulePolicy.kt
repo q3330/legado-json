@@ -4,6 +4,7 @@ internal enum class ListeningCapsuleHost {
     READER,
     MAIN,
     AUDIO_PLAYER,
+    READ_ALOUD_PLAYER,
     OTHER,
 }
 
@@ -18,12 +19,21 @@ internal object ListeningCapsulePolicy {
         host: ListeningCapsuleHost,
         showOnMain: Boolean,
         suppressOnMain: Boolean = false,
+        showGlobalCapsule: Boolean = true,
+        readAloudRunning: Boolean = false,
         audioRunning: Boolean = false,
     ): Boolean {
-        if (host == ListeningCapsuleHost.AUDIO_PLAYER) return false
-        if (audioRunning) return true
-        return host == ListeningCapsuleHost.READER ||
-            host == ListeningCapsuleHost.MAIN && showOnMain && !suppressOnMain
+        return when (host) {
+            ListeningCapsuleHost.AUDIO_PLAYER,
+            ListeningCapsuleHost.READ_ALOUD_PLAYER -> false
+            ListeningCapsuleHost.READER -> true
+            ListeningCapsuleHost.MAIN -> {
+                (showOnMain && !suppressOnMain) || (showGlobalCapsule && audioRunning)
+            }
+            ListeningCapsuleHost.OTHER -> {
+                showGlobalCapsule && (audioRunning || readAloudRunning)
+            }
+        }
     }
 
     fun resolvePlayback(
@@ -33,33 +43,46 @@ internal object ListeningCapsulePolicy {
         audioRunning: Boolean,
         audioPlaying: Boolean,
         preferred: ListeningPlayback?,
+        showOnMain: Boolean = true,
+        suppressOnMain: Boolean = false,
+        showGlobalCapsule: Boolean = true,
     ): ListeningPlayback? {
-        if (host == ListeningCapsuleHost.AUDIO_PLAYER) return null
-        if (host == ListeningCapsuleHost.OTHER) {
-            return ListeningPlayback.AUDIO.takeIf { audioRunning }
+        if (host == ListeningCapsuleHost.AUDIO_PLAYER ||
+            host == ListeningCapsuleHost.READ_ALOUD_PLAYER
+        ) {
+            return null
         }
+        val allowReadAloud = when (host) {
+            ListeningCapsuleHost.READER -> readAloudRunning
+            ListeningCapsuleHost.MAIN -> readAloudRunning && showOnMain && !suppressOnMain
+            ListeningCapsuleHost.OTHER -> readAloudRunning && showGlobalCapsule
+            ListeningCapsuleHost.AUDIO_PLAYER,
+            ListeningCapsuleHost.READ_ALOUD_PLAYER -> false
+        }
+        val allowAudio = audioRunning && showGlobalCapsule
+        if (!allowReadAloud && !allowAudio) return null
         if (host == ListeningCapsuleHost.READER) {
             return when {
-                readAloudRunning && readAloudPlaying -> ListeningPlayback.READ_ALOUD
-                audioRunning && audioPlaying -> ListeningPlayback.AUDIO
-                readAloudRunning -> ListeningPlayback.READ_ALOUD
-                audioRunning -> ListeningPlayback.AUDIO
+                allowReadAloud && readAloudPlaying -> ListeningPlayback.READ_ALOUD
+                allowAudio && audioPlaying -> ListeningPlayback.AUDIO
+                allowReadAloud -> ListeningPlayback.READ_ALOUD
+                allowAudio -> ListeningPlayback.AUDIO
                 else -> null
             }
         }
-        val readAloudIsPlaying = readAloudRunning && readAloudPlaying
-        val audioIsPlaying = audioRunning && audioPlaying
+        val readAloudIsPlaying = allowReadAloud && readAloudPlaying
+        val audioIsPlaying = allowAudio && audioPlaying
         if (audioIsPlaying && !readAloudIsPlaying) return ListeningPlayback.AUDIO
         if (readAloudIsPlaying && !audioIsPlaying) return ListeningPlayback.READ_ALOUD
-        if (preferred == ListeningPlayback.AUDIO && audioRunning) {
+        if (preferred == ListeningPlayback.AUDIO && allowAudio) {
             return ListeningPlayback.AUDIO
         }
-        if (preferred == ListeningPlayback.READ_ALOUD && readAloudRunning) {
+        if (preferred == ListeningPlayback.READ_ALOUD && allowReadAloud) {
             return ListeningPlayback.READ_ALOUD
         }
         return when {
-            audioRunning -> ListeningPlayback.AUDIO
-            readAloudRunning -> ListeningPlayback.READ_ALOUD
+            allowAudio -> ListeningPlayback.AUDIO
+            allowReadAloud -> ListeningPlayback.READ_ALOUD
             else -> null
         }
     }

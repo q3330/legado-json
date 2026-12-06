@@ -51,6 +51,7 @@ import io.legado.app.help.config.BookshelfLayoutMode
 import io.legado.app.help.config.BookshelfLayoutProfile
 import io.legado.app.help.config.BookshelfCardAppearance
 import io.legado.app.help.config.BookshelfCardAppearanceStore
+import io.legado.app.help.config.MainBottomBarStyle
 import io.legado.app.ui.design.components.compose.NgFormNavigationRow
 import io.legado.app.ui.design.components.NgButtonVariant
 import io.legado.app.ui.design.components.compose.NgBottomDrawerSurface
@@ -263,7 +264,7 @@ private fun BookshelfLayoutSheet(
         mutableStateOf(AppConfig.bookshelfShowReadingProgress)
     }
     var tab by rememberSaveable { mutableStateOf(0) }
-    val tabScrollStates = List(3) { rememberLazyListState() }
+    val tabScrollStates = List(2) { rememberLazyListState() }
     var settings by rememberSaveable(stateSaver = bookshelfSettingsSaver) { mutableStateOf(BookshelfSettingsDraft()) }
     val profile = profiles[selectedMode]
     var showGridBackground by rememberSaveable { mutableStateOf(AppConfig.bookshelfGridBackground) }
@@ -295,8 +296,8 @@ private fun BookshelfLayoutSheet(
                 centerTitle = true,
             )
             if (settingsMode) {
-                PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent, contentColor = Color(NgTheme.colors.primary)) {
-                    listOf(R.string.bookshelf_tab_layout, R.string.bookshelf_tab_bottom, R.string.bookshelf_tab_gestures).forEachIndexed { index, title ->
+                PrimaryTabRow(selectedTabIndex = tab.coerceIn(0, 1), containerColor = Color.Transparent, contentColor = Color(NgTheme.colors.primary)) {
+                    listOf(R.string.bookshelf_tab_layout, R.string.bookshelf_tab_bottom).forEachIndexed { index, title ->
                         Tab(selected = tab == index, onClick = { tab = index }, text = {
                             Text(stringResource(title), fontSize = 14.sp,
                                 color = Color(if (tab == index) NgTheme.colors.primary else NgTheme.colors.onSurface))
@@ -305,7 +306,7 @@ private fun BookshelfLayoutSheet(
                 }
             }
             LazyColumn(
-                state = tabScrollStates[if (settingsMode) tab else 0],
+                state = tabScrollStates[if (settingsMode) tab.coerceIn(0, 1) else 0],
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = settingsMode)
@@ -570,22 +571,24 @@ private val layoutProfilesSaver = listSaver<BookshelfLayoutProfiles, Any>(
 private val bookshelfSettingsSaver = listSaver<BookshelfSettingsDraft, Any>(
     save = {
         listOf(
-            it.floatingBottom,
+            it.bottomBarStyle.value,
             it.bottomDistance,
             it.bottomTransparency,
             it.autoHideBottomBar,
             it.autoHideBottomBarDelaySeconds,
+            it.hiddenContentInsetPx,
             it.swipeMode,
         )
     },
     restore = {
         BookshelfSettingsDraft(
-            floatingBottom = it[0] as Boolean,
+            bottomBarStyle = MainBottomBarStyle.fromValue(it[0] as Int),
             bottomDistance = it[1] as Int,
             bottomTransparency = it[2] as Int,
             autoHideBottomBar = it[3] as Boolean,
             autoHideBottomBarDelaySeconds = it[4] as Int,
-            swipeMode = it[5] as Int,
+            hiddenContentInsetPx = it[5] as Int,
+            swipeMode = it[6] as Int,
         )
     },
 )

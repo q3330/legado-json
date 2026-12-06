@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,8 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,17 +28,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.help.config.BookshelfFloatingDockConfig
 import io.legado.app.help.config.BookshelfFloatingDockSearchPosition
+import io.legado.app.help.config.BookshelfSwipeMode
 import io.legado.app.help.config.BookshelfTopBarStyle
 import io.legado.app.help.config.FloatingBottomBarConfig
+import io.legado.app.help.config.MainBottomBarStyle
 import io.legado.app.help.config.NgEffectThemeSelection
 import io.legado.app.help.config.NgThemeDrawerProfile
 import io.legado.app.help.config.NgInterfaceFontStore
@@ -78,13 +88,16 @@ internal data class ThemeConfigScreenState(
     val visualSystem: NgVisualSystem = NgVisualSystem.DEFAULT,
     val showLauncherIcon: Boolean = true,
     @param:DrawableRes val launcherIconRes: Int = R.mipmap.ic_launcher,
-    val floatingBottomBar: Boolean = false,
+    val mainBottomBarStyle: MainBottomBarStyle = MainBottomBarStyle.FLOATING,
+    val bookshelfSwipeMode: BookshelfSwipeMode = BookshelfSwipeMode.MAIN_PAGES,
     val floatingBottomBarBottomDistancePx: Int = 0,
     val floatingBottomBarTransparency: Int =
         FloatingBottomBarConfig.DEFAULT_TRANSPARENCY_PERCENT,
     val autoHideMainBottomBar: Boolean = false,
     val autoHideMainBottomBarDelaySeconds: Int =
         FloatingBottomBarConfig.DEFAULT_AUTO_HIDE_DELAY_SECONDS,
+    val hiddenBottomBarContentInsetPx: Int =
+        FloatingBottomBarConfig.DEFAULT_HIDDEN_CONTENT_INSET_PX,
     val drawerProfile: NgThemeDrawerProfile = NgThemeDrawerProfile(),
     val hideSystemNavigationBar: Boolean = true,
     val autoRefresh: Boolean = false,
@@ -116,13 +129,16 @@ internal fun ThemeConfigScreen(
     onSoftGradientLightFieldSelected: (NgSoftGradientLightFieldPreset) -> Unit,
     onVisualSystemSelected: (NgVisualSystem) -> Unit,
     onLauncherIconClick: () -> Unit,
-    onFloatingBottomBarChanged: (Boolean) -> Unit,
+    onMainBottomBarStyleSelected: (MainBottomBarStyle) -> Unit,
+    onBookshelfSwipeModeSelected: (BookshelfSwipeMode) -> Unit,
     onFloatingBottomBarBottomDistanceChanged: (Int) -> Unit,
     onFloatingBottomBarBottomDistanceChangeFinished: () -> Unit,
     onFloatingBottomBarTransparencyChanged: (Int) -> Unit,
     onFloatingBottomBarTransparencyChangeFinished: () -> Unit,
     onAutoHideMainBottomBarChanged: (Boolean) -> Unit,
     onAutoHideMainBottomBarDelaySelected: (Int) -> Unit,
+    onHiddenBottomBarContentInsetChanged: (Int) -> Unit,
+    onHiddenBottomBarContentInsetChangeFinished: () -> Unit,
     onDrawerProfileChanged: (NgThemeDrawerProfile) -> Unit,
     onDrawerProfileChangeFinished: () -> Unit,
     onSelectDrawerImage: (Boolean) -> Unit,
@@ -152,6 +168,7 @@ internal fun ThemeConfigScreen(
     val dockSelectionColors = rememberAppearanceDockSelectionColors(state.presentationMode)
     var visualSystemExpanded by rememberSaveable { mutableStateOf(false) }
     var bottomBarExpanded by rememberSaveable { mutableStateOf(false) }
+    var bookshelfSwipeExpanded by rememberSaveable { mutableStateOf(false) }
     var drawerAppearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var showSoftGradientColorSheet by rememberSaveable { mutableStateOf(false) }
     var showInterfaceFontSheet by rememberSaveable { mutableStateOf(false) }
@@ -263,10 +280,11 @@ internal fun ThemeConfigScreen(
         if (showInterface) NgSettingsGroup {
             if (showInterface) {
                 val bottomBarStyleName = stringResource(
-                    if (state.floatingBottomBar) {
-                        R.string.floating_bottom_bar
-                    } else {
-                        R.string.traditional_bottom_bar
+                    when (state.mainBottomBarStyle) {
+                        MainBottomBarStyle.TRADITIONAL -> R.string.traditional_bottom_bar
+                        MainBottomBarStyle.FLOATING -> R.string.floating_bottom_bar
+                        MainBottomBarStyle.DUAL_METABALL -> R.string.liquid_droplet_style_metaball
+                        MainBottomBarStyle.BOTTOM_CONNECTED -> R.string.liquid_droplet_style_bottom
                     }
                 )
                 val bottomBarSummary = if (state.autoHideMainBottomBar) {
@@ -280,118 +298,211 @@ internal fun ThemeConfigScreen(
                     bottomBarStyleName
                 }
                 NgExpandableSettingsItem(
-                title = stringResource(R.string.main_bottom_bar_style),
-                summary = bottomBarSummary,
-                expanded = bottomBarExpanded,
-                onExpandedChange = { bottomBarExpanded = it }
-            ) {
-                NgFloatingTabBar(
-                    items = listOf(
-                        NgFloatingTabSpec(
-                            text = stringResource(R.string.traditional_bottom_bar),
-                            iconRes = R.drawable.ic_bookshelf_top_bar_traditional
+                    title = stringResource(R.string.main_bottom_bar_style),
+                    summary = bottomBarSummary,
+                    expanded = bottomBarExpanded,
+                    onExpandedChange = { bottomBarExpanded = it }
+                ) {
+                    NgFloatingTabBar(
+                        items = listOf(
+                            NgFloatingTabSpec(
+                                text = stringResource(R.string.traditional_bottom_bar),
+                            ),
+                            NgFloatingTabSpec(
+                                text = stringResource(R.string.floating_bottom_bar),
+                            ),
+                            NgFloatingTabSpec(
+                                text = stringResource(R.string.liquid_droplet_style_metaball),
+                            ),
+                            NgFloatingTabSpec(
+                                text = stringResource(R.string.liquid_droplet_style_bottom),
+                            ),
                         ),
-                        NgFloatingTabSpec(
-                            text = stringResource(R.string.floating_bottom_bar),
-                            iconRes = R.drawable.ic_bookshelf_top_bar_floating
-                        )
-                    ),
-                    selectedIndex = if (state.floatingBottomBar) 1 else 0,
-                    onTabSelected = { index -> onFloatingBottomBarChanged(index == 1) },
-                    modifier = Modifier.fillMaxWidth(),
-                    selectionColors = dockSelectionColors,
-                )
-                AnimatedVisibility(visible = state.floatingBottomBar) {
-                    Column(
+                        selectedIndex = state.mainBottomBarStyle.value,
+                        onTabSelected = { index ->
+                            onMainBottomBarStyleSelected(MainBottomBarStyle.fromValue(index))
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        selectionColors = dockSelectionColors,
+                    )
+                    if (
+                        (state.autoHideMainBottomBar ||
+                            state.mainBottomBarStyle == MainBottomBarStyle.DUAL_METABALL) &&
+                        state.bookshelfSwipeMode != BookshelfSwipeMode.MAIN_PAGES
                     ) {
-                        NgDockSlider(
-                            title = stringResource(
-                                R.string.floating_bottom_bar_bottom_distance
-                            ),
-                            valueText = stringResource(
-                                R.string.bookshelf_floating_dock_top_distance_value,
-                                state.floatingBottomBarBottomDistancePx
-                            ),
-                            minimumText = stringResource(
-                                R.string.bookshelf_floating_dock_top_distance_value,
-                                FloatingBottomBarConfig.MIN_BOTTOM_DISTANCE_PX
-                            ),
-                            maximumText = stringResource(
-                                R.string.bookshelf_floating_dock_top_distance_value,
-                                FloatingBottomBarConfig.MAX_BOTTOM_DISTANCE_PX
-                            ),
-                            value = state.floatingBottomBarBottomDistancePx.toFloat(),
-                            valueRange = FloatingBottomBarConfig.MIN_BOTTOM_DISTANCE_PX.toFloat()..
-                                FloatingBottomBarConfig.MAX_BOTTOM_DISTANCE_PX.toFloat(),
-                            steps = FloatingBottomBarConfig.BOTTOM_DISTANCE_SLIDER_STEPS,
-                            onValueChange = { value ->
-                                onFloatingBottomBarBottomDistanceChanged(value.roundToInt())
-                            },
-                            onValueChangeFinished =
-                                onFloatingBottomBarBottomDistanceChangeFinished
-                        )
-                        NgDockSlider(
-                            title = stringResource(R.string.floating_bottom_bar_transparency),
-                            valueText = stringResource(
-                                R.string.bookshelf_floating_dock_transparency_value,
-                                state.floatingBottomBarTransparency
-                            ),
-                            minimumText = stringResource(
-                                R.string.bookshelf_floating_dock_transparency_value,
-                                FloatingBottomBarConfig.MIN_TRANSPARENCY_PERCENT
-                            ),
-                            maximumText = stringResource(
-                                R.string.bookshelf_floating_dock_transparency_value,
-                                FloatingBottomBarConfig.MAX_TRANSPARENCY_PERCENT
-                            ),
-                            value = state.floatingBottomBarTransparency.toFloat(),
-                            valueRange = FloatingBottomBarConfig.MIN_TRANSPARENCY_PERCENT.toFloat()..
-                                FloatingBottomBarConfig.MAX_TRANSPARENCY_PERCENT.toFloat(),
-                            onValueChange = { value ->
-                                onFloatingBottomBarTransparencyChanged(value.roundToInt())
-                            },
-                            onValueChangeFinished =
-                                onFloatingBottomBarTransparencyChangeFinished
+                        Text(
+                            text = stringResource(R.string.liquid_droplet_swipe_hint),
+                            color = Color(NgTheme.colors.primary),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                         )
                     }
-                }
-                NgSettingsItem(
-                    title = stringResource(R.string.auto_hide_main_bottom_bar),
-                    summary = stringResource(R.string.auto_hide_main_bottom_bar_summary),
-                    trailing = NgSettingsTrailing.SWITCH,
-                    checked = state.autoHideMainBottomBar,
-                    onCheckedChange = onAutoHideMainBottomBarChanged,
-                )
-                AnimatedVisibility(visible = state.autoHideMainBottomBar) {
-                    val delayOptions = FloatingBottomBarConfig.AUTO_HIDE_DELAY_OPTIONS_SECONDS
+                    NgDockSlider(
+                        title = stringResource(
+                            R.string.floating_bottom_bar_bottom_distance
+                        ),
+                        valueText = stringResource(
+                            R.string.bookshelf_floating_dock_top_distance_value,
+                            state.floatingBottomBarBottomDistancePx
+                        ),
+                        minimumText = stringResource(
+                            R.string.bookshelf_floating_dock_top_distance_value,
+                            FloatingBottomBarConfig.MIN_BOTTOM_DISTANCE_PX
+                        ),
+                        maximumText = stringResource(
+                            R.string.bookshelf_floating_dock_top_distance_value,
+                            FloatingBottomBarConfig.MAX_BOTTOM_DISTANCE_PX
+                        ),
+                        value = state.floatingBottomBarBottomDistancePx.toFloat(),
+                        valueRange = FloatingBottomBarConfig.MIN_BOTTOM_DISTANCE_PX.toFloat()..
+                            FloatingBottomBarConfig.MAX_BOTTOM_DISTANCE_PX.toFloat(),
+                        steps = FloatingBottomBarConfig.BOTTOM_DISTANCE_SLIDER_STEPS,
+                        onValueChange = { value ->
+                            onFloatingBottomBarBottomDistanceChanged(value.roundToInt())
+                        },
+                        onValueChangeFinished =
+                            onFloatingBottomBarBottomDistanceChangeFinished
+                    )
+                    NgDockSlider(
+                        title = stringResource(R.string.main_bottom_bar_transparency),
+                        valueText = stringResource(
+                            R.string.bookshelf_floating_dock_transparency_value,
+                            state.floatingBottomBarTransparency
+                        ),
+                        minimumText = stringResource(
+                            R.string.bookshelf_floating_dock_transparency_value,
+                            FloatingBottomBarConfig.MIN_TRANSPARENCY_PERCENT
+                        ),
+                        maximumText = stringResource(
+                            R.string.bookshelf_floating_dock_transparency_value,
+                            FloatingBottomBarConfig.MAX_TRANSPARENCY_PERCENT
+                        ),
+                        value = state.floatingBottomBarTransparency.toFloat(),
+                        valueRange = FloatingBottomBarConfig.MIN_TRANSPARENCY_PERCENT.toFloat()..
+                            FloatingBottomBarConfig.MAX_TRANSPARENCY_PERCENT.toFloat(),
+                        onValueChange = { value ->
+                            onFloatingBottomBarTransparencyChanged(value.roundToInt())
+                        },
+                        onValueChangeFinished =
+                            onFloatingBottomBarTransparencyChangeFinished
+                    )
                     NgSettingsItem(
-                        title = stringResource(R.string.auto_hide_main_bottom_bar_delay),
-                        trailing = NgSettingsTrailing.CUSTOM,
-                        customTrailing = {
-                            NgFloatingTabBar(
-                                items = delayOptions.map { seconds ->
-                                    NgFloatingTabSpec(
-                                        text = stringResource(
-                                            R.string.auto_hide_main_bottom_bar_delay_value,
-                                            seconds,
-                                        )
+                        title = stringResource(R.string.auto_hide_main_bottom_bar),
+                        summary = stringResource(R.string.auto_hide_main_bottom_bar_summary),
+                        trailing = NgSettingsTrailing.SWITCH,
+                        checked = state.autoHideMainBottomBar,
+                        onCheckedChange = onAutoHideMainBottomBarChanged,
+                    )
+                    AnimatedVisibility(visible = state.autoHideMainBottomBar) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val delayOptions = FloatingBottomBarConfig.AUTO_HIDE_DELAY_OPTIONS_SECONDS
+                            NgSettingsItem(
+                                title = stringResource(R.string.auto_hide_main_bottom_bar_delay),
+                                trailing = NgSettingsTrailing.CUSTOM,
+                                customTrailing = {
+                                    NgFloatingTabBar(
+                                        items = delayOptions.map { seconds ->
+                                            NgFloatingTabSpec(
+                                                text = stringResource(
+                                                    R.string.auto_hide_main_bottom_bar_delay_value,
+                                                    seconds,
+                                                )
+                                            )
+                                        },
+                                        selectedIndex = delayOptions.indexOf(
+                                            state.autoHideMainBottomBarDelaySeconds
+                                        ).coerceAtLeast(0),
+                                        onTabSelected = { index ->
+                                            onAutoHideMainBottomBarDelaySelected(delayOptions[index])
+                                        },
+                                        modifier = Modifier.width(172.dp),
+                                        selectionColors = dockSelectionColors,
                                     )
                                 },
-                                selectedIndex = delayOptions.indexOf(
-                                    state.autoHideMainBottomBarDelaySeconds
-                                ).coerceAtLeast(0),
-                                onTabSelected = { index ->
-                                    onAutoHideMainBottomBarDelaySelected(delayOptions[index])
-                                },
-                                modifier = Modifier.width(132.dp),
-                                selectionColors = dockSelectionColors,
                             )
-                        },
-                    )
+                            NgDockSlider(
+                                title = stringResource(R.string.hidden_bottom_bar_content_inset),
+                                valueText = stringResource(
+                                    R.string.bookshelf_floating_dock_top_distance_value,
+                                    state.hiddenBottomBarContentInsetPx
+                                ),
+                                minimumText = stringResource(
+                                    R.string.bookshelf_floating_dock_top_distance_value,
+                                    FloatingBottomBarConfig.MIN_HIDDEN_CONTENT_INSET_PX
+                                ),
+                                maximumText = stringResource(
+                                    R.string.bookshelf_floating_dock_top_distance_value,
+                                    FloatingBottomBarConfig.MAX_HIDDEN_CONTENT_INSET_PX
+                                ),
+                                value = state.hiddenBottomBarContentInsetPx.toFloat(),
+                                valueRange = FloatingBottomBarConfig.MIN_HIDDEN_CONTENT_INSET_PX.toFloat()..
+                                    FloatingBottomBarConfig.MAX_HIDDEN_CONTENT_INSET_PX.toFloat(),
+                                steps = FloatingBottomBarConfig.HIDDEN_CONTENT_INSET_SLIDER_STEPS,
+                                onValueChange = { value ->
+                                    onHiddenBottomBarContentInsetChanged(value.roundToInt())
+                                },
+                                onValueChangeFinished =
+                                    onHiddenBottomBarContentInsetChangeFinished
+                            )
+                        }
+                    }
                 }
-            }
+                val swipeModeSummary = stringResource(
+                    when (state.bookshelfSwipeMode) {
+                        BookshelfSwipeMode.MAIN_PAGES -> R.string.bookshelf_swipe_main
+                        BookshelfSwipeMode.GROUPS_FIRST -> R.string.bookshelf_swipe_groups
+                        BookshelfSwipeMode.DISABLED -> R.string.close
+                    }
+                )
+                NgExpandableSettingsItem(
+                    title = stringResource(R.string.bookshelf_swipe_pages),
+                    summary = swipeModeSummary,
+                    expanded = bookshelfSwipeExpanded,
+                    onExpandedChange = { bookshelfSwipeExpanded = it }
+                ) {
+                    Column(Modifier.selectableGroup()) {
+                        listOf(
+                            BookshelfSwipeMode.MAIN_PAGES to R.string.bookshelf_swipe_main,
+                            BookshelfSwipeMode.GROUPS_FIRST to R.string.bookshelf_swipe_groups,
+                            BookshelfSwipeMode.DISABLED to R.string.close,
+                        ).forEach { (mode, titleRes) ->
+                            val selected = state.bookshelfSwipeMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { onBookshelfSwipeModeSelected(mode) },
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = selected, onClick = null)
+                                Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                                    Text(
+                                        text = stringResource(titleRes),
+                                        fontSize = 14.sp,
+                                        color = Color(NgTheme.colors.onSurface),
+                                    )
+                                    if (mode == BookshelfSwipeMode.GROUPS_FIRST) {
+                                        Text(
+                                            text = stringResource(R.string.bookshelf_swipe_groups_summary),
+                                            color = Color(NgTheme.colors.onSurfaceVariant),
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 NgExpandableSettingsItem(
                 title = stringResource(R.string.ng_drawer_appearance),
                 summary = ngDrawerBackgroundSourceName(state.drawerProfile.source),

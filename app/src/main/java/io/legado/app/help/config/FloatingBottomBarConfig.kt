@@ -2,6 +2,22 @@ package io.legado.app.help.config
 
 import kotlin.math.roundToInt
 
+enum class MainBottomBarStyle(val value: Int) {
+    TRADITIONAL(0),
+    FLOATING(1),
+    DUAL_METABALL(2),
+    BOTTOM_CONNECTED(3);
+
+    val isLiquidDroplet: Boolean
+        get() = this == DUAL_METABALL || this == BOTTOM_CONNECTED
+
+    companion object {
+        fun fromValue(value: Int): MainBottomBarStyle {
+            return entries.firstOrNull { it.value == value } ?: FLOATING
+        }
+    }
+}
+
 object FloatingBottomBarConfig {
 
     const val AUTOMATIC_BOTTOM_DISTANCE_PX = -1
@@ -15,7 +31,13 @@ object FloatingBottomBarConfig {
     const val MIN_TRANSPARENCY_PERCENT = 0
     const val MAX_TRANSPARENCY_PERCENT = 100
     const val DEFAULT_AUTO_HIDE_DELAY_SECONDS = 5
-    val AUTO_HIDE_DELAY_OPTIONS_SECONDS = listOf(2, 5)
+    val AUTO_HIDE_DELAY_OPTIONS_SECONDS = listOf(0, 2, 5)
+    const val DEFAULT_HIDDEN_CONTENT_INSET_PX = 24
+    const val MIN_HIDDEN_CONTENT_INSET_PX = 0
+    const val MAX_HIDDEN_CONTENT_INSET_PX = 100
+    const val HIDDEN_CONTENT_INSET_STEP_PX = 5
+    const val HIDDEN_CONTENT_INSET_SLIDER_STEPS =
+        (MAX_HIDDEN_CONTENT_INSET_PX - MIN_HIDDEN_CONTENT_INSET_PX) / HIDDEN_CONTENT_INSET_STEP_PX - 1
 
     private const val AUTOMATIC_BOTTOM_DISTANCE_DP = 12
 
@@ -46,5 +68,12 @@ object FloatingBottomBarConfig {
 
     fun normalizeAutoHideDelaySeconds(value: Int): Int {
         return if (value in AUTO_HIDE_DELAY_OPTIONS_SECONDS) value else DEFAULT_AUTO_HIDE_DELAY_SECONDS
+    }
+
+    fun normalizeHiddenContentInsetPx(value: Int): Int {
+        val clamped = value.coerceIn(MIN_HIDDEN_CONTENT_INSET_PX, MAX_HIDDEN_CONTENT_INSET_PX)
+        return (
+            (clamped - MIN_HIDDEN_CONTENT_INSET_PX).toFloat() / HIDDEN_CONTENT_INSET_STEP_PX
+        ).roundToInt() * HIDDEN_CONTENT_INSET_STEP_PX + MIN_HIDDEN_CONTENT_INSET_PX
     }
 }

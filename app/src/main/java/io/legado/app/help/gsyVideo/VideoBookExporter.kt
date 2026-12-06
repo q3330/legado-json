@@ -58,6 +58,8 @@ data class VideoBookExportProgress(
     val segmentTotal: Int = 0,
     val writtenBytes: Long = 0L,
     val error: String? = null,
+    val queuedUrls: Set<String> = emptySet(),
+    val activeUrl: String? = null,
 ) {
     val fraction: Float
         get() {
@@ -96,6 +98,8 @@ object VideoBookExporter {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val pendingQueues = ConcurrentHashMap<String, LinkedHashSet<String>>()
+    private val queueLocks = ConcurrentHashMap<String, Any>()
     private val mutableStates = MutableStateFlow<Map<String, VideoBookExportProgress>>(emptyMap())
     val statesFlow: StateFlow<Map<String, VideoBookExportProgress>> = mutableStates.asStateFlow()
 
@@ -132,12 +136,12 @@ object VideoBookExporter {
         }
     }
 
-    fun countExportedEpisodes(book: Book, chapters: List<BookChapter>): Pair<Int, Int> {
+    fun findExportedEpisodeUrls(book: Book, chapters: List<BookChapter>): Set<String> {
         val episodes = chapters.filterNot { it.isVolume }.ifEmpty { chapters }
         val total = episodes.size
-        if (total == 0) return 0 to 0
+        if (total == 0) return emptySet()
         val treeUriStr = AppConfig.defaultBookTreeUri
-        if (treeUriStr.isNullOrBlank()) return 0 to total
+        if (treeUriStr.isNullOrBlank()) return emptySet()
         return runCatching {
             val rootDoc = FileDoc.fromUri(treeUriStr.toUri(), true)
             val bookName = resolveDisplayBookName(book)
@@ -145,22 +149,80 @@ object VideoBookExporter {
             val targetFolder = if (singleEpisode) {
                 rootDoc
             } else {
-                rootDoc.find(bookName)?.takeIf { it.isDir } ?: return@runCatching (0 to total)
+                rootDoc.find(bookName)?.takeIf { it.isDir } ?: return@runCatching emptySet()
             }
             val existingNonEmptyNames = targetFolder.list()
                 .orEmpty()
                 .asSequence()
                 .filter { !it.isDir && it.size > 0L }
                 .mapTo(HashSet()) { it.name }
-            var count = 0
+            val result = LinkedHashSet<String>()
             episodes.forEachIndexed { idx, ch ->
                 val epName = resolveDisplayChapterName(book.bookUrl, ch, idx + 1)
                 val baseName = buildEpisodeBaseFileName(bookName, epName, singleEpisode)
                 val exists = knownExtensions.any { ext -> "$baseName.$ext" in existingNonEmptyNames }
-                if (exists) count++
+                if (exists) result.add(ch.url)
             }
-            count to total
-        }.getOrDefault(0 to total)
+            result
+        }.getOrDefault(emptySet())
+    }
+
+    fun findExportedEpisodeFile(
+        book: Book,
+        allChapters: List<BookChapter>,
+        chapter: BookChapter,
+    ): FileDoc? {
+        val episodes = allChapters.filterNot { it.isVolume }.ifEmpty { allChapters }
+        val total = episodes.size
+        if (total == 0) return null
+        val idx = episodes.indexOfFirst { it.url == chapter.url }.takeIf { it >= 0 } ?: return null
+        val treeUriStr = AppConfig.defaultBookTreeUri?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val rootDoc = FileDoc.fromUri(treeUriStr.toUri(), true)
+            val bookName = resolveDisplayBookName(book)
+            val singleEpisode = total == 1
+            val targetFolder = if (singleEpisode) {
+                rootDoc
+            } else {
+                rootDoc.find(bookName)?.takeIf { it.isDir } ?: return@runCatching null
+            }
+            val epName = resolveDisplayChapterName(book.bookUrl, chapter, idx + 1)
+            val baseName = buildEpisodeBaseFileName(bookName, epName, singleEpisode)
+            for (ext in knownExtensions) {
+                val found = targetFolder.find("$baseName.$ext")
+                if (found != null && !found.isDir && found.size > 0L) return@runCatching found
+            }
+            null
+        }.getOrNull()
+    }
+
+    fun countExportedEpisodes(book: Book, chapters: List<BookChapter>): Pair<Int, Int> {
+        val episodes = chapters.filterNot { it.isVolume }.ifEmpty { chapters }
+        val total = episodes.size
+        if (total == 0) return 0 to 0
+        return findExportedEpisodeUrls(book, chapters).size to total
+    }
+
+    fun stopExport(book: Book, allChapters: List<BookChapter>) {
+        val bookUrl = book.bookUrl
+        val lock = queueLocks.getOrPut(bookUrl) { Any() }
+        synchronized(lock) {
+            pendingQueues.remove(bookUrl)?.clear()
+        }
+        val existing = activeJobs.remove(bookUrl)
+        if (existing?.isActive == true) {
+            existing.cancel()
+        }
+        val (done, total) = countExportedEpisodes(book, allChapters)
+        updateState(
+            bookUrl,
+            VideoBookExportProgress(
+                running = false,
+                completedEpisodes = done,
+                totalEpisodes = total,
+            ),
+        )
+        appCtx.toastOnUi("已停止视频合并缓存")
     }
 
     fun startOrCancelExport(
@@ -168,51 +230,85 @@ object VideoBookExporter {
         book: Book,
         chapters: List<BookChapter>,
     ) {
-        val bookUrl = book.bookUrl
-        val existing = activeJobs.remove(bookUrl)
-        if (existing?.isActive == true) {
-            existing.cancel()
-            val (done, total) = countExportedEpisodes(book, chapters)
-            updateState(
-                bookUrl,
-                VideoBookExportProgress(
-                    running = false,
-                    completedEpisodes = done,
-                    totalEpisodes = total,
-                ),
-            )
-            appCtx.toastOnUi("已停止视频合并缓存")
+        if (isRunning(book.bookUrl)) {
+            stopExport(book, chapters)
             return
         }
+        enqueueEpisodes(source, book, chapters, chapters)
+    }
 
+    fun enqueueEpisodes(
+        source: BaseSource?,
+        book: Book,
+        allChapters: List<BookChapter>,
+        targetChapters: List<BookChapter>,
+    ) {
+        val bookUrl = book.bookUrl
         val defaultBookTreeUri = AppConfig.defaultBookTreeUri
         if (defaultBookTreeUri.isNullOrBlank()) {
             throw NoBooksDirException()
         }
 
-        val episodes = chapters.filterNot { it.isVolume }.ifEmpty { chapters }
-        if (episodes.isEmpty()) {
-            appCtx.toastOnUi("未获取到视频剧集目录")
+        val allEpisodes = allChapters.filterNot { it.isVolume }.ifEmpty { allChapters }
+        val targets = targetChapters.filterNot { it.isVolume }.ifEmpty { targetChapters }
+        if (allEpisodes.isEmpty() || targets.isEmpty()) {
+            appCtx.toastOnUi("未获取到可缓存的视频剧集")
             return
         }
 
-        val total = episodes.size
+        val lock = queueLocks.getOrPut(bookUrl) { Any() }
+        var addedCount = 0
+        val queueSnapshot: Set<String>
+        synchronized(lock) {
+            val q = pendingQueues.getOrPut(bookUrl) { LinkedHashSet() }
+            for (ch in targets) {
+                if (q.add(ch.url)) addedCount++
+            }
+            queueSnapshot = q.toSet()
+        }
+
+        if (activeJobs[bookUrl]?.isActive == true) {
+            mutableStates.update { currentMap ->
+                val cur = currentMap[bookUrl] ?: VideoBookExportProgress(running = true)
+                currentMap + (
+                    bookUrl to cur.copy(
+                        running = true,
+                        totalEpisodes = (cur.completedEpisodes + queueSnapshot.size + (if (cur.activeUrl != null) 1 else 0))
+                            .coerceAtLeast(cur.totalEpisodes),
+                        queuedUrls = queueSnapshot,
+                    )
+                )
+            }
+            appCtx.toastOnUi(
+                if (addedCount > 0) "已追加 $addedCount 集到下载列表" else "所选剧集已在下载列表中"
+            )
+            return
+        }
+
+        val initialTotal = queueSnapshot.size
         updateState(
             bookUrl,
             VideoBookExportProgress(
                 running = true,
                 completedEpisodes = 0,
-                totalEpisodes = total,
+                totalEpisodes = initialTotal,
+                queuedUrls = queueSnapshot,
             ),
         )
-        appCtx.toastOnUi("已加入书架，开始合并缓存视频到书籍保存位置…")
+        appCtx.toastOnUi("已将 ${targets.size} 集加入视频下载列表…")
+
+        val episodeIndexByUrl = HashMap<String, Pair<Int, BookChapter>>(allEpisodes.size)
+        allEpisodes.forEachIndexed { idx, ch ->
+            episodeIndexByUrl[ch.url] = idx to ch
+        }
 
         val job = scope.launch {
             var completed = 0
+            var totalPlanned = initialTotal
             try {
                 val rootDoc = FileDoc.fromUri(defaultBookTreeUri.toUri(), true)
                 val bookName = resolveDisplayBookName(book)
-                val singleEpisode = total == 1
+                val singleEpisode = allEpisodes.size == 1
                 val targetFolder = if (singleEpisode) {
                     rootDoc
                 } else {
@@ -224,12 +320,30 @@ object VideoBookExporter {
                     .filter { !it.isDir && it.size > 0L }
                     .mapTo(HashSet()) { it.name }
 
-                episodes.forEachIndexed { idx, chapter ->
+                while (true) {
                     coroutineContext.ensureActive()
+                    var nextUrl: String? = null
+                    var remainingSnapshot: Set<String> = emptySet()
+                    synchronized(lock) {
+                        val q = pendingQueues[bookUrl]
+                        if (!q.isNullOrEmpty()) {
+                            val iter = q.iterator()
+                            nextUrl = iter.next()
+                            iter.remove()
+                            remainingSnapshot = q.toSet()
+                        }
+                    }
+                    val activeUrl = nextUrl ?: break
+                    totalPlanned = maxOf(totalPlanned, completed + 1 + remainingSnapshot.size)
+                    val pair = episodeIndexByUrl[activeUrl]
+                    if (pair == null) {
+                        completed++
+                        continue
+                    }
+                    val (idx, chapter) = pair
                     val epName = resolveDisplayChapterName(bookUrl, chapter, idx + 1)
                     val baseName = buildEpisodeBaseFileName(bookName, epName, singleEpisode)
 
-                    // 若目标保存目录中已存在合并好的非空视频文件，直接跳过
                     val alreadySaved = knownExtensions.any { ext ->
                         "$baseName.$ext" in existingNonEmptyNames
                     }
@@ -240,11 +354,13 @@ object VideoBookExporter {
                             VideoBookExportProgress(
                                 running = true,
                                 completedEpisodes = completed,
-                                totalEpisodes = total,
+                                totalEpisodes = totalPlanned,
                                 currentEpisodeTitle = epName,
+                                queuedUrls = remainingSnapshot,
+                                activeUrl = null,
                             ),
                         )
-                        return@forEachIndexed
+                        continue
                     }
 
                     updateState(
@@ -252,8 +368,10 @@ object VideoBookExporter {
                         VideoBookExportProgress(
                             running = true,
                             completedEpisodes = completed,
-                            totalEpisodes = total,
+                            totalEpisodes = totalPlanned,
                             currentEpisodeTitle = epName,
+                            queuedUrls = remainingSnapshot,
+                            activeUrl = activeUrl,
                         ),
                     )
 
@@ -266,26 +384,36 @@ object VideoBookExporter {
                         baseName = baseName,
                         targetFolder = targetFolder,
                         completedSoFar = completed,
-                        totalEpisodes = total,
+                        totalEpisodes = totalPlanned,
                     )
+                    knownExtensions.forEach { ext ->
+                        if (targetFolder.find("$baseName.$ext")?.let { !it.isDir && it.size > 0L } == true) {
+                            existingNonEmptyNames.add("$baseName.$ext")
+                        }
+                    }
                     completed++
+                    val latestRemaining = synchronized(lock) { pendingQueues[bookUrl]?.toSet().orEmpty() }
+                    totalPlanned = maxOf(totalPlanned, completed + latestRemaining.size)
                     updateState(
                         bookUrl,
                         VideoBookExportProgress(
                             running = true,
                             completedEpisodes = completed,
-                            totalEpisodes = total,
+                            totalEpisodes = totalPlanned,
                             currentEpisodeTitle = epName,
+                            queuedUrls = latestRemaining,
+                            activeUrl = null,
                         ),
                     )
                 }
 
+                val (doneAll, totalAll) = countExportedEpisodes(book, allChapters)
                 updateState(
                     bookUrl,
                     VideoBookExportProgress(
                         running = false,
-                        completedEpisodes = completed,
-                        totalEpisodes = total,
+                        completedEpisodes = doneAll,
+                        totalEpisodes = totalAll,
                     ),
                 )
                 appCtx.toastOnUi("视频合并缓存完成，已保存至书籍保存位置")
@@ -293,17 +421,21 @@ object VideoBookExporter {
                 throw e
             } catch (e: Throwable) {
                 AppLog.put("视频合并导出失败: ${e.localizedMessage}", e)
+                val (doneAll, totalAll) = countExportedEpisodes(book, allChapters)
                 updateState(
                     bookUrl,
                     VideoBookExportProgress(
                         running = false,
-                        completedEpisodes = completed,
-                        totalEpisodes = total,
+                        completedEpisodes = doneAll,
+                        totalEpisodes = totalAll,
                         error = e.localizedMessage ?: "导出失败",
                     ),
                 )
                 appCtx.toastOnUi("视频合并缓存失败：${e.localizedMessage ?: "未知错误"}")
             } finally {
+                synchronized(lock) {
+                    pendingQueues.remove(bookUrl)?.clear()
+                }
                 activeJobs.remove(bookUrl)
             }
         }

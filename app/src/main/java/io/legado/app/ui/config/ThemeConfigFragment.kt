@@ -18,7 +18,10 @@ import io.legado.app.constant.EventBus
 import io.legado.app.constant.PreferKey
 import io.legado.app.help.LauncherIconHelp
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.config.BookshelfGestureConfig
+import io.legado.app.help.config.BookshelfSwipeMode
 import io.legado.app.help.config.FloatingBottomBarConfig
+import io.legado.app.help.config.MainBottomBarStyle
 import io.legado.app.help.config.NgEffectThemeSelection
 import io.legado.app.help.config.NgDrawerProfileStore
 import io.legado.app.help.config.NgThemeDrawerAssets
@@ -156,7 +159,8 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
                         onSoftGradientLightFieldSelected = ::selectSoftGradientLightField,
                         onVisualSystemSelected = ::setVisualSystem,
                         onLauncherIconClick = ::showLauncherIconSelection,
-                        onFloatingBottomBarChanged = ::setFloatingBottomBar,
+                        onMainBottomBarStyleSelected = ::setMainBottomBarStyle,
+                        onBookshelfSwipeModeSelected = ::setBookshelfSwipeMode,
                         onFloatingBottomBarBottomDistanceChanged =
                             ::setFloatingBottomBarBottomDistanceDraft,
                         onFloatingBottomBarBottomDistanceChangeFinished =
@@ -167,6 +171,10 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
                             ::saveFloatingBottomBarTransparency,
                         onAutoHideMainBottomBarChanged = ::setAutoHideMainBottomBar,
                         onAutoHideMainBottomBarDelaySelected = ::setAutoHideMainBottomBarDelay,
+                        onHiddenBottomBarContentInsetChanged =
+                            ::setHiddenBottomBarContentInsetDraft,
+                        onHiddenBottomBarContentInsetChangeFinished =
+                            ::saveHiddenBottomBarContentInset,
                         onDrawerProfileChanged = ::setDrawerProfileDraft,
                         onDrawerProfileChangeFinished = ::saveDrawerProfile,
                         onSelectDrawerImage = ::selectCurrentDrawerImage,
@@ -277,7 +285,8 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
             visualSystem = NgVisualSystemStore.current(requireContext()),
             showLauncherIcon = Build.VERSION.SDK_INT >= 26,
             launcherIconRes = launcherIconResource(launcherIcon),
-            floatingBottomBar = AppConfig.useFloatingBottomBar,
+            mainBottomBarStyle = AppConfig.mainBottomBarStyle,
+            bookshelfSwipeMode = BookshelfGestureConfig.mode,
             floatingBottomBarBottomDistancePx =
                 FloatingBottomBarConfig.resolveBottomDistancePx(
                     storedDistancePx = AppConfig.floatingBottomBarBottomDistancePx,
@@ -286,6 +295,7 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
             floatingBottomBarTransparency = AppConfig.floatingBottomBarTransparency,
             autoHideMainBottomBar = AppConfig.autoHideMainBottomBar,
             autoHideMainBottomBarDelaySeconds = AppConfig.autoHideMainBottomBarDelaySeconds,
+            hiddenBottomBarContentInsetPx = AppConfig.hiddenBottomBarContentInsetPx,
             drawerProfile = if (drawerDirty || drawerWriterRunning) screenState.drawerProfile
                 else NgDrawerProfileStore.snapshot(requireContext()),
             hideSystemNavigationBar = AppConfig.hideSystemNavigationBar,
@@ -408,10 +418,16 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
         screenState = screenState.copy(launcherIconRes = launcherIconResource(value))
     }
 
-    private fun setFloatingBottomBar(enabled: Boolean) {
-        if (screenState.floatingBottomBar == enabled) return
-        putPrefBoolean(PreferKey.useFloatingBottomBar, enabled)
-        screenState = screenState.copy(floatingBottomBar = enabled)
+    private fun setMainBottomBarStyle(style: MainBottomBarStyle) {
+        if (screenState.mainBottomBarStyle == style) return
+        AppConfig.mainBottomBarStyle = style
+        screenState = screenState.copy(mainBottomBarStyle = style)
+    }
+
+    private fun setBookshelfSwipeMode(mode: BookshelfSwipeMode) {
+        if (screenState.bookshelfSwipeMode == mode) return
+        BookshelfGestureConfig.mode = mode
+        screenState = screenState.copy(bookshelfSwipeMode = mode)
     }
 
     private fun setFloatingBottomBarBottomDistanceDraft(value: Int) {
@@ -447,6 +463,17 @@ class ThemeConfigFragment : BaseFragment(R.layout.fragment_theme_config) {
         if (screenState.autoHideMainBottomBarDelaySeconds == normalized) return
         AppConfig.autoHideMainBottomBarDelaySeconds = normalized
         screenState = screenState.copy(autoHideMainBottomBarDelaySeconds = normalized)
+    }
+
+    private fun setHiddenBottomBarContentInsetDraft(value: Int) {
+        val normalized = FloatingBottomBarConfig.normalizeHiddenContentInsetPx(value)
+        if (normalized == screenState.hiddenBottomBarContentInsetPx) return
+        screenState = screenState.copy(hiddenBottomBarContentInsetPx = normalized)
+    }
+
+    private fun saveHiddenBottomBarContentInset() {
+        AppConfig.hiddenBottomBarContentInsetPx =
+            screenState.hiddenBottomBarContentInsetPx
     }
 
     private fun setDrawerProfileDraft(profile: NgThemeDrawerProfile) {

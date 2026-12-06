@@ -343,6 +343,12 @@ class AiChatActivity : AppCompatActivity() {
                 )
             }
         }
+        observeEvent<Int>(io.legado.app.constant.EventBus.ALOUD_STATE) { state ->
+            io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer.onReadAloudStateChanged(this, state)
+        }
+        observeEvent<Int>(io.legado.app.constant.EventBus.TTS_PROGRESS) {
+            io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer.refresh(this)
+        }
         observeEvent<Int>(io.legado.app.constant.EventBus.AUDIO_STATE) { state ->
             io.legado.app.ui.book.read.aloud.ReadAloudMiniPlayer.onAudioStateChanged(this, state)
         }
@@ -9834,37 +9840,52 @@ private suspend fun confirmAiToolCalls(
                 resumed = true
                 continuation.resume(value)
             }
-            val dialog = ComponentDialog(activity)
-            val composeView = ComposeView(activity).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-                setContent {
-                    NgAppTheme(updateSystemBars = false) {
-                        AiToolWriteConfirmationContent(
-                            summaries = summaries,
-                            destructive = containsDestructiveOperation,
-                            onCancel = {
-                                dialog.dismiss()
-                                resumeOnce(false)
-                            },
-                            onConfirm = {
-                                dialog.dismiss()
-                                resumeOnce(true)
-                            },
-                        )
-                    }
-                }
-            }
-            dialog.setContentView(composeView)
-            dialog.setOnCancelListener {
-                resumeOnce(false)
-            }
+            val dialog = showAiToolConfirmationDialog(
+                activity = activity,
+                summaries = summaries,
+                destructive = containsDestructiveOperation,
+                onResult = ::resumeOnce,
+            )
             continuation.invokeOnCancellation {
                 resumed = true
                 dialog.setOnCancelListener(null)
                 dialog.dismiss()
             }
-            dialog.show()
-            dialog.applyNgWindow(height = (activity.resources.displayMetrics.heightPixels * 0.62f).toInt())
         }
     }
+}
+
+private fun showAiToolConfirmationDialog(
+    activity: AiChatActivity,
+    summaries: List<WriteOperationSummary>,
+    destructive: Boolean,
+    onResult: (Boolean) -> Unit,
+): ComponentDialog {
+    val dialog = ComponentDialog(activity)
+    val composeView = ComposeView(activity).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        setContent {
+            NgAppTheme(updateSystemBars = false) {
+                AiToolWriteConfirmationContent(
+                    summaries = summaries,
+                    destructive = destructive,
+                    onCancel = {
+                        dialog.dismiss()
+                        onResult(false)
+                    },
+                    onConfirm = {
+                        dialog.dismiss()
+                        onResult(true)
+                    },
+                )
+            }
+        }
+    }
+    dialog.setContentView(composeView)
+    dialog.setOnCancelListener {
+        onResult(false)
+    }
+    dialog.show()
+    dialog.applyNgWindow(height = (activity.resources.displayMetrics.heightPixels * 0.62f).toInt())
+    return dialog
 }

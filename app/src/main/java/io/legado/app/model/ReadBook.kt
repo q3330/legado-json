@@ -29,6 +29,8 @@ import io.legado.app.help.globalExecutor
 import io.legado.app.model.localBook.TextFile
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.service.BaseReadAloudService
+import io.legado.app.service.ReadAloudRelayoutAction
+import io.legado.app.service.ReadAloudRelayoutPolicy
 import io.legado.app.service.CacheBookService
 import io.legado.app.ui.book.read.page.entities.TextChapter
 import io.legado.app.ui.book.read.page.provider.ChapterProvider
@@ -157,7 +159,15 @@ object ReadBook : CoroutineScope by MainScope() {
         } else {
             chapterSize
         }
-        if (durChapterIndex != book.durChapterIndex) {
+        val preserveLiveReadAloud = ReadAloudRelayoutPolicy.shouldPreserveLiveProgressOnUpData(
+            serviceRunning = BaseReadAloudService.isRun,
+            activeBookUrl = BaseReadAloudService.activeBookUrl,
+            incomingBookUrl = book.bookUrl,
+        )
+        if (preserveLiveReadAloud) {
+            book.durChapterIndex = durChapterIndex
+            book.durChapterPos = durChapterPos
+        } else if (durChapterIndex != book.durChapterIndex) {
             durChapterIndex = book.durChapterIndex
             durChapterPos = book.durChapterPos
             clearTextChapter()
@@ -774,6 +784,7 @@ object ReadBook : CoroutineScope by MainScope() {
         play: Boolean = true,
         startPos: Int = 0,
         engineVerified: Boolean = false,
+        preservePosition: Boolean = false,
     ) {
         book ?: return
         val textChapter = curTextChapter ?: return
@@ -783,10 +794,29 @@ object ReadBook : CoroutineScope by MainScope() {
                 play = play,
                 startPos = startPos,
                 engineVerified = engineVerified,
-                // EPUB's visible page can start inside a native page. Preserve
-                // the committed content offset when the existing policy restarts speech.
-                contentPosition = if (book?.isEpub == true && startPos == 0) durChapterPos else null,
+                // Preserve committed chapter character offset when relayout/rebuild restarts speech,
+                // and for EPUB whose visible page can start inside a native page.
+                contentPosition = if ((preservePosition || book?.isEpub == true) && startPos == 0) {
+                    durChapterPos
+                } else {
+                    null
+                },
             )
+        }
+    }
+
+    private fun onCurrentChapterLayoutCompleted(book: Book, textChapter: TextChapter) {
+        when (BaseReadAloudService.onActiveChapterRelayout(book.bookUrl, textChapter)) {
+            ReadAloudRelayoutAction.SEAMLESS_SWAP -> {
+                curPageChanged(restartReadAloud = false)
+            }
+            ReadAloudRelayoutAction.REBUILD_PRESERVING_POSITION -> {
+                curPageChanged(restartReadAloud = false)
+                readAloud(play = BaseReadAloudService.isPlay(), preservePosition = true)
+            }
+            ReadAloudRelayoutAction.DEFAULT -> {
+                curPageChanged()
+            }
         }
     }
 
@@ -1239,7 +1269,7 @@ object ReadBook : CoroutineScope by MainScope() {
                     }
                     applyPendingBookmarkNavigation(textChapter, completed = true)
                     if (upContent) withCurrentLoad(book, generation) { callBack?.upContent(offset, !available && resetPageOffset) }
-                    withCurrentLoad(book, generation) { curPageChanged() }
+                    withCurrentLoad(book, generation) { onCurrentChapterLayoutCompleted(book, textChapter) }
                     withCurrentLoad(book, generation) { callBack?.contentLoadFinish() }
                 }
 
@@ -1344,7 +1374,7 @@ object ReadBook : CoroutineScope by MainScope() {
                     }
                     applyPendingBookmarkNavigation(textChapter, completed = true)
                     if (upContent) withCurrentLoad(book, generation) { callBack?.upContent(offset, !available && resetPageOffset) }
-                    withCurrentLoad(book, generation) { curPageChanged() }
+                    withCurrentLoad(book, generation) { onCurrentChapterLayoutCompleted(book, textChapter) }
                     withCurrentLoad(book, generation) { callBack?.contentLoadFinish() }
                 }
 

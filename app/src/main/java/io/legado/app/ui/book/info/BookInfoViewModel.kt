@@ -232,6 +232,18 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                 if (chapterList.isNotEmpty()) {
                     request.loadedChapters.record(displayed.bookUrl, chapterList)
                     mutableBookInfo.value = BookInfoSnapshot(displayed, chapterList)
+                    if (updateShelf && !displayed.isLocal && !displayed.isWebFile &&
+                        resolved.source != null && displayed.canUpdate
+                    ) {
+                        loadOnlineBook(
+                            book = displayed,
+                            runPreUpdateJs = true,
+                            scope = request.scope,
+                            isFromBookInfo = false,
+                            request = request,
+                            silent = true,
+                        )
+                    }
                 } else {
                     loadChapterForRequest(displayed, true, request.scope, true, request)
                 }
@@ -581,6 +593,8 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
     private data class OnlineBookContent(
         val snapshot: BookInfoSnapshot,
         val files: List<WebFile>? = null,
+        val chaptersChanged: Boolean = true,
+        val addedCount: Int = 0,
     )
 
     private fun loadOnlineBook(
@@ -592,6 +606,7 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
         loadDetails: Boolean = false,
         canReName: Boolean = false,
         refreshSourceName: Boolean = false,
+        silent: Boolean = false,
     ) {
         val version = ++request.onlineLoadVersion
         request.onlineLoad?.cancel()
@@ -599,8 +614,10 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             bookRequests.isCurrent(request) && request.onlineLoadVersion == version
 
         val source = request.bookSource ?: run {
-            finishFailedBookLoad()
-            context.toastOnUi(R.string.error_no_source)
+            if (!silent) {
+                finishFailedBookLoad()
+                context.toastOnUi(R.string.error_no_source)
+            }
             return
         }
         val oldBook = book.copy(readConfig = book.readConfig?.copy())
@@ -644,27 +661,87 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                         updated.keepBookInfoEdits(storedBefore, latest)
                     }
                     getBook(false)?.let { updated.keepBookInfoEdits(oldBook, it) }
+
+                    val existingChapters = if (files == null) {
+                        appDb.bookChapterDao.getChapterList(oldBook.bookUrl)
+                    } else {
+                        emptyList()
+                    }
+                    val mergeResult = if (files == null && existingChapters.isNotEmpty()) {
+                        val cachedUrls = resolveCachedChapterUrls(updated, existingChapters) {
+                            loadContext.ensureActive()
+                        }
+                        mergeRefreshedChapters(existingChapters, chapters, cachedUrls)
+                    } else {
+                        ChapterMergeResult(
+                            chapters = chapters,
+                            hasChanges = chapters.isNotEmpty() || existingChapters.isNotEmpty(),
+                            addedCount = 0,
+                        )
+                    }
+                    val finalChapters = mergeResult.chapters
+                    if (files == null && finalChapters.isNotEmpty()) {
+                        updated.totalChapterNum = finalChapters.size
+                        updated.latestChapterTitle = finalChapters.lastOrNull()?.title ?: updated.latestChapterTitle
+                    }
+
+                    if (silent && files == null && !mergeResult.hasChanges && !loadDetails && latest != null) {
+                        return@withChapterCachePublication null
+                    }
+
                     val inBookshelf = request.inBookshelf || shelfMatch != null
-                    if (inBookshelf || latest != null) {
-                        if (!inBookshelf && latest?.isNotShelf == true) updated.addType(BookType.notShelf)
+                    val existingByNameAuthor = if (!inBookshelf) {
+                        appDb.bookDao.getBook(updated.name, updated.author)
+                    } else {
+                        null
+                    }
+                    val shelvedConflict = existingByNameAuthor != null &&
+                        existingByNameAuthor.bookUrl != oldBook.bookUrl &&
+                        existingByNameAuthor.bookUrl != updated.bookUrl &&
+                        !existingByNameAuthor.isNotShelf
+                    val shouldPersist = inBookshelf || latest != null || !shelvedConflict
+
+                    if (shouldPersist) {
+                        if (!inBookshelf) {
+                            updated.addType(BookType.notShelf)
+                        }
                         if (files == null) {
                             updated.removeType(BookType.updateError)
-                            appDb.runInTransaction {
-                                if (oldBook.bookUrl == updated.bookUrl) updated.save()
-                                else appDb.bookDao.replace(oldBook, updated)
-                                appDb.bookChapterDao.delByBook(oldBook.bookUrl)
-                                appDb.bookChapterDao.insert(*chapters.toTypedArray())
-                                loadContext.ensureActive()
-                                if (!isCurrentLoad()) throw CancellationException()
+                            val needChapterRewrite = mergeResult.hasChanges ||
+                                existingChapters.isEmpty() ||
+                                oldBook.bookUrl != updated.bookUrl
+                            if (needChapterRewrite || loadDetails || latest == null) {
+                                appDb.runInTransaction {
+                                    if (existingByNameAuthor != null &&
+                                        existingByNameAuthor.isNotShelf &&
+                                        existingByNameAuthor.bookUrl != oldBook.bookUrl &&
+                                        existingByNameAuthor.bookUrl != updated.bookUrl
+                                    ) {
+                                        appDb.bookDao.delete(existingByNameAuthor)
+                                    }
+                                    if (oldBook.bookUrl == updated.bookUrl) updated.save()
+                                    else appDb.bookDao.replace(oldBook, updated)
+                                    if (needChapterRewrite) {
+                                        appDb.bookChapterDao.delByBook(oldBook.bookUrl)
+                                        appDb.bookChapterDao.insert(*finalChapters.toTypedArray())
+                                    }
+                                    loadContext.ensureActive()
+                                    if (!isCurrentLoad()) throw CancellationException()
+                                }
+                                if (oldBook.bookUrl != updated.bookUrl) BookHelp.updateCacheFolder(oldBook, updated)
+                                if (needChapterRewrite) ReadBook.onChapterListUpdated(updated)
                             }
-                            if (oldBook.bookUrl != updated.bookUrl) BookHelp.updateCacheFolder(oldBook, updated)
-                            ReadBook.onChapterListUpdated(updated)
-                        } else {
+                        } else if (inBookshelf || latest != null) {
                             updated.save()
                         }
                         request.inBookshelf = inBookshelf
                     }
-                    OnlineBookContent(BookInfoSnapshot(updated, chapters), files)
+                    OnlineBookContent(
+                        snapshot = BookInfoSnapshot(updated, finalChapters),
+                        files = files,
+                        chaptersChanged = mergeResult.hasChanges,
+                        addedCount = mergeResult.addedCount,
+                    )
                 } ?: return@withPublication
                 val snapshot = result.snapshot
                 // Actions such as adding to the shelf take the same lock and must see the whole result.
@@ -682,13 +759,25 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
                     if (!request.inBookshelf) {
                         BrowseHistoryStore.recordBook(snapshot.book, request.bookSource, touchTimestamp = false)
                     }
+                    if (result.files == null) {
+                        when {
+                            silent && result.addedCount > 0 -> {
+                                context.toastOnUi("目录已更新（+${result.addedCount}）")
+                            }
+                            !silent && hasConfirmedChapters && !result.chaptersChanged && !loadDetails -> {
+                                context.toastOnUi("目录已是最新")
+                            }
+                        }
+                    }
                 }
             }
         }.onError {
             if (!isCurrentLoad()) return@onError
-            finishFailedBookLoad()
             AppLog.put("${context.getString(errorMessage)}\n${it.localizedMessage}", it)
-            context.toastOnUi(errorMessage)
+            if (!silent) {
+                finishFailedBookLoad()
+                context.toastOnUi(errorMessage)
+            }
         }.onFinally {
             if (isCurrentLoad()) request.onlineLoad = null
         }.apply { start() }

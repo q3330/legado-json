@@ -123,6 +123,33 @@ abstract class BaseReadAloudService : BaseService(),
 
         fun isPreparing(): Boolean = isRun && preparationStage != PREPARATION_NONE
 
+        internal fun onActiveChapterRelayout(
+            bookUrl: String?,
+            newChapter: TextChapter,
+        ): ReadAloudRelayoutAction {
+            val owner = playbackStateOwner ?: return ReadAloudRelayoutAction.DEFAULT
+            val currentChapter = owner.textChapter
+            val contentUnchanged = currentChapter != null &&
+                currentChapter.chapter.bookUrl == newChapter.chapter.bookUrl &&
+                currentChapter.chapter.index == newChapter.chapter.index &&
+                currentChapter.readAloudText.isReady &&
+                newChapter.readAloudText.isReady &&
+                currentChapter.readAloudText.readText(false) == newChapter.readAloudText.readText(false)
+            val action = ReadAloudRelayoutPolicy.decide(
+                serviceRunning = isRun,
+                activeBookUrl = activeBookUrl,
+                activeChapterIndex = currentChapter?.chapter?.index,
+                loadedBookUrl = bookUrl,
+                loadedChapterIndex = newChapter.chapter.index,
+                readAloudByPage = owner.readAloudByPage,
+                contentUnchanged = contentUnchanged,
+            )
+            if (action == ReadAloudRelayoutAction.SEAMLESS_SWAP) {
+                owner.syncRelayoutChapter(newChapter)
+            }
+            return action
+        }
+
         fun preparationMessage(): String = when (preparationStage) {
             PREPARATION_STORYBOARD -> "正在生成分镜…"
             PREPARATION_CASTING -> "正在分配发音人…"
@@ -176,6 +203,17 @@ abstract class BaseReadAloudService : BaseService(),
 
     protected fun bindReadAloudInput(chapter: TextChapter, source: io.legado.app.help.tts.ReadAloudTextSource) {
         activeReadAloudInput = chapter to source
+    }
+
+    internal fun syncRelayoutChapter(newChapter: TextChapter) {
+        if (playbackStateOwner !== this) return
+        val source = newChapter.readAloudText
+        if (!source.isReady) return
+        textChapter = newChapter
+        bindReadAloudInput(newChapter, source)
+        val charPos = readAloudNumber.coerceAtLeast(0)
+        pageIndex = source.pageText?.indexAt(charPos)
+            ?: newChapter.getPageIndexByCharIndex(charPos).coerceAtLeast(0)
     }
 
     protected fun readAloudPageCount(chapter: TextChapter): Int = readAloudInput(chapter).pageText?.size ?: 0
@@ -285,6 +323,9 @@ abstract class BaseReadAloudService : BaseService(),
         }
         unregisterReceiver(broadcastReceiver)
         if (ownsPlaybackState) {
+            if (activeBookUrl != null && activeBookUrl == ReadBook.book?.bookUrl) {
+                ReadBook.saveRead(pageChanged = true)
+            }
             ListeningHistoryStore.flush()
             isRun = false
             pause = true
@@ -585,6 +626,9 @@ abstract class BaseReadAloudService : BaseService(),
         upReadAloudNotification()
         upMediaSessionPlaybackState(PlaybackStateCompat.STATE_PAUSED)
         postEvent(EventBus.ALOUD_STATE, Status.PAUSE)
+        if (activeBookUrl != null && activeBookUrl == ReadBook.book?.bookUrl) {
+            ReadBook.saveRead(pageChanged = true)
+        }
         ReadBook.uploadProgress()
         doDs()
     }

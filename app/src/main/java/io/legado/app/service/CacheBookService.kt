@@ -91,7 +91,8 @@ class CacheBookService : BaseService() {
                 IntentAction.start -> addDownloadData(
                     intent.getStringExtra("bookUrl"),
                     intent.getIntExtra("start", 0),
-                    intent.getIntExtra("end", 0)
+                    intent.getIntExtra("end", 0),
+                    intent.getIntArrayExtra("indices"),
                 )
 
                 IntentAction.remove -> removeDownload(intent.getStringExtra("bookUrl"))
@@ -109,7 +110,12 @@ class CacheBookService : BaseService() {
         postEvent(EventBus.UP_DOWNLOAD, "")
     }
 
-    private fun addDownloadData(bookUrl: String?, start: Int, end: Int) {
+    private fun addDownloadData(
+        bookUrl: String?,
+        start: Int,
+        end: Int,
+        indices: IntArray? = null,
+    ) {
         bookUrl ?: return
         execute {
             val (cacheBook, needsToc) = synchronized(CacheBook) {
@@ -117,6 +123,9 @@ class CacheBookService : BaseService() {
                 val needsToc = appDb.bookChapterDao.getChapterCount(bookUrl) == 0
                 if (needsToc) {
                     model.setLoading()
+                } else if (indices != null && indices.isNotEmpty()) {
+                    val maxIdx = model.book.lastChapterIndex
+                    model.addDownload(indices.filter { it in 0..maxIdx })
                 } else {
                     val endIndex = if (end < 0) model.book.lastChapterIndex
                     else min(end, model.book.lastChapterIndex)
@@ -152,9 +161,14 @@ class CacheBookService : BaseService() {
                     }
                     book.update()
                 }
-                val endIndex = if (end < 0) book.lastChapterIndex
-                else min(end, book.lastChapterIndex)
-                cacheBook.addDownload(start, endIndex)
+                if (indices != null && indices.isNotEmpty()) {
+                    val maxIdx = book.lastChapterIndex
+                    cacheBook.addDownload(indices.filter { it in 0..maxIdx })
+                } else {
+                    val endIndex = if (end < 0) book.lastChapterIndex
+                    else min(end, book.lastChapterIndex)
+                    cacheBook.addDownload(start, endIndex)
+                }
             }
             notificationContent = CacheBook.downloadSummary
             upCacheBookNotification()

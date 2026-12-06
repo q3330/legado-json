@@ -119,4 +119,7 @@ interface BookChapterDao {
     @Query("update chapters set wordCount = :wordCount where bookUrl = :bookUrl and url = :url")
     fun upWordCount(bookUrl: String, url: String, wordCount: String)
 
+    @Query("update chapters set `end` = :end where bookUrl = :bookUrl and url = :url")
+    fun upDuration(bookUrl: String, url: String, end: Long)
+
 }

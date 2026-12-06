@@ -28,35 +28,52 @@ class ListeningCapsulePolicyTest {
     }
 
     @Test
-    fun readerIgnoresMainPagePreferenceAndOtherPagesAttachOnlyForAudio() {
+    fun globalToggleControlsAudioAndOtherPagesWhileMainReadAloudStaysIndependent() {
         assertTrue(
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.READER,
                 showOnMain = false,
+                showGlobalCapsule = false,
             )
         )
         assertFalse(
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.MAIN,
                 showOnMain = false,
+                showGlobalCapsule = true,
+                readAloudRunning = true,
             )
         )
         assertTrue(
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.MAIN,
                 showOnMain = true,
-            )
-        )
-        assertFalse(
-            ListeningCapsulePolicy.shouldAttach(
-                ListeningCapsuleHost.OTHER,
-                showOnMain = true,
+                showGlobalCapsule = false,
+                readAloudRunning = true,
             )
         )
         assertTrue(
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.OTHER,
                 showOnMain = false,
+                showGlobalCapsule = true,
+                readAloudRunning = true,
+            )
+        )
+        assertFalse(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.OTHER,
+                showOnMain = true,
+                showGlobalCapsule = false,
+                readAloudRunning = true,
+                audioRunning = true,
+            )
+        )
+        assertTrue(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.OTHER,
+                showOnMain = false,
+                showGlobalCapsule = true,
                 audioRunning = true,
             )
         )
@@ -64,6 +81,15 @@ class ListeningCapsulePolicyTest {
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.MAIN,
                 showOnMain = false,
+                showGlobalCapsule = true,
+                audioRunning = true,
+            )
+        )
+        assertFalse(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.MAIN,
+                showOnMain = false,
+                showGlobalCapsule = false,
                 audioRunning = true,
             )
         )
@@ -71,13 +97,24 @@ class ListeningCapsulePolicyTest {
             ListeningCapsulePolicy.shouldAttach(
                 ListeningCapsuleHost.AUDIO_PLAYER,
                 showOnMain = true,
+                showGlobalCapsule = true,
+                readAloudRunning = true,
+                audioRunning = true,
+            )
+        )
+        assertFalse(
+            ListeningCapsulePolicy.shouldAttach(
+                ListeningCapsuleHost.READ_ALOUD_PLAYER,
+                showOnMain = true,
+                showGlobalCapsule = true,
+                readAloudRunning = true,
                 audioRunning = true,
             )
         )
     }
 
     @Test
-    fun readerPrefersPlayingSessionAndOtherPagesResolveAudioOnly() {
+    fun readerAndOtherPagesRespectGlobalToggleAndMainRespectsShowOnMain() {
         assertEquals(
             ListeningPlayback.AUDIO,
             resolve(
@@ -85,6 +122,16 @@ class ListeningCapsulePolicyTest {
                 readAloudRunning = false,
                 audioRunning = true,
                 audioPlaying = true,
+                showGlobalCapsule = true,
+            )
+        )
+        assertNull(
+            resolve(
+                host = ListeningCapsuleHost.READER,
+                readAloudRunning = false,
+                audioRunning = true,
+                audioPlaying = true,
+                showGlobalCapsule = false,
             )
         )
         assertEquals(
@@ -95,16 +142,17 @@ class ListeningCapsulePolicyTest {
                 readAloudPlaying = true,
                 audioRunning = true,
                 audioPlaying = true,
+                showGlobalCapsule = true,
             )
         )
         assertEquals(
-            ListeningPlayback.AUDIO,
+            ListeningPlayback.READ_ALOUD,
             resolve(
                 host = ListeningCapsuleHost.OTHER,
                 readAloudRunning = true,
                 readAloudPlaying = true,
-                audioRunning = true,
-                audioPlaying = true,
+                audioRunning = false,
+                showGlobalCapsule = true,
             )
         )
         assertNull(
@@ -112,7 +160,40 @@ class ListeningCapsulePolicyTest {
                 host = ListeningCapsuleHost.OTHER,
                 readAloudRunning = true,
                 readAloudPlaying = true,
-                audioRunning = false,
+                audioRunning = true,
+                audioPlaying = true,
+                showGlobalCapsule = false,
+            )
+        )
+        assertNull(
+            resolve(
+                host = ListeningCapsuleHost.MAIN,
+                readAloudRunning = true,
+                readAloudPlaying = true,
+                showOnMain = false,
+                showGlobalCapsule = true,
+            )
+        )
+        assertEquals(
+            ListeningPlayback.READ_ALOUD,
+            resolve(
+                host = ListeningCapsuleHost.MAIN,
+                readAloudRunning = true,
+                readAloudPlaying = true,
+                showOnMain = true,
+                showGlobalCapsule = false,
+            )
+        )
+        assertEquals(
+            ListeningPlayback.AUDIO,
+            resolve(
+                host = ListeningCapsuleHost.MAIN,
+                readAloudRunning = true,
+                readAloudPlaying = true,
+                audioRunning = true,
+                audioPlaying = false,
+                showOnMain = false,
+                showGlobalCapsule = true,
             )
         )
         assertNull(
@@ -120,6 +201,13 @@ class ListeningCapsulePolicyTest {
                 host = ListeningCapsuleHost.AUDIO_PLAYER,
                 audioRunning = true,
                 audioPlaying = true,
+            )
+        )
+        assertNull(
+            resolve(
+                host = ListeningCapsuleHost.READ_ALOUD_PLAYER,
+                readAloudRunning = true,
+                readAloudPlaying = true,
             )
         )
     }
@@ -181,6 +269,9 @@ class ListeningCapsulePolicyTest {
         audioRunning: Boolean = false,
         audioPlaying: Boolean = false,
         preferred: ListeningPlayback? = null,
+        showOnMain: Boolean = true,
+        suppressOnMain: Boolean = false,
+        showGlobalCapsule: Boolean = true,
     ): ListeningPlayback? {
         return ListeningCapsulePolicy.resolvePlayback(
             host = host,
@@ -189,6 +280,9 @@ class ListeningCapsulePolicyTest {
             audioRunning = audioRunning,
             audioPlaying = audioPlaying,
             preferred = preferred,
+            showOnMain = showOnMain,
+            suppressOnMain = suppressOnMain,
+            showGlobalCapsule = showGlobalCapsule,
         )
     }
 }

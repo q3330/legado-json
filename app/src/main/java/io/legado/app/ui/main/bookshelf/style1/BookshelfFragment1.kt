@@ -414,7 +414,7 @@ class BookshelfFragment1() : BaseBookshelfFragment(0),
                                     )
                                 }
                             }
-                            if (isSwiping && neighborGroup != null) {
+                            if (isSwiping) {
                                 val targetBooks = booksByGroupId[neighborGroup.groupId].orEmpty()
                                 Box(
                                     modifier = Modifier

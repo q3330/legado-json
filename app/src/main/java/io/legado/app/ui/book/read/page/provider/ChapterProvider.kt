@@ -395,6 +395,8 @@ object ChapterProvider {
     /**
      * 更新View尺寸
      */
+    fun hasValidViewSize(): Boolean = viewWidth > 0 && viewHeight > 0
+
     fun upViewSize(width: Int, height: Int) {
         if (width <= 0 || height <= 0) {
             return

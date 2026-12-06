@@ -198,6 +198,9 @@ class VideoPlayerActivity : VMBaseActivity<ComposeActivityBinding, VideoPlayerVi
             VideoPlaybackBridge.state.collect { state ->
                 if (state.playing || state.preparing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (state.prepared && state.duration > 0L) {
+                    VideoPlay.saveDurChapterDuration(state.duration)
+                }
                 if (!initialPresentation && state.prepared && state.width > 0 && state.height > 0) {
                     initialPresentation = true
                     if (VideoPlay.startFull && VideoPlay.autoPlay) {

@@ -51,6 +51,7 @@ import io.legado.app.utils.sendToClip
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
 import io.legado.app.utils.startActivityForBook
+import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
@@ -222,6 +223,7 @@ class AudioPlayActivity :
             playMode = AudioPlay.playMode,
             canPrevious = AudioPlay.durChapterIndex > 0,
             canNext = AudioPlay.durChapterIndex < AudioPlay.simulatedChapterSize - 1,
+            globalFloatingCapsuleEnabled = AppConfig.showGlobalListeningCapsule,
             motionSettings = motionSettings,
             displaySettings = displaySettings,
         )
@@ -279,6 +281,15 @@ class AudioPlayActivity :
                 "audioSkipCredits",
                 ::AudioSkipCreditsDialog,
             )
+            AudioPlayerAction.ToggleFloatingCapsule -> {
+                val enabled = !AppConfig.showGlobalListeningCapsule
+                AppConfig.showGlobalListeningCapsule = enabled
+                uiState = uiState.copy(globalFloatingCapsuleEnabled = enabled)
+                toastOnUi(
+                    if (enabled) R.string.audio_player_floating_capsule_on
+                    else R.string.audio_player_floating_capsule_off,
+                )
+            }
             AudioPlayerAction.ChangeSource -> showChangeSource()
             AudioPlayerAction.More -> showDrawer("audioMore", ::AudioPlayMoreDialog)
             AudioPlayerAction.ChangePlayMode -> AudioPlay.changePlayMode()

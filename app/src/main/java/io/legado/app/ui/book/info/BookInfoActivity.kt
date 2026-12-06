@@ -55,7 +55,7 @@ import io.legado.app.help.book.getRemoteUrl
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
-import io.legado.app.help.book.loadBookCacheStatus
+import io.legado.app.help.book.MangaChapterCacheTracker
 import io.legado.app.help.book.menuCapabilities
 import io.legado.app.help.book.isVideo
 import io.legado.app.help.book.isWebFile
@@ -64,6 +64,7 @@ import io.legado.app.help.book.supportsReadAloud
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.gsyVideo.VideoBookExporter
+import io.legado.app.help.gsyVideo.VideoDownloadCache
 import io.legado.app.help.translate.BookTitleTranslator
 import io.legado.app.help.translate.TranslateConfig
 import io.legado.app.help.translate.TranslateHistoryStore
@@ -171,22 +172,28 @@ class BookInfoActivity :
                     startReadActivity(updatedBook, it.getOrNull(5) as? Long ?: -1L)
                 }
             }
-        } ?: let {
-            if (!viewModel.inBookshelf) {
-                viewModel.delBook() //进目录会保存book，此时退出目录触发的book删除，不通知书源回调
-            }
         }
     }
     private var pendingVideoCacheAfterSelectDir = false
+    private var pendingSelectedVideoChapters: List<BookChapter>? = null
     private val localBookTreeSelect = registerForActivityResult(SelectDirectoryContract()) {
         it.uri?.let { treeUri ->
             AppConfig.defaultBookTreeUri = treeUri.toString()
             if (pendingVideoCacheAfterSelectDir) {
                 pendingVideoCacheAfterSelectDir = false
-                viewModel.getBook(false)?.takeIf { b -> b.isVideo && !b.isLocal }?.let(::startCacheVideoBook)
+                val selected = pendingSelectedVideoChapters
+                pendingSelectedVideoChapters = null
+                viewModel.getBook(false)?.takeIf { b -> b.isVideo && !b.isLocal }?.let { videoBook ->
+                    if (!selected.isNullOrEmpty()) {
+                        enqueueVideoChapters(videoBook, selected)
+                    } else {
+                        startCacheVideoBook(videoBook)
+                    }
+                }
             }
         } ?: run {
             pendingVideoCacheAfterSelectDir = false
+            pendingSelectedVideoChapters = null
         }
     }
     private val readBookResult = registerForActivityResult(
@@ -248,6 +255,7 @@ class BookInfoActivity :
             tocText = "",
             deleteAlertEnabled = LocalConfig.bookInfoDeleteAlert,
             largeCoverLayout = AppConfig.bookInfoLargeCoverLayout,
+            inlineCatalogListStyle = AppConfig.bookInfoInlineCatalogListStyle,
         ),
         referentialEqualityPolicy(),
     )
@@ -260,6 +268,8 @@ class BookInfoActivity :
     private var pendingUnsupportedWebFile: BookInfoViewModel.WebFile? = null
     private var initIntroView = false
     private var cacheProgressJob: Job? = null
+    private var probeChaptersJob: Job? = null
+    private val attemptedProbeUrls = HashSet<String>()
     private val introContainer by lazy {
         FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -351,6 +361,8 @@ class BookInfoActivity :
                 val prog = map[cur.bookUrl] ?: return@collect
                 uiState = uiState.copy(
                     showCache = true,
+                    inlineQueuedUrls = prog.queuedUrls,
+                    inlineDownloadingUrls = setOfNotNull(prog.activeUrl),
                     cache = BookInfoCacheUiState(
                         cached = prog.completedEpisodes,
                         total = prog.totalEpisodes,
@@ -360,6 +372,39 @@ class BookInfoActivity :
                         running = prog.running,
                     ),
                 )
+                if (!prog.running) {
+                    upCacheProgress()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            MangaChapterCacheTracker.states.collect { states ->
+                val cur = viewModel.getBook(false) ?: return@collect
+                if (!cur.isImage) return@collect
+                val chapters = uiState.inlineChapters.ifEmpty { viewModel.currentChapterList(cur).orEmpty() }
+                if (chapters.isEmpty()) return@collect
+                val updatedMeta = uiState.inlineChapterMeta.toMutableMap()
+                var changed = false
+                for (ch in chapters) {
+                    val prog = states[MangaChapterCacheTracker.key(cur.bookUrl, ch.index)] ?: continue
+                    if (prog.total <= 0) continue
+                    val label = if (prog.downloading) "${prog.cached}/${prog.total}张" else "${prog.total}张"
+                    if (updatedMeta[ch.url] != label) {
+                        updatedMeta[ch.url] = label
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    uiState = uiState.copy(inlineChapterMeta = updatedMeta)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            VideoDownloadCache.downloadStates.collect {
+                val cur = viewModel.getBook(false) ?: return@collect
+                if (cur.isVideo && !cur.isLocal) {
+                    upCacheProgress()
+                }
             }
         }
         viewModel.initData(intent)
@@ -428,12 +473,28 @@ class BookInfoActivity :
             BookInfoUiEvent.ChangeGroup -> changeGroup()
             BookInfoUiEvent.OpenToc -> openChapterListFromUi()
             BookInfoUiEvent.RefreshToc -> refreshToc()
+            BookInfoUiEvent.ToggleInlineCatalogStyle -> {
+                val listStyle = !uiState.inlineCatalogListStyle
+                AppConfig.bookInfoInlineCatalogListStyle = listStyle
+                uiState = uiState.copy(inlineCatalogListStyle = listStyle)
+            }
             is BookInfoUiEvent.OpenChapter -> openChapterDirect(
                 event.chapter,
                 event.volumeIndex,
                 event.episodeIndex,
             )
             BookInfoUiEvent.CacheBook -> viewModel.getBook()?.let(::startCacheBook)
+            is BookInfoUiEvent.EnqueueSelectedChapters -> {
+                viewModel.getBook()?.let { current ->
+                    enqueueSelectedChapters(current, event.chapters)
+                }
+            }
+            BookInfoUiEvent.StopCacheDownload -> {
+                viewModel.getBook(false)?.let(::stopCacheDownload)
+            }
+            is BookInfoUiEvent.RequestProbeChapters -> {
+                requestProbeVisibleChapters(event.chapters)
+            }
             BookInfoUiEvent.CharacterAi -> viewModel.getBook()?.let(::openCharacterCardAiAssistant)
             BookInfoUiEvent.OpenCharacters -> viewModel.getBook()?.let { current ->
                 openCharacterActivity(
@@ -676,14 +737,18 @@ class BookInfoActivity :
                 intent.putExtra("name", current.name).putExtra("author", current.author)
                 cloudBookResult.launch(RemoteBookActivity.createIntent(this, location, checkUpdate = true))
             } else {
-                upLoading(true)
+                if (uiState.inlineChapters.isEmpty()) {
+                    upLoading(true)
+                }
                 viewModel.refreshBook(current)
             }
         }
     }
 
     private fun refreshToc() {
-        upLoading(true)
+        if (uiState.inlineChapters.isEmpty()) {
+            upLoading(true)
+        }
         viewModel.getBook()?.let {
             viewModel.loadChapter(it, true, isFromBookInfo = true)
         }
@@ -731,6 +796,8 @@ class BookInfoActivity :
         if (bookChanged) {
             bookHeaderTranslateJob?.cancel()
             otherWorksTranslateJob?.cancel()
+            probeChaptersJob?.cancel()
+            attemptedProbeUrls.clear()
             otherWorksRawBooks = emptyList()
             otherWorksGroupCounts = emptyMap()
             otherWorksGroupPrimaryBookUrls = emptyMap()
@@ -739,7 +806,7 @@ class BookInfoActivity :
         }
         val resolvedBookName = BookTitleTranslator.resolveBookDisplayName(book.bookUrl, book.name)
             .takeIf { it != book.name }
-        val showInlineCatalog = !book.isWebFile && (book.isImage || book.isVideo)
+        val showInlineCatalog = !book.isWebFile
         uiState = uiState.copy(
             book = book.copy(),
             displayBookName = resolvedBookName,
@@ -778,6 +845,10 @@ class BookInfoActivity :
             inlineCatalogError = if (bookChanged || !showInlineCatalog) false else uiState.inlineCatalogError,
             inlineChapters = if (bookChanged || !showInlineCatalog) emptyList() else uiState.inlineChapters,
             inlineChapterDisplayTitles = if (bookChanged || !showInlineCatalog) emptyMap() else uiState.inlineChapterDisplayTitles,
+            inlineChapterMeta = if (bookChanged || !showInlineCatalog) emptyMap() else uiState.inlineChapterMeta,
+            inlineCachedUrls = if (bookChanged || !showInlineCatalog) emptySet() else uiState.inlineCachedUrls,
+            inlineQueuedUrls = if (bookChanged || !showInlineCatalog) emptySet() else uiState.inlineQueuedUrls,
+            inlineDownloadingUrls = if (bookChanged || !showInlineCatalog) emptySet() else uiState.inlineDownloadingUrls,
         )
     }
 
@@ -1532,6 +1603,8 @@ class BookInfoActivity :
                     inlineCatalogError = uiState.inlineCatalogVisible,
                     inlineChapters = emptyList(),
                     inlineChapterDisplayTitles = emptyMap(),
+                    inlineChapterMeta = emptyMap(),
+                    inlineCachedUrls = emptySet(),
                 )
                 if (current != null) {
                     applyBookHistoryTranslations(current)
@@ -1540,7 +1613,10 @@ class BookInfoActivity :
 
             else -> {
                 book?.let {
-                    val showInline = !it.isWebFile && (it.isImage || it.isVideo)
+                    val showInline = !it.isWebFile
+                    if (it.isImage) {
+                        MangaChapterCacheTracker.syncBookChapters(it, chapterList)
+                    }
                     uiState = uiState.copy(
                         book = it.copy(),
                         tocText = formatTocText(it),
@@ -1661,6 +1737,7 @@ class BookInfoActivity :
         }
         viewModel.getBook()?.let { current ->
             if (!viewModel.inBookshelf) {
+                current.addType(BookType.notShelf)
                 viewModel.saveBook(current) {
                     viewModel.saveChapterList(::openChapterList)
                 }
@@ -1728,6 +1805,9 @@ class BookInfoActivity :
                 showCache = false,
                 hasClearableCache = false,
                 cache = BookInfoCacheUiState(),
+                inlineCachedUrls = emptySet(),
+                inlineQueuedUrls = emptySet(),
+                inlineDownloadingUrls = emptySet(),
             )
             return
         }
@@ -1737,76 +1817,131 @@ class BookInfoActivity :
             showCache = book.menuCapabilities.showCache || isOnlineVideo,
         )
         cacheProgressJob = lifecycleScope.launch {
+            val (chapters, scanResult) = withContext(IO) {
+                val chList = chaptersForBook(book.bookUrl, snapshot.chapters)
+                    ?: appDb.bookChapterDao.getChapterList(book.bookUrl)
+                chList to BookInfoCatalogProbe.scanOfflineCatalogInfo(book, chList)
+            }
+            if (viewModel.bookInfo.value !== snapshot) return@launch
+
+            val mergedMeta = if (uiState.inlineChapterMeta.isEmpty()) {
+                scanResult.metaByUrl
+            } else {
+                uiState.inlineChapterMeta + scanResult.metaByUrl
+            }
+
             if (isOnlineVideo) {
                 val activeProg = VideoBookExporter.statesFlow.value[book.bookUrl]
-                val (exportedCount, totalEpisodes) = withContext(IO) {
-                    val chapters = chaptersForBook(book.bookUrl, snapshot.chapters)
-                        ?: appDb.bookChapterDao.getChapterList(book.bookUrl)
-                    VideoBookExporter.countExportedEpisodes(book, chapters)
-                }
-                if (viewModel.bookInfo.value === snapshot) {
-                    if (activeProg?.running == true) {
-                        uiState = uiState.copy(
-                            cache = BookInfoCacheUiState(
-                                cached = activeProg.completedEpisodes,
-                                total = activeProg.totalEpisodes.takeIf { it > 0 } ?: totalEpisodes,
-                                enabled = true,
-                                customLabel = activeProg.statusLabel(),
-                                customFraction = activeProg.fraction,
-                                running = true,
-                            ),
-                        )
-                    } else {
-                        uiState = uiState.copy(
-                            cache = BookInfoCacheUiState(
-                                cached = exportedCount,
-                                total = totalEpisodes,
-                                enabled = totalEpisodes > 0,
-                            ),
-                        )
-                    }
+                val totalEpisodes = scanResult.totalContentCount
+                val exportedOrCachedCount = scanResult.cachedUrls.size
+                uiState = if (activeProg?.running == true) {
+                    uiState.copy(
+                        hasClearableCache = scanResult.hasClearableCache,
+                        inlineChapterMeta = mergedMeta,
+                        inlineCachedUrls = scanResult.cachedUrls,
+                        inlineQueuedUrls = activeProg.queuedUrls,
+                        inlineDownloadingUrls = setOfNotNull(activeProg.activeUrl),
+                        cache = BookInfoCacheUiState(
+                            cached = activeProg.completedEpisodes,
+                            total = activeProg.totalEpisodes.takeIf { it > 0 } ?: totalEpisodes,
+                            enabled = true,
+                            customLabel = activeProg.statusLabel(),
+                            customFraction = activeProg.fraction,
+                            running = true,
+                        ),
+                    )
+                } else {
+                    uiState.copy(
+                        hasClearableCache = scanResult.hasClearableCache,
+                        inlineChapterMeta = mergedMeta,
+                        inlineCachedUrls = scanResult.cachedUrls,
+                        inlineQueuedUrls = emptySet(),
+                        inlineDownloadingUrls = emptySet(),
+                        cache = BookInfoCacheUiState(
+                            cached = exportedOrCachedCount,
+                            total = totalEpisodes,
+                            enabled = totalEpisodes > 0,
+                        ),
+                    )
                 }
                 return@launch
             }
-            val status = withContext(IO) {
-                val chapters = chaptersForBook(book.bookUrl, snapshot.chapters)
-                    ?: appDb.bookChapterDao.getChapterList(book.bookUrl)
-                val scanContext = currentCoroutineContext()
-                loadBookCacheStatus(book, chapters) { scanContext.ensureActive() }
+
+            val model = CacheBook.cacheBookMap[book.bookUrl]
+            val (waitIndices, activeIndices) = model?.snapshotQueueIndices() ?: (emptySet<Int>() to emptySet())
+            val isDownloading = model != null && !model.isStop()
+            val byIndex = chapters.associateBy(BookChapter::index)
+            val queuedUrls = waitIndices.mapNotNull { byIndex[it]?.url }.toSet()
+            val downloadingUrls = activeIndices.mapNotNull { byIndex[it]?.url }.toSet()
+            val runningLabel = if (isDownloading && (downloadingUrls.isNotEmpty() || queuedUrls.isNotEmpty())) {
+                "正在缓存 · 进行中 ${downloadingUrls.size} / 队列 ${queuedUrls.size}（已缓存 ${scanResult.cachedUrls.size}/${scanResult.totalContentCount}）"
+            } else {
+                null
             }
-            if (viewModel.bookInfo.value === snapshot) {
-                uiState = uiState.copy(
-                    hasClearableCache = status.hasCache,
-                    cache = BookInfoCacheUiState(
-                        cached = status.cached,
-                        total = status.total,
-                        enabled = book.menuCapabilities.download && status.total > 0,
-                    ),
-                )
+
+            uiState = uiState.copy(
+                hasClearableCache = scanResult.hasClearableCache,
+                inlineChapterMeta = mergedMeta,
+                inlineCachedUrls = scanResult.cachedUrls,
+                inlineQueuedUrls = queuedUrls,
+                inlineDownloadingUrls = downloadingUrls,
+                cache = BookInfoCacheUiState(
+                    cached = scanResult.cachedUrls.size,
+                    total = scanResult.totalContentCount,
+                    enabled = book.menuCapabilities.download && scanResult.totalContentCount > 0,
+                    customLabel = runningLabel,
+                    running = isDownloading,
+                ),
+            )
+        }
+    }
+
+    private fun requestProbeVisibleChapters(chapters: List<BookChapter>) {
+        val currentBook = viewModel.getBook(false) ?: return
+        val bookUrl = currentBook.bookUrl
+        val candidates = chapters.filter { ch ->
+            ch.url.isNotBlank() &&
+                ch.url !in uiState.inlineChapterMeta &&
+                attemptedProbeUrls.add("${bookUrl}|${ch.url}")
+        }
+        if (candidates.isEmpty()) return
+        val prevJob = probeChaptersJob
+        probeChaptersJob = lifecycleScope.launch {
+            prevJob?.join()
+            for (chapter in candidates) {
+                if (viewModel.getBook(false)?.bookUrl != bookUrl) break
+                if (chapter.url in uiState.inlineChapterMeta) continue
+                val source = viewModel.bookSource
+                val meta = withContext(IO) {
+                    BookInfoCatalogProbe.probeSingleChapterMeta(source, currentBook, chapter)
+                }
+                if (!meta.isNullOrBlank() && viewModel.getBook(false)?.bookUrl == bookUrl) {
+                    uiState = uiState.copy(
+                        inlineChapterMeta = uiState.inlineChapterMeta + (chapter.url to meta),
+                    )
+                }
+                kotlinx.coroutines.delay(80L)
             }
         }
     }
 
-    private fun startCacheVideoBook(book: Book) {
-        val chapterList = viewModel.currentChapterList(book)
-        if (chapterList.isNullOrEmpty()) {
+    private fun enqueueVideoChapters(book: Book, selectedChapters: List<BookChapter>) {
+        val allChapters = viewModel.currentChapterList(book).orEmpty().ifEmpty { selectedChapters }
+        if (allChapters.isEmpty() || selectedChapters.isEmpty()) {
             toastOnUi(R.string.chapter_list_empty)
-            return
-        }
-        if (VideoBookExporter.isRunning(book.bookUrl)) {
-            VideoBookExporter.startOrCancelExport(viewModel.bookSource, book, chapterList)
             return
         }
         if (AppConfig.defaultBookTreeUri.isNullOrBlank()) {
             pendingVideoCacheAfterSelectDir = true
+            pendingSelectedVideoChapters = selectedChapters
             toastOnUi("请先选择书籍保存位置")
             localBookTreeSelect.launch(null)
             return
         }
         val launchExport = {
             val currentBook = viewModel.getBook(false) ?: book
-            val latestChapters = viewModel.currentChapterList(currentBook).orEmpty().ifEmpty { chapterList }
-            VideoBookExporter.startOrCancelExport(viewModel.bookSource, currentBook, latestChapters)
+            val latestAll = viewModel.currentChapterList(currentBook).orEmpty().ifEmpty { allChapters }
+            VideoBookExporter.enqueueEpisodes(viewModel.bookSource, currentBook, latestAll, selectedChapters)
         }
         if (!viewModel.inBookshelf) {
             viewModel.addToBookshelf {
@@ -1816,6 +1951,72 @@ class BookInfoActivity :
         } else {
             launchExport()
         }
+    }
+
+    private fun enqueueSelectedChapters(book: Book, selectedChapters: List<BookChapter>) {
+        if (selectedChapters.isEmpty()) return
+        if (book.isVideo && !book.isLocal) {
+            enqueueVideoChapters(book, selectedChapters)
+            return
+        }
+        if (!book.menuCapabilities.download) return
+        val chapterList = viewModel.currentChapterList(book)
+        if (chapterList.isNullOrEmpty()) {
+            toastOnUi(R.string.chapter_list_empty)
+            return
+        }
+        val indices = selectedChapters
+            .filterNot(BookChapter::isVolume)
+            .map(BookChapter::index)
+            .distinct()
+            .sorted()
+            .toIntArray()
+        if (indices.isEmpty()) return
+        val unitLabel = when {
+            book.isAudio -> "集"
+            book.isImage -> "话"
+            else -> "章"
+        }
+        val startSelectedCache = {
+            val targetBook = viewModel.getBook(false) ?: book
+            CacheBook.start(this, targetBook, indices)
+            toastOnUi("已将 ${indices.size} ${unitLabel}加入下载列表")
+            upCacheProgress()
+        }
+        if (!viewModel.inBookshelf) {
+            book.addType(BookType.notShelf)
+            viewModel.saveBook(book) {
+                viewModel.saveChapterList {
+                    startSelectedCache()
+                }
+            }
+        } else {
+            startSelectedCache()
+        }
+    }
+
+    private fun stopCacheDownload(book: Book) {
+        if (book.isVideo && !book.isLocal) {
+            val allChapters = viewModel.currentChapterList(book).orEmpty()
+            VideoBookExporter.stopExport(book, allChapters)
+            return
+        }
+        CacheBook.remove(this, book.bookUrl)
+        toastOnUi("已停止缓存下载")
+        upCacheProgress()
+    }
+
+    private fun startCacheVideoBook(book: Book) {
+        val chapterList = viewModel.currentChapterList(book)
+        if (chapterList.isNullOrEmpty()) {
+            toastOnUi(R.string.chapter_list_empty)
+            return
+        }
+        if (VideoBookExporter.isRunning(book.bookUrl)) {
+            VideoBookExporter.stopExport(book, chapterList)
+            return
+        }
+        enqueueVideoChapters(book, chapterList)
     }
 
     private fun startCacheBook(book: Book) {
@@ -2206,6 +2407,7 @@ class BookInfoActivity :
 
     override fun onDestroy() {
         cacheProgressJob?.cancel()
+        probeChaptersJob?.cancel()
         destroyWeb()
         super.onDestroy()
         if (initGetter) {

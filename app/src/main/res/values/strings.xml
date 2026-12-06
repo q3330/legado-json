@@ -954,6 +954,11 @@
     <string name="floating_bottom_bar_summary">Use a floating Dock on the main screen</string>
     <string name="main_bottom_bar_style">Main bottom bar style</string>
     <string name="traditional_bottom_bar">Traditional bottom bar</string>
+    <string name="liquid_droplet_style_metaball">Dual metaball</string>
+    <string name="liquid_droplet_style_bottom">Bottom droplet</string>
+    <string name="main_bottom_bar_transparency">Bottom bar transparency</string>
+    <string name="hidden_bottom_bar_content_inset">Hidden content bottom spacing</string>
+    <string name="liquid_droplet_swipe_hint">Bookshelf horizontal swipe is not set to switch main pages; you may not be able to swipe away from the bookshelf</string>
     <string name="floating_bottom_bar_bottom_distance">Distance from screen bottom</string>
     <string name="floating_bottom_bar_transparency">Dock transparency</string>
     <string name="auto_hide_main_bottom_bar">Auto-hide main bottom bar</string>
@@ -1893,6 +1898,9 @@
     <string name="audio_player_source_context">Audiobook playback</string>
     <string name="audio_player_more_settings">Playback settings</string>
     <string name="audio_player_skip_opening">Skip intro</string>
+    <string name="audio_player_floating_capsule">Float</string>
+    <string name="audio_player_floating_capsule_on">Global floating player enabled</string>
+    <string name="audio_player_floating_capsule_off">Global floating player disabled</string>
     <string name="audio_player_source_actions">Book source</string>
     <string name="audio_player_playback_actions">Playback</string>
     <string name="audio_player_diagnostic_actions">Logs and diagnostics</string>

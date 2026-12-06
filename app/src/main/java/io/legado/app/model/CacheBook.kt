@@ -119,6 +119,17 @@ object CacheBook {
         }
     }
 
+    fun start(context: Context, book: Book, indices: IntArray) {
+        if (indices.isEmpty()) return
+        if (book.menuCapabilities.download) {
+            context.startService<CacheBookService> {
+                action = IntentAction.start
+                putExtra("bookUrl", book.bookUrl)
+                putExtra("indices", indices)
+            }
+        }
+    }
+
     fun remove(context: Context, bookUrl: String) {
         context.startService<CacheBookService> {
             action = IntentAction.remove
@@ -285,6 +296,25 @@ object CacheBook {
             cacheBookMap[book.bookUrl] = this
             isLoading = false
             postEvent(EventBus.UP_DOWNLOAD, book.bookUrl)
+        }
+
+        @Synchronized
+        fun addDownload(indices: Collection<Int>) {
+            if (indices.isEmpty()) return
+            isStopped = false
+            for (i in indices) {
+                if (i >= 0 && !onDownloadSet.contains(i)) {
+                    waitDownloadSet.add(i)
+                }
+            }
+            cacheBookMap[book.bookUrl] = this
+            isLoading = false
+            postEvent(EventBus.UP_DOWNLOAD, book.bookUrl)
+        }
+
+        @Synchronized
+        fun snapshotQueueIndices(): Pair<Set<Int>, Set<Int>> {
+            return waitDownloadSet.toSet() to onDownloadSet.toSet()
         }
 
         // Called under the model lock. Waiters only resume on their own scope and

@@ -704,4 +704,15 @@ object VideoPlay : CoroutineScope by MainScope(){
     fun getDisplayCover(): String? {
         return book?.getDisplayCover() ?: rssStar?.image ?: rssRecord?.image
     }
+
+    fun saveDurChapterDuration(durationMs: Long) {
+        if (durationMs <= 0L) return
+        val curBook = book ?: return
+        val targetChapter = chapter ?: episodes?.getOrNull(chapterInVolumeIndex) ?: return
+        if (targetChapter.end == durationMs) return
+        targetChapter.end = durationMs
+        Coroutine.async {
+            appDb.bookChapterDao.upDuration(curBook.bookUrl, targetChapter.url, durationMs)
+        }
+    }
 }
